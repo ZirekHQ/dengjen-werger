@@ -55,7 +55,7 @@ Three tiers, each in its own source set (`src/test`, `src/it`, `src/e2e`); `.git
 - Branch from `main`. One concern per PR; keep mechanical cleanup apart from behavior changes.
 - Commits and PR titles follow Conventional Commits, as the history shows: `feat: ...`, `fix: ...`, `chore(deps): ...`. Squash-merge uses the PR title. End the title with the issue id (`(#12)`) or `NO_ISSUE`.
 - Name branches `<type>/<issue>_<snake_case_description>` (`<issue>` is the bare number, e.g. `149`), or `<type>/NO_ISSUE_<snake_case_description>` when no issue exists.
-- Keep pre-existing issues out of the change; file an issue instead.
+- Keep pre-existing issues unrelated to the assigned issue out of the change; file an issue for them instead.
 - Link the issue the PR completes with a closing keyword (`Closes #12`). Use one keyword per issue.
 - CI must be green: tests, Sonar, CodeQL, zizmor. GitHub Actions are pinned by commit SHA with a version comment; keep that when bumping.
 - `ROADMAP.adoc` tracks milestone status. Update the row when a task lands.
