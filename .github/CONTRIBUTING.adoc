@@ -27,6 +27,7 @@ instead of failing. Read env vars inside the test body, never in a
 `static` field initializer: a missing var read eagerly there throws an
 `ExceptionInInitializerError` that fails every test in the class instead
 of one catchable, per-test failure.
+
 == Org rules
 
 Every ZirekHQ repository follows the https://github.com/ZirekHQ/.github/blob/main/AGENTS.md[org rules]: nothing derived from eSpeak NG outside espeak-ng-oxide, pronunciation rules and word lists in eDeng, a named source and licence for every language data file, and one owning repository per feature. The https://github.com/ZirekHQ/.github/blob/main/docs/decisions/README.md[decision records] explain why.
