@@ -35,10 +35,14 @@ No submission ships to the source platform without passing review.
 
 == Status
 
-This project is at the scaffold stage: a Java / Spring Boot project built with Gradle, with CI and a `/healthz` route.
-The full commitment/review/points/streak/leaderboard loop is planned for v1. See the
-https://github.com/ZirekHQ/dengjen-werger[repository] for the design spec,
-implementation plan, and current progress.
+The project is in development and is not deployed yet. The section above describes the v1 design.
+
+* The Crowdin integration and the submission, review, points and approval services are built.
+  Contributors cannot use them yet, and the leaderboard is not built.
+* A listening page is built for Kurmanji pronunciation fixes: sign in, play test sentences, suggest a fix
+  and review another speaker's suggestion.
+
+See the https://github.com/ZirekHQ/dengjen-werger/blob/main/ROADMAP.adoc[roadmap] for current progress.
 
 == License
 
