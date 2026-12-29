@@ -7,8 +7,10 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import werger.domain.Credit;
 import werger.domain.EntryView;
@@ -83,6 +85,45 @@ public class PackEntryRepo {
                         """, id) == 1;
     }
 
+    /**
+     * The landed entry that row {@code id} is, or else stands in for. Locks the row until the transaction ends, so the
+     * answer still holds when the row is superseded.
+     */
+    public Optional<UUID> landedBehind(UUID id) {
+        return jdbc
+                .queryForList(
+                        "select case when status = 'landed' then id else replaces_landed end "
+                                + "from pack_entries where id = ? for no key update",
+                        UUID.class,
+                        id)
+                .stream()
+                .filter(Objects::nonNull)
+                .findFirst();
+    }
+
+    /** Records that row {@code id} stands in for the landed entry {@code landed}. */
+    public void standFor(UUID id, UUID landed) {
+        jdbc.update("update pack_entries set replaces_landed = ? where id = ?", landed, id);
+    }
+
+    /**
+     * Gives the entry that {@code standIn} stands in for the status {@code landed} again. Call it inside a transaction,
+     * after {@code standIn} has stopped being live. Returns false when another live entry holds the landed entry's key;
+     * the caller must then roll back. Returns true when there was nothing to restore.
+     */
+    public boolean restoreLanded(UUID standIn) {
+        try {
+            jdbc.update("""
+                    update pack_entries set status = 'landed'
+                    where id = (select replaces_landed from pack_entries where id = ?) and status = 'superseded'
+                    """, standIn);
+        } catch (DuplicateKeyException e) {
+            return false;
+        }
+        jdbc.update("update pack_entries set replaces_landed = null where id = ?", standIn);
+        return true;
+    }
+
     public boolean createLanguage(Language language, UUID creator) {
         return jdbc.update(
                         "insert into languages (code, name, created_by) values (?, ?, ?) on conflict (code) do nothing",
@@ -101,8 +142,16 @@ public class PackEntryRepo {
                 .isEmpty();
     }
 
-    public boolean hasEntries(String language) {
-        return exists("select exists (select 1 from pack_entries where language_code = ?)", language);
+    public boolean hasSpeaker(String language) {
+        return exists("select exists (select 1 from language_speakers where language_code = ?)", language);
+    }
+
+    public boolean isSpeaker(String language, UUID user) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists (select 1 from language_speakers where language_code = ? and user_id = ?)",
+                Boolean.class,
+                language,
+                user));
     }
 
     public void addSpeaker(String language, UUID user) {

@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -24,6 +25,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -267,6 +269,106 @@ class PackEntryControllerTest {
                     .andExpect(status().isUnprocessableContent())
                     .andExpect(jsonPath("$.error").value("invalid-terms"));
         }
+    }
+
+    @Test
+    void aStrangerToALanguageIsForbidden() throws Exception {
+        when(service.save(eq(ACTIVE), any())).thenReturn(Result.err(new EntryError.NotASpeaker()));
+
+        mvc.perform(signedIn(post(ENTRIES), SOUND_JSON))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("not-a-speaker"));
+    }
+
+    private static String json(String text) {
+        return "\"" + text + "\"";
+    }
+
+    private static String list(int size, String element) {
+        return String.join(",", Collections.nCopies(size, json(element))).transform(all -> "[" + all + "]");
+    }
+
+    private static String sound(String symbol, String exampleWord, String note) {
+        return "{\"kind\":\"sound\",\"soundClass\":\"VOWEL\",\"symbol\":" + json(symbol) + ",\"exampleWord\":"
+                + json(exampleWord) + ",\"note\":" + json(note) + "}";
+    }
+
+    private static String spelling(String letters, String sounds, String exampleWritten, String exampleSaid) {
+        return "{\"kind\":\"spelling\",\"letters\":" + json(letters) + ",\"sounds\":" + sounds + ",\"exampleWritten\":"
+                + json(exampleWritten) + ",\"exampleSaid\":" + exampleSaid + "}";
+    }
+
+    private void expectEntry(String body, HttpStatus expected) throws Exception {
+        when(service.save(eq(ACTIVE), any())).thenReturn(Result.ok(SOUND));
+        mvc.perform(signedIn(post(ENTRIES), body)).andExpect(status().is(expected.value()));
+    }
+
+    private void expectLanguage(String name, HttpStatus expected) throws Exception {
+        when(service.addLanguage(eq(ACTIVE), any())).thenReturn(Result.ok(new Language("qaa", "x")));
+        mvc.perform(signedIn(post("/languages"), "{\"code\":\"qaa\",\"name\":" + json(name) + "}"))
+                .andExpect(status().is(expected.value()));
+    }
+
+    private void expectTerms(String sources, String creditText, HttpStatus expected) throws Exception {
+        String body =
+                "{\"credit\":\"named\",\"sources\":" + json(sources) + ",\"creditText\":" + json(creditText) + "}";
+        mvc.perform(signedIn(put("/volunteer/terms"), body)).andExpect(status().is(expected.value()));
+    }
+
+    @Test
+    void entryTextsAndListsHaveLimits() throws Exception {
+        String key = "a".repeat(32);
+        String word = "a".repeat(100);
+        String note = "a".repeat(2000);
+        String one = list(1, "a");
+        String most = list(32, "a");
+
+        expectEntry(sound(key, word, note), HttpStatus.CREATED);
+        expectEntry(sound(key + "a", word, note), HttpStatus.UNPROCESSABLE_CONTENT);
+        expectEntry(sound(key, word + "a", note), HttpStatus.UNPROCESSABLE_CONTENT);
+        expectEntry(sound(key, word, note + "a"), HttpStatus.UNPROCESSABLE_CONTENT);
+        expectEntry(spelling(key, list(32, key), word, list(32, word)), HttpStatus.CREATED);
+        expectEntry(spelling(key + "a", one, "a", one), HttpStatus.UNPROCESSABLE_CONTENT);
+        expectEntry(spelling("a", list(1, key + "a"), "a", one), HttpStatus.UNPROCESSABLE_CONTENT);
+        expectEntry(spelling("a", list(33, "a"), "a", most), HttpStatus.UNPROCESSABLE_CONTENT);
+        expectEntry(spelling("a", one, word + "a", one), HttpStatus.UNPROCESSABLE_CONTENT);
+        expectEntry(spelling("a", one, "a", list(1, word + "a")), HttpStatus.UNPROCESSABLE_CONTENT);
+        expectEntry(spelling("a", most, "a", list(33, "a")), HttpStatus.UNPROCESSABLE_CONTENT);
+        // A character outside the basic plane counts once.
+        expectEntry(sound("\ud835\udc4e".repeat(32), "a", ""), HttpStatus.CREATED);
+    }
+
+    @Test
+    void termsAndLanguageNamesHaveLimits() throws Exception {
+        String sources = "a".repeat(2000);
+        String name = "a".repeat(100);
+
+        expectTerms(sources, name, HttpStatus.NO_CONTENT);
+        expectTerms(sources + "a", name, HttpStatus.UNPROCESSABLE_CONTENT);
+        expectTerms(sources, name + "a", HttpStatus.UNPROCESSABLE_CONTENT);
+        expectLanguage(name, HttpStatus.CREATED);
+        expectLanguage(name + "a", HttpStatus.UNPROCESSABLE_CONTENT);
+    }
+
+    @Test
+    void unpairedSurrogatesControlCharactersAndBlankTextsAreUnprocessable() throws Exception {
+        String one = list(1, "a");
+        for (String bad : List.of("a\\ud800", "a\\udc00", "\\u00a0", "\\u0085", "\\u2007\\u202f")) {
+            expectEntry(sound(bad, "a", ""), HttpStatus.UNPROCESSABLE_CONTENT);
+            expectEntry(sound("a", bad, ""), HttpStatus.UNPROCESSABLE_CONTENT);
+            expectEntry(spelling("a", list(1, bad), "a", one), HttpStatus.UNPROCESSABLE_CONTENT);
+            expectEntry(spelling("a", one, "a", list(1, bad)), HttpStatus.UNPROCESSABLE_CONTENT);
+            expectTerms(bad, "a", HttpStatus.UNPROCESSABLE_CONTENT);
+            expectTerms("a", bad, HttpStatus.UNPROCESSABLE_CONTENT);
+            expectLanguage(bad, HttpStatus.UNPROCESSABLE_CONTENT);
+        }
+        for (String control : List.of("a\\tb", "a\\nb", "a\\u0085b", "a\\u007f")) {
+            expectEntry(sound(control, "a", ""), HttpStatus.UNPROCESSABLE_CONTENT);
+            expectEntry(spelling(control, one, "a", one), HttpStatus.UNPROCESSABLE_CONTENT);
+            expectEntry(spelling("a", list(1, control), "a", one), HttpStatus.UNPROCESSABLE_CONTENT);
+        }
+        expectEntry(sound("a", "a", "line one\\nline two"), HttpStatus.CREATED);
+        expectEntry(sound("a", "a", "a\\ud800"), HttpStatus.UNPROCESSABLE_CONTENT);
     }
 
     @Test

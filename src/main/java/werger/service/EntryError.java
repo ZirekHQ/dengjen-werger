@@ -5,6 +5,9 @@ public sealed interface EntryError {
     /** Another entry or language holds the key, the entry has landed or changed meanwhile, or is of another kind. */
     record Conflict() implements EntryError {}
 
+    /** The language has speakers, and the user is neither one of them nor a maintainer. */
+    record NotASpeaker() implements EntryError {}
+
     record NotFound() implements EntryError {}
 
     record NotYours() implements EntryError {}

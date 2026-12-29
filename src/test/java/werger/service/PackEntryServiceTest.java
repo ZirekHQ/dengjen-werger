@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Credit;
@@ -41,6 +42,8 @@ class PackEntryServiceTest {
         final Set<String> languages = new LinkedHashSet<>(List.of("kmr"));
         final Set<UUID> accepted = new LinkedHashSet<>();
         final Set<UUID> speakers = new LinkedHashSet<>();
+        final Map<UUID, UUID> standIns = new LinkedHashMap<>();
+        RuntimeException failure;
 
         StubEntries() {
             super(new JdbcTemplate());
@@ -67,13 +70,47 @@ class PackEntryServiceTest {
         }
 
         @Override
-        public boolean hasEntries(String language) {
-            return rows.values().stream().anyMatch(row -> row.entry().language().equals(language));
+        public boolean hasSpeaker(String language) {
+            return !speakers.isEmpty();
+        }
+
+        @Override
+        public boolean isSpeaker(String language, UUID user) {
+            return speakers.contains(user);
         }
 
         @Override
         public void addSpeaker(String language, UUID user) {
             speakers.add(user);
+        }
+
+        @Override
+        public Optional<UUID> landedBehind(UUID id) {
+            return rows.get(id).status() == PackEntryStatus.LANDED
+                    ? Optional.of(id)
+                    : Optional.ofNullable(standIns.get(id));
+        }
+
+        @Override
+        public void standFor(UUID id, UUID landed) {
+            standIns.put(id, landed);
+        }
+
+        @Override
+        public boolean restoreLanded(UUID standIn) {
+            UUID landed = standIns.get(standIn);
+            if (landed == null) {
+                return true;
+            }
+            String key = key(rows.get(landed).entry());
+            if (rows.values().stream()
+                    .anyMatch(row -> row.status() != PackEntryStatus.SUPERSEDED
+                            && key(row.entry()).equals(key))) {
+                return false;
+            }
+            set(landed, PackEntryStatus.LANDED);
+            standIns.remove(standIn);
+            return true;
         }
 
         @Override
@@ -100,6 +137,9 @@ class PackEntryServiceTest {
 
         @Override
         public boolean supersede(UUID id) {
+            if (failure != null) {
+                throw failure;
+            }
             return move(id, Set.of(PackEntryStatus.SUPERSEDED));
         }
 
@@ -200,7 +240,7 @@ class PackEntryServiceTest {
     void second_entry_for_the_same_letters_is_a_conflict() {
         saved(SPEAKER, "ç");
 
-        var result = service.save(OTHER, spelling("kmr", " " + Normalizer.normalize("ç", Normalizer.Form.NFD)));
+        var result = service.save(MAINTAINER, spelling("kmr", " " + Normalizer.normalize("ç", Normalizer.Form.NFD)));
 
         assertThat(result).isEqualTo(Result.err(new EntryError.Conflict()));
         assertThat(entries.rows).hasSize(1);
@@ -209,9 +249,59 @@ class PackEntryServiceTest {
     @Test
     void only_the_first_entry_of_a_language_makes_a_speaker() {
         saved(SPEAKER, "ç");
-        saved(OTHER, "ş");
+        saved(MAINTAINER, "ş");
 
         assertThat(entries.speakers).containsExactly(SPEAKER.id());
+    }
+
+    @Test
+    void a_language_with_a_speaker_takes_entries_only_from_its_speakers_and_maintainers() {
+        saved(SPEAKER, "ç");
+
+        assertThat(service.save(OTHER, spelling("kmr", "ş"))).isEqualTo(Result.err(new EntryError.NotASpeaker()));
+        assertThat(entries.rows).hasSize(1);
+        entries.speakers.add(OTHER.id());
+        assertThat(service.save(OTHER, spelling("kmr", "ş"))).isInstanceOf(Result.Ok.class);
+    }
+
+    @Test
+    void withdrawing_a_change_of_a_change_restores_the_landed_entry() {
+        PackEntry landed = saved(SPEAKER, "ç");
+        entries.set(landed.id(), PackEntryStatus.LANDED);
+        PackEntry first = replaced(landed, "ş");
+        PackEntry second = replaced(first, "ê");
+
+        assertThat(service.withdraw(SPEAKER, second.id())).isInstanceOf(Result.Ok.class);
+
+        assertThat(status(landed)).isEqualTo(PackEntryStatus.LANDED);
+        assertThat(status(second)).isEqualTo(PackEntryStatus.SUPERSEDED);
+    }
+
+    @Test
+    void a_change_is_not_withdrawn_while_another_entry_holds_the_landed_letters() {
+        PackEntry landed = saved(SPEAKER, "ç");
+        entries.set(landed.id(), PackEntryStatus.LANDED);
+        PackEntry change = replaced(landed, "ş");
+        saved(SPEAKER, "ç");
+
+        assertThat(service.withdraw(SPEAKER, change.id())).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(status(landed)).isEqualTo(PackEntryStatus.SUPERSEDED);
+    }
+
+    @Test
+    void a_change_that_loses_a_lock_is_a_conflict() {
+        PackEntry old = saved(SPEAKER, "ç");
+        entries.failure = new CannotAcquireLockException("deadlock detected");
+
+        assertThat(service.replace(SPEAKER, old.id(), spelling("kmr", "ş")))
+                .isEqualTo(Result.err(new EntryError.Conflict()));
+    }
+
+    private PackEntry replaced(PackEntry old, String letters) {
+        return switch (service.replace(SPEAKER, old.id(), spelling("kmr", letters))) {
+            case Result.Ok<EntryError, PackEntry>(PackEntry entry) -> entry;
+            case Result.Err<EntryError, PackEntry>(EntryError error) -> throw new AssertionError(error.toString());
+        };
     }
 
     @Test

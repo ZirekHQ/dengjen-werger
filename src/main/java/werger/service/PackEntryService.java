@@ -4,8 +4,10 @@ import java.text.Normalizer;
 import java.time.Clock;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
-import org.springframework.transaction.TransactionStatus;
+import java.util.function.Supplier;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.transaction.support.TransactionTemplate;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Credit;
@@ -43,16 +45,22 @@ public class PackEntryService {
         return entries.list(language);
     }
 
-    /** Stores a new entry; the first entry of a language makes its submitter a speaker of it. */
+    /**
+     * Stores a new entry. While a language has no speaker, the submitter of an entry becomes one; after that only its
+     * speakers and maintainers add entries.
+     */
     public Result<EntryError, PackEntry> save(User by, PackEntry draft) {
         if (!entries.hasTerms(by.id())) {
             return Result.err(new EntryError.TermsMissing());
         }
         PackEntry entry = stamped(draft, by.id());
-        return Objects.requireNonNull(transactions.execute(status -> store(entry)));
+        return atomically(() -> store(by, entry));
     }
 
-    /** Supersedes entry {@code id} with {@code draft}. Only its submitter or a maintainer may. */
+    /**
+     * Supersedes entry {@code id} with {@code draft}. Only its submitter or a maintainer may. A {@code draft} of another
+     * language gives {@link EntryError.NotFound}, and one of another kind gives {@link EntryError.Conflict}.
+     */
     public Result<EntryError, PackEntry> replace(User by, UUID id, PackEntry draft) {
         if (!entries.hasTerms(by.id())) {
             return Result.err(new EntryError.TermsMissing());
@@ -65,18 +73,42 @@ public class PackEntryService {
             when old.entry().getClass() != draft.getClass() -> Result.err(new EntryError.Conflict());
             case Result.Ok<EntryError, EntryView> _ -> {
                 PackEntry entry = stamped(draft, by.id());
-                yield Objects.requireNonNull(transactions.execute(status -> swap(status, id, entry)));
+                yield atomically(() -> swap(id, entry));
             }
         };
     }
 
-    /** Takes entry {@code id} back. Only its submitter or a maintainer may, and never once it has landed. */
+    /**
+     * Takes entry {@code id} back. Only its submitter or a maintainer may, and never once it has landed. When the entry
+     * stands in for a landed one, that one is landed again; if another entry holds its key by then, nothing changes and
+     * the answer is {@link EntryError.Conflict}.
+     */
     public Result<EntryError, Void> withdraw(User by, UUID id) {
         return switch (owned(by, id)) {
             case Result.Err<EntryError, EntryView>(EntryError error) -> Result.err(error);
-            case Result.Ok<EntryError, EntryView> _ ->
-                entries.withdraw(id) ? Result.ok(null) : Result.err(new EntryError.Conflict());
+            case Result.Ok<EntryError, EntryView> _ -> atomically(() -> takeBack(id));
         };
+    }
+
+    /** Runs {@code work} in one transaction, which an error or a lost lock rolls back. */
+    private <T> Result<EntryError, T> atomically(Supplier<Result<EntryError, T>> work) {
+        try {
+            return Objects.requireNonNull(transactions.execute(status -> {
+                Result<EntryError, T> result = work.get();
+                if (result instanceof Result.Err<EntryError, T>) {
+                    status.setRollbackOnly();
+                }
+                return result;
+            }));
+        } catch (PessimisticLockingFailureException e) {
+            return Result.err(new EntryError.Conflict());
+        }
+    }
+
+    private Result<EntryError, Void> takeBack(UUID id) {
+        return entries.withdraw(id) && entries.restoreLanded(id)
+                ? Result.ok(null)
+                : Result.err(new EntryError.Conflict());
     }
 
     private Result<EntryError, EntryView> owned(User by, UUID id) {
@@ -91,11 +123,14 @@ public class PackEntryService {
         return by.role() == Role.MAINTAINER || entry.submitter().equals(by.id());
     }
 
-    private Result<EntryError, PackEntry> store(PackEntry entry) {
+    private Result<EntryError, PackEntry> store(User by, PackEntry entry) {
         if (!entries.lockLanguage(entry.language())) {
             return Result.err(new EntryError.NotFound());
         }
-        boolean first = !entries.hasEntries(entry.language());
+        boolean first = !entries.hasSpeaker(entry.language());
+        if (!first && !mayAdd(by, entry.language())) {
+            return Result.err(new EntryError.NotASpeaker());
+        }
         if (!entries.insertIfFree(entry)) {
             return Result.err(new EntryError.Conflict());
         }
@@ -105,18 +140,23 @@ public class PackEntryService {
         return Result.ok(entry);
     }
 
+    private boolean mayAdd(User by, String language) {
+        return by.role() == Role.MAINTAINER || entries.isSpeaker(language, by.id());
+    }
+
     /** The old entry goes first, which frees its key and lets only one of two racing changes through. */
-    private Result<EntryError, PackEntry> swap(TransactionStatus status, UUID old, PackEntry entry) {
+    private Result<EntryError, PackEntry> swap(UUID old, PackEntry entry) {
+        Optional<UUID> landed = entries.landedBehind(old);
         if (!entries.supersede(old) || !entries.insertIfFree(entry)) {
-            status.setRollbackOnly();
             return Result.err(new EntryError.Conflict());
         }
+        landed.ifPresent(id -> entries.standFor(entry.id(), id));
         return Result.ok(entry);
     }
 
     /**
-     * The draft as a new entry of {@code submitter}. Keys, sounds and example words share one Unicode form, so equal
-     * letters collide and a spelling's sounds match the sounds they name.
+     * The draft as a new entry of {@code submitter}. Every text but the note takes one Unicode form and loses the white
+     * space around it, so equal letters collide and a spelling's sounds match the sounds they name.
      */
     private PackEntry stamped(PackEntry draft, UUID submitter) {
         return switch (draft) {
