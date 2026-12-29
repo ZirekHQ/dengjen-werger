@@ -26,34 +26,36 @@ Google / Apple / GitHub / email"] -.->|issues the JWT the backend verifies| Back
     Backend -->|"gRPC on loopback"| Engine["dengjen-tts-grpc
 speech engine, runs beside the backend"]
     Backend -->|"GitHub App installation token"| GitHub["GitHub
-lexicon pull requests on ZirekHQ/dengjen"]
+pull requests on ZirekHQ/eDeng and ZirekHQ/dengjen"]
 ----
 
 One Spring Boot service holds all backend logic. There is no separate service
 boundary yet. Besides the SPA and Crowdin, it calls the `dengjen-tts-grpc`
 speech engine for the listening page's audio (the engine listens on loopback
 only, so it runs in the same host or pod) and GitHub, as the Werger App, to
-propose approved pronunciation fixes to dengjen's lexicon.
+propose approved pack entries to eDeng and approved pronunciation fixes to
+dengjen's lexicon.
 
 == Backend layering (ports &amp; adapters)
 
 ----
 src/main/java/werger/
 ├── domain/    records, enums, sealed WorkItemStatus — pure data + state machine, zero I/O
-├── ports/     TranslationSource, MachineTranslationSource, LexiconTarget, SpeechSynthesizer, Result,
-│              SourceError, MtError, SynthesisError
+├── ports/     TranslationSource, MachineTranslationSource, LexiconTarget, PackTarget, SpeechSynthesizer,
+│              Result, SourceError, MtError, SynthesisError
 │                                    — interfaces the domain depends on
 ├── adapters/
 │   ├── crowdin/         CrowdinClient + response records (RestClient) — implements TranslationSource
 │   ├── googletranslate/ GoogleTranslateClient, GoogleTranslateSource + response records
 │   │                    — implements MachineTranslationSource
-│   ├── github/          GitHubClient, GitHubLexiconTarget, GitHubAppToken (RestClient) — implements LexiconTarget
+│   ├── github/          GitHubClient, GitHubLexiconTarget, GitHubPackTarget, GitHubAppToken (RestClient)
+│   │                    — implements LexiconTarget and PackTarget
 │   ├── dengjen/         DengjenGrpcSynthesizer, DengjenProto (gRPC to dengjen-tts-grpc) — implements SpeechSynthesizer
 │   └── db/              Db, DbConfig, *Repo (UserRepo, PronunciationFixRepo, ...) — HikariCP pool over pgjdbc
 ├── service/   DraftCredit           — pure: scores a submission against its machine-translated draft
 │              ListeningService      — test sentences and their audio, cached once spoken
 ├── http/      HealthController, MeController, PronunciationFixController, PackEntryController,
-│              ListeningController — HTTP entrypoints;
+│              PackRenderController, ListeningController — HTTP entrypoints;
 │              SupabaseAuth checks sign-in tokens, SignedInUser provisions the user
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
 └── WergerApplication                — Spring Boot entrypoint
@@ -137,6 +139,23 @@ it's enforced by convention and PR review only.
  reopened entry that is in the pack stays `landed = true`: approving it lands
  it again, overriding it lands it with the mark, and a second rejection makes
  it `rejected` until the pack drops it.
+* *Volunteer pack entries reach eDeng through one pull request per language*
+ (`PackPublisher` against the `PackTarget` port, #169). An approval or an
+ override asks `PackPublishing` for a run after it has committed. Runs share
+ one background thread, so they never overlap or delay a verdict, and a
+ request made during a run leads to a later one. A failure is logged, and the
+ next approval of the language tries again. The file is
+ `crates/edeng-<code>/pack/language.toml` when eDeng has it, otherwise
+ `drafts/<code>/language.toml`. It holds confirmed entries, and landed ones
+ until a confirmed change or a rejection takes them out. An entry eDeng's
+ loader would refuse stays out, as does a spelling with a sound the pack lacks.
+ As for the lexicon, the default branch is the truth: an entry is `landed` once
+ the file there holds it. Werger touches a file only if it is byte for byte
+ what Werger renders from its own entries of that language, apart from the
+ values of `min_engine`, `inventory_version` and `source`. A hand edit
+ therefore stops publishing for that language. Without the GitHub App settings
+ nothing is published. `POST /packs/render` returns the pack of unsaved entries
+ and stores nothing.
 * *A speaker invites another speaker by link* (#167). `POST
  /languages/{code}/invites` gives a speaker of the language, and no one else, a
  link `<base>/?invite=<token>` below `WERGER_BASE_URL`, never below the

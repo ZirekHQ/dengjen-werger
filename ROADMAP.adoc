@@ -82,6 +82,7 @@ approved entries reach the eDeng pack through an automated pull request. Built i
 |2. Entries (#165) |`PackEntryRepo`, `PackEntryService`, `PackEntryController`: terms, new languages, save, change, withdraw, race-tested |Done
 |3. Review (#166) |Second-speaker review and maintainer override with the "one speaker" mark, review rounds, race-tested |Done
 |4. Invitations (#167) |A speaker invites a second speaker by a single-use link, valid 14 days, race-tested |Done
+|5. eDeng pull request (#169) |Approved entries become one pull request per language with its pack; `POST /packs/render` |Done; publishing needs the GitHub App on `ZirekHQ/eDeng`
 |===
 
 == Then: Milestone 3 — Contributor-Facing Surface

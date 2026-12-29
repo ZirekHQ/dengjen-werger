@@ -17,7 +17,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
-/** The few calls of GitHub's REST API that one repository's lexicon pull request needs. */
+/** The few calls of GitHub's REST API that a pull request on one repository needs. */
 public class GitHubClient {
     private static final String API = "https://api.github.com/repos/";
     private static final MediaType JSON = MediaType.parseMediaType("application/vnd.github+json");
@@ -76,6 +76,15 @@ public class GitHubClient {
                 .retrieve()
                 .body(byte[].class);
         return body == null ? "" : new String(body, StandardCharsets.UTF_8);
+    }
+
+    /** Like {@link #rawFile}, but empty when {@code ref} has no file at {@code path}. */
+    public Optional<String> findFile(String path, String ref) {
+        try {
+            return Optional.of(rawFile(path, ref));
+        } catch (HttpClientErrorException.NotFound _) {
+            return Optional.empty();
+        }
     }
 
     /** The commit {@code branch} points at. */

@@ -12,11 +12,13 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import werger.domain.Contributor;
 import werger.domain.Credit;
 import werger.domain.EntryView;
 import werger.domain.Language;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
+import werger.domain.PackRow;
 import werger.domain.ReviewState;
 import werger.domain.ReviewVerdict;
 import werger.domain.SoundClass;
@@ -196,6 +198,59 @@ public class PackEntryRepo {
                         """, UUID.class, standIn).stream().findFirst();
     }
 
+    /** Every entry of a language, whatever its status, in the order they were submitted. */
+    public List<PackRow> packRows(String language) {
+        return jdbc.query(
+                "select * from pack_entries where language_code = ? order by submitted_at, id",
+                PackEntryRepo::toRow,
+                language);
+    }
+
+    /** The volunteer terms of everyone who submitted an entry of the language. */
+    public List<Contributor> contributors(String language) {
+        return jdbc.query("""
+                        select t.user_id, t.sources, t.credit_kind, t.credit_text from volunteer_terms t
+                        where exists (select 1 from pack_entries e
+                                      where e.submitter_id = t.user_id and e.language_code = ?)
+                        order by t.user_id
+                        """, PackEntryRepo::toContributor, language);
+    }
+
+    /** The key of the voice a language without its own is heard in. */
+    public Optional<String> baseVoice(String language) {
+        return jdbc.queryForList("select base_voice from languages where code = ?", String.class, language).stream()
+                .filter(Objects::nonNull)
+                .findFirst();
+    }
+
+    /**
+     * Records that the data of {@code row} is in the pack, and that the data of the entry it stands in for has left it. A
+     * reopened entry keeps waiting. Call it inside a transaction.
+     *
+     * @return false, changing nothing, when the row no longer stands where it was read
+     */
+    public boolean settle(PackRow row) {
+        boolean settled = markLanded(row.entry().id(), row.state());
+        if (settled) {
+            row.replaces().ifPresent(this::markGone);
+        }
+        return settled;
+    }
+
+    private boolean markLanded(UUID id, ReviewState read) {
+        return jdbc.update("""
+                update pack_entries
+                set status = case when status = 'pending_review' then status else 'landed'::pack_entry_status end,
+                    landed = true, replaces_landed = null
+                where id = ? and status = ?::pack_entry_status and one_speaker = ? and review_round = ?
+                  and not landed
+                """, id, sqlName(read.status()), read.oneSpeaker(), read.round()) == 1;
+    }
+
+    private void markGone(UUID replaced) {
+        jdbc.update("update pack_entries set landed = false where id = ? and status = 'superseded'", replaced);
+    }
+
     public boolean createLanguage(Language language, UUID creator) {
         return jdbc.update(
                         "insert into languages (code, name, created_by) values (?, ?, ?) on conflict (code) do nothing",
@@ -332,6 +387,23 @@ public class PackEntryRepo {
     private static EntryView toView(ResultSet row, int rowNum) throws SQLException {
         PackEntry entry = "sound".equals(row.getString("kind")) ? toSound(row) : toSpelling(row);
         return new EntryView(entry, status(row), row.getBoolean("one_speaker"));
+    }
+
+    private static PackRow toRow(ResultSet row, int rowNum) throws SQLException {
+        return new PackRow(
+                toView(row, rowNum).entry(),
+                toReviewState(row, rowNum),
+                Optional.ofNullable(row.getObject("replaces_landed", UUID.class)));
+    }
+
+    private static Contributor toContributor(ResultSet row, int rowNum) throws SQLException {
+        String text = row.getString("credit_text");
+        Credit credit = switch (row.getString("credit_kind")) {
+            case "named" -> new Credit.Named(text);
+            case "alias" -> new Credit.Alias(text);
+            default -> new Credit.None();
+        };
+        return new Contributor(row.getObject("user_id", UUID.class), row.getString("sources"), credit);
     }
 
     private static PackEntry toSound(ResultSet row) throws SQLException {

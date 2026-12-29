@@ -1,10 +1,12 @@
 package werger.service;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -29,11 +31,19 @@ public class PackEntryService {
     private final PackEntryRepo entries;
     private final TransactionTemplate transactions;
     private final Clock clock;
+    private final Consumer<String> confirmed;
 
     public PackEntryService(PackEntryRepo entries, TransactionTemplate transactions, Clock clock) {
+        this(entries, transactions, clock, language -> {});
+    }
+
+    /** {@code confirmed} hears the language of each approval or override, after it has committed. */
+    public PackEntryService(
+            PackEntryRepo entries, TransactionTemplate transactions, Clock clock, Consumer<String> confirmed) {
         this.entries = entries;
         this.transactions = transactions;
         this.clock = clock;
+        this.confirmed = confirmed;
     }
 
     public Result<EntryError, Void> acceptTerms(User by, String sources, Credit credit) {
@@ -118,7 +128,15 @@ public class PackEntryService {
         if (!entries.isSpeaker(entry.get().language(), reviewer.id())) {
             return Result.err(new EntryError.NotASpeaker());
         }
-        return decide(id, read.get(), new Judgement(reviewer.id(), verdict, comment));
+        return announced(id, decide(id, read.get(), new Judgement(reviewer.id(), verdict, comment)));
+    }
+
+    private Result<EntryError, PackEntryStatus> announced(UUID id, Result<EntryError, PackEntryStatus> decision) {
+        if (decision instanceof Result.Ok<EntryError, PackEntryStatus>(PackEntryStatus status)
+                && status != PackEntryStatus.REJECTED) {
+            entries.find(id).ifPresent(view -> confirmed.accept(view.entry().language()));
+        }
+        return decision;
     }
 
     /**
@@ -130,7 +148,7 @@ public class PackEntryService {
             return Result.err(new EntryError.NotMaintainer());
         }
         return entries.reviewState(id)
-                .map(from -> atomically(() -> confirmAlone(id, from, maintainer.id())))
+                .map(from -> announced(id, atomically(() -> confirmAlone(id, from, maintainer.id()))))
                 .orElseGet(() -> Result.err(new EntryError.NotFound()));
     }
 
@@ -254,13 +272,22 @@ public class PackEntryService {
      * so equal letters collide and a spelling's sounds match the sounds they name.
      */
     private PackEntry stamped(PackEntry draft, UUID submitter) {
+        return stamped(draft, submitter, clock.instant());
+    }
+
+    /** The draft as saving it would store its texts. */
+    public static PackEntry asStored(PackEntry draft) {
+        return stamped(draft, draft.submitter(), draft.submittedAt());
+    }
+
+    private static PackEntry stamped(PackEntry draft, UUID submitter, Instant at) {
         return switch (draft) {
             case PackEntry.Sound sound ->
                 new PackEntry.Sound(
                         UUID.randomUUID(),
                         sound.language(),
                         submitter,
-                        clock.instant(),
+                        at,
                         sound.note(),
                         PackEntry.storedForm(sound.symbol()),
                         sound.soundClass(),
@@ -270,7 +297,7 @@ public class PackEntryService {
                         UUID.randomUUID(),
                         spelling.language(),
                         submitter,
-                        clock.instant(),
+                        at,
                         spelling.note(),
                         PackEntry.storedForm(spelling.letters()),
                         normalized(spelling.sounds()),

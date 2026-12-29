@@ -389,11 +389,11 @@ public class PackEntryController {
         };
     }
 
-    private static ResponseEntity<Object> invalidEntry() {
+    static ResponseEntity<Object> invalidEntry() {
         return unprocessable("invalid-entry", "fill in every field of a sound or a spelling, within its length limit");
     }
 
-    private static ResponseEntity<Object> unprocessable(String error, String detail) {
+    static ResponseEntity<Object> unprocessable(String error, String detail) {
         return problem(HttpStatus.UNPROCESSABLE_CONTENT, error, detail);
     }
 

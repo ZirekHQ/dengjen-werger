@@ -4,7 +4,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.transaction.support.TransactionTemplate;
 import werger.adapters.db.PronunciationFixRepo;
@@ -20,8 +19,6 @@ import werger.ports.SourceError;
  * what is still missing.
  */
 public class LexiconPublisher {
-    private static final Pattern BACKTICKS = Pattern.compile("`+");
-
     private final PronunciationFixRepo fixes;
     private final LexiconTarget target;
     private final TransactionTemplate transactions;
@@ -70,20 +67,10 @@ public class LexiconPublisher {
                         Result::err, pullRequest -> Result.ok(new LexiconPublication.Proposed(pullRequest, ids)));
     }
 
-    /**
-     * The rows go in a code block because a volunteer's note is free text: outside one, an {@code @name} in it would
-     * notify that GitHub user. The fence is longer than any run of backticks in the rows, so a note cannot close it.
-     */
+    /** The rows go in a code block because a volunteer's note is free text. */
     static String description(List<PronunciationFix> missing) {
         String rows = missing.stream().map(LexiconRow::render).collect(Collectors.joining("\n"));
-        int longestRun = BACKTICKS
-                .matcher(rows)
-                .results()
-                .mapToInt(match -> match.end() - match.start())
-                .max()
-                .orElse(0);
-        String fence = "`".repeat(Math.max(3, longestRun + 1));
         return "Pronunciation fixes suggested by native speakers in Werger. A second speaker approved each one.\n\n"
-                + fence + "\n" + rows + "\n" + fence + "\n";
+                + CodeBlock.of(rows);
     }
 }

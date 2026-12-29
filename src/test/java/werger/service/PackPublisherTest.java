@@ -1,0 +1,383 @@
+package werger.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static werger.service.PackEntries.sound;
+import static werger.service.PackEntries.spelling;
+import static werger.service.PackEntries.vowel;
+
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import werger.adapters.db.PackEntryRepo;
+import werger.domain.Contributor;
+import werger.domain.Credit;
+import werger.domain.PackEntry;
+import werger.domain.PackEntryStatus;
+import werger.domain.PackRow;
+import werger.domain.ReviewState;
+import werger.domain.SoundClass;
+import werger.ports.PackTarget;
+import werger.ports.Result;
+import werger.ports.SourceError;
+
+class PackPublisherTest {
+    private static final URI PULL = URI.create("https://github.com/ZirekHQ/eDeng/pull/3");
+    private static final String CRATE = "crates/edeng-zxx/pack/language.toml";
+    private static final String DRAFT = "drafts/zxx/language.toml";
+
+    /** In memory; the SQL is proven against Postgres in the integration tests. */
+    private static final class StubEntries extends PackEntryRepo {
+        final List<PackRow> rows = new ArrayList<>();
+        final List<Contributor> contributors = new ArrayList<>();
+        final List<UUID> settled = new ArrayList<>();
+        Optional<String> baseVoice = Optional.empty();
+
+        StubEntries() {
+            super(new JdbcTemplate());
+        }
+
+        @Override
+        public List<PackRow> packRows(String language) {
+            return List.copyOf(rows);
+        }
+
+        @Override
+        public List<Contributor> contributors(String language) {
+            return contributors;
+        }
+
+        @Override
+        public Optional<String> baseVoice(String language) {
+            return baseVoice;
+        }
+
+        @Override
+        public boolean settle(PackRow row) {
+            settled.add(row.entry().id());
+            return true;
+        }
+    }
+
+    private static final class StubTarget implements PackTarget {
+        Optional<String> content = Optional.empty();
+        String path = DRAFT;
+        Optional<SourceError> failure = Optional.empty();
+        final List<String> proposed = new ArrayList<>();
+        final List<String> descriptions = new ArrayList<>();
+
+        @Override
+        public Result<SourceError, Snapshot> current(String language) {
+            return Result.ok(new Snapshot(content, "main-sha", path));
+        }
+
+        @Override
+        public Result<SourceError, URI> propose(String language, Snapshot base, String file, String description) {
+            proposed.add(file);
+            descriptions.add(description);
+            return failure.<Result<SourceError, URI>>map(Result::err).orElseGet(() -> Result.ok(PULL));
+        }
+    }
+
+    private final StubEntries entries = new StubEntries();
+    private final StubTarget target = new StubTarget();
+    private final PackPublisher publisher = new PackPublisher(entries, target, NoTransactions.template());
+
+    private PackEntry row(PackEntry entry, PackEntryStatus status, boolean landed) {
+        return row(entry, status, landed, 1, Optional.empty());
+    }
+
+    private PackEntry row(PackEntry entry, PackEntryStatus status, boolean landed, int round, Optional<UUID> replaces) {
+        Optional<UUID> overrider =
+                status == PackEntryStatus.ONE_SPEAKER ? Optional.of(UUID.randomUUID()) : Optional.empty();
+        entries.rows.add(new PackRow(entry, new ReviewState(status, overrider, round, landed), replaces));
+        return entry;
+    }
+
+    private PackEntry approved(PackEntry entry) {
+        return row(entry, PackEntryStatus.APPROVED, false);
+    }
+
+    private void contributor(PackEntry entry, String sources, Credit credit) {
+        entries.contributors.add(new Contributor(entry.submitter(), sources, credit));
+    }
+
+    private PackPublication publish() {
+        return publisher
+                .publish("zxx")
+                .fold(
+                        error -> {
+                            throw new AssertionError(error);
+                        },
+                        outcome -> outcome);
+    }
+
+    /** What Werger itself would have written for these entries. */
+    private static String packOf(PackEntry... holds) {
+        StubEntries held = new StubEntries();
+        StubTarget written = new StubTarget();
+        for (PackEntry entry : holds) {
+            held.rows.add(new PackRow(
+                    entry, new ReviewState(PackEntryStatus.APPROVED, Optional.empty(), 1, false), Optional.empty()));
+        }
+        new PackPublisher(held, written, NoTransactions.template()).publish("zxx");
+        return written.proposed.getFirst();
+    }
+
+    @Test
+    void nothing_approved_is_up_to_date() {
+        row(vowel("a"), PackEntryStatus.PENDING_REVIEW, false);
+        row(vowel("e"), PackEntryStatus.REJECTED, false);
+
+        assertThat(publish()).isEqualTo(new PackPublication.UpToDate());
+        assertThat(target.proposed).isEmpty();
+    }
+
+    @Test
+    void approved_and_one_speaker_entries_are_proposed() {
+        PackEntry a = approved(vowel("a"));
+        PackEntry b = row(spelling("a", "a"), PackEntryStatus.ONE_SPEAKER, false);
+        row(vowel("e"), PackEntryStatus.PENDING_REVIEW, false);
+
+        assertThat(publish()).isEqualTo(new PackPublication.Proposed(PULL, List.of(a.id(), b.id())));
+        assertThat(target.proposed.getFirst()).contains("vowels = [\"a\"]", "match = \"a\"");
+        assertThat(entries.settled).isEmpty();
+    }
+
+    @Test
+    void a_failed_proposal_settles_nothing() {
+        approved(vowel("a"));
+        target.failure = Optional.of(new SourceError.Transient("down"));
+
+        assertThat(publisher.publish("zxx")).isEqualTo(Result.err(new SourceError.Transient("down")));
+        assertThat(entries.settled).isEmpty();
+    }
+
+    @Test
+    void an_entry_the_default_branch_holds_is_settled_and_needs_no_proposal() {
+        PackEntry a = vowel("a");
+        target.content = Optional.of(packOf(a));
+        approved(a);
+
+        assertThat(publish()).isEqualTo(new PackPublication.UpToDate());
+        assertThat(entries.settled).containsExactly(a.id());
+    }
+
+    @Test
+    void a_reopened_entry_that_reached_the_default_branch_is_settled() {
+        PackEntry a = vowel("a");
+        target.content = Optional.of(packOf(a));
+        row(a, PackEntryStatus.PENDING_REVIEW, false, 2, Optional.empty());
+
+        publish();
+
+        assertThat(entries.settled).containsExactly(a.id());
+    }
+
+    @Test
+    void a_spelling_with_an_unknown_sound_is_neither_proposed_nor_settled() {
+        PackEntry a = vowel("a");
+        target.content = Optional.of(packOf(a));
+        row(a, PackEntryStatus.LANDED, true);
+        approved(spelling("b", "b"));
+
+        assertThat(publish()).isEqualTo(new PackPublication.UpToDate());
+        assertThat(entries.settled).isEmpty();
+    }
+
+    @Test
+    void a_landed_entry_stays_while_it_is_reopened_or_its_change_waits() {
+        PackEntry reopened = vowel("e");
+        PackEntry old = vowel("a");
+        row(reopened, PackEntryStatus.PENDING_REVIEW, true, 2, Optional.empty());
+        row(old, PackEntryStatus.SUPERSEDED, true);
+        row(vowel("o"), PackEntryStatus.PENDING_REVIEW, false, 1, Optional.of(old.id()));
+        approved(vowel("u"));
+
+        publish();
+
+        assertThat(target.proposed.getFirst()).contains("vowels = [\"a\", \"e\", \"u\"]");
+    }
+
+    @Test
+    void a_confirmed_change_replaces_the_landed_entry() {
+        PackEntry old = vowel("a");
+        target.content = Optional.of(packOf(old));
+        row(old, PackEntryStatus.SUPERSEDED, true);
+        row(vowel("o"), PackEntryStatus.APPROVED, false, 1, Optional.of(old.id()));
+
+        publish();
+
+        assertThat(target.proposed.getFirst()).contains("vowels = [\"o\"]");
+    }
+
+    @Test
+    void a_newer_entry_with_the_same_key_replaces_the_superseded_one() {
+        PackEntry old = vowel("a");
+        row(old, PackEntryStatus.SUPERSEDED, true);
+        row(vowel("o"), PackEntryStatus.PENDING_REVIEW, false, 1, Optional.of(old.id()));
+        approved(sound(UUID.randomUUID(), "a", SoundClass.CONSONANT, "word"));
+
+        publish();
+
+        assertThat(target.proposed.getFirst()).contains("vowels = []", "consonants = [\"a\"]");
+    }
+
+    @Test
+    void a_removed_landed_entry_makes_a_proposal() {
+        PackEntry a = vowel("a");
+        PackEntry e = vowel("e");
+        target.content = Optional.of(packOf(a, e));
+        row(a, PackEntryStatus.LANDED, true);
+        row(e, PackEntryStatus.REJECTED, true);
+
+        assertThat(publish()).isEqualTo(new PackPublication.Proposed(PULL, List.of()));
+        assertThat(target.proposed.getFirst()).contains("vowels = [\"a\"]");
+    }
+
+    @Test
+    void a_hand_written_pack_is_never_overwritten() {
+        String ours = packOf(vowel("a"));
+        PackEntry a = approved(vowel("a"));
+        approved(spelling("a", "a"));
+        target.path = CRATE;
+        List<String> foreign = List.of(
+                ours.replace("vowels = [\"a\"]", "vowels = [\"a\", \"i\"]"),
+                ours.replace("CC0-1.0", "MPL-2.0"),
+                "# hand-written\n" + ours,
+                ours.replace("map = {}", "map = { \"x\" = \"a\" }"),
+                ours + "\n[[pass]]\ntype = \"stress\"\n",
+                ours + "\n[[pass.rule]]\nmatch = \"i\"\nsounds = \"a\"\n",
+                ours.replace("language = \"zxx\"", "language = \"kmr\""),
+                "schema = 1\n");
+
+        for (String content : foreign) {
+            target.content = Optional.of(content);
+            assertThat(publish()).isEqualTo(new PackPublication.Foreign(CRATE));
+        }
+        assertThat(target.proposed).isEmpty();
+        assertThat(entries.settled).doesNotContain(a.id()).isEmpty();
+    }
+
+    @Test
+    void the_min_engine_of_an_existing_pack_is_kept() {
+        PackEntry a = vowel("a");
+        target.content = Optional.of(packOf(a).replace("0.2.0-alpha.1", "0.9.0"));
+        row(a, PackEntryStatus.LANDED, true);
+        approved(vowel("e"));
+
+        publish();
+
+        assertThat(target.proposed.getFirst()).contains("min_engine = \"0.9.0\"", "inventory_version = 1\n");
+    }
+
+    @Test
+    void the_inventory_version_of_an_existing_pack_is_kept() {
+        PackEntry a = vowel("a");
+        target.content = Optional.of(packOf(a).replace("inventory_version = 1", "inventory_version = 7"));
+        row(a, PackEntryStatus.LANDED, true);
+        approved(vowel("e"));
+
+        publish();
+
+        assertThat(target.proposed.getFirst()).contains("inventory_version = 7\n", "0.2.0-alpha.1");
+    }
+
+    @Test
+    void another_source_alone_makes_no_proposal() {
+        PackEntry a = vowel("a");
+        target.content = Optional.of(packOf(a).replace("Knowledge of volunteers on Werger", "an older source"));
+        row(a, PackEntryStatus.LANDED, true);
+        contributor(a, "a newer source", new Credit.None());
+
+        assertThat(publish()).isEqualTo(new PackPublication.UpToDate());
+    }
+
+    @Test
+    void the_body_names_sources_licence_and_credits() {
+        PackEntry a = approved(vowel("a"));
+        PackEntry e = approved(vowel("e"));
+        contributor(a, "my grandmother", new Credit.Named("Berfîn"));
+        contributor(e, "a dictionary", new Credit.Alias("@octocat"));
+
+        publish();
+
+        assertThat(target.descriptions.getFirst())
+                .contains("my grandmother", "a dictionary", "CC0-1.0", "Berfîn", "@octocat")
+                .doesNotContain(a.submitter().toString(), e.id().toString());
+        assertThat(target.proposed.getFirst()).contains("source = \"a dictionary; my grandmother\"");
+    }
+
+    @Test
+    void credit_none_puts_no_name_in_the_body() {
+        PackEntry a = approved(vowel("a"));
+        contributor(a, "kept after deletion", new Credit.None());
+
+        publish();
+
+        assertThat(target.descriptions.getFirst())
+                .contains("kept after deletion")
+                .doesNotContain("Credits", a.submitter().toString());
+    }
+
+    @Test
+    void one_speaker_entries_are_listed() {
+        row(sound(UUID.randomUUID(), "a", SoundClass.VOWEL, "av"), PackEntryStatus.ONE_SPEAKER, false);
+        row(spelling("a", "a"), PackEntryStatus.ONE_SPEAKER, false);
+        approved(vowel("e"));
+
+        publish();
+
+        assertThat(target.descriptions.getFirst())
+                .contains("One speaker only:\nsound a (av)\nspelling a (a)\n")
+                .doesNotContain("sound e");
+    }
+
+    @Test
+    void a_draft_names_the_borrowed_voice_and_a_crate_pack_does_not() {
+        approved(vowel("a"));
+        entries.baseVoice = Optional.of("tr_TR-fahrettin-medium");
+
+        publish();
+        target.path = CRATE;
+        publish();
+
+        assertThat(target.descriptions.getFirst())
+                .contains("heard only in the borrowed voice `tr_TR-fahrettin-medium`");
+        assertThat(target.descriptions.getLast()).doesNotContain("borrowed voice");
+    }
+
+    @Test
+    void volunteer_text_cannot_leave_the_code_block_or_name_an_email_address() {
+        PackEntry a = approved(vowel("a"));
+        contributor(a, "````\n@octocat <me@example.org>", new Credit.Named("you@example.org"));
+
+        publish();
+
+        String body = target.descriptions.getFirst();
+        assertThat(body).contains("\n`````\n", "@octocat").doesNotContain("@example.org");
+        assertThat(body.indexOf("\n`````\n")).isLessThan(body.indexOf("@octocat"));
+        assertThat(body).endsWith("\n`````\n");
+        assertThat(target.proposed.getFirst()).doesNotContain("@example.org");
+    }
+
+    @Test
+    void a_very_long_body_is_cut_to_what_GitHub_accepts() {
+        PackEntry a = approved(vowel("a"));
+        contributor(a, "x".repeat(100_000), new Credit.None());
+
+        publish();
+
+        assertThat(target.descriptions.getFirst().length()).isLessThan(65_536);
+        assertThat(target.descriptions.getFirst()).endsWith("\n```\n");
+    }
+
+    @Test
+    void a_code_that_is_not_three_lowercase_letters_never_reaches_the_target() {
+        assertThat(publisher.publish("../x")).isInstanceOf(Result.Err.class);
+        assertThat(target.proposed).isEmpty();
+    }
+}
