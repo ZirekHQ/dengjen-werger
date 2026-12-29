@@ -293,16 +293,32 @@ class PackEntryReviewIT {
     void rejecting_a_stand_in_that_has_landed_restores_nothing() {
         UUID old = marked("a", "landed");
         UUID change = changed(old, "b");
+        landMarked(change);
+        reject(second, change);
+
+        assertThat(reject(third, change)).isEqualTo(Result.ok(PackEntryStatus.REJECTED));
+        assertThat(row(old)).startsWith("superseded");
+    }
+
+    @Test
+    void a_stand_in_that_has_landed_can_be_rejected_beside_a_newer_holder_of_the_old_letters() {
+        UUID old = marked("a", "landed");
+        UUID change = changed(old, "b");
+        landMarked(change);
+        reject(second, change);
+        saved("a");
+
+        assertThat(reject(third, change)).isEqualTo(Result.ok(PackEntryStatus.REJECTED));
+        assertThat(row(old)).startsWith("superseded");
+    }
+
+    private void landMarked(UUID id) {
         db.jdbc()
                 .update(
                         "update pack_entries set status = 'landed', one_speaker = true, overridden_by = ?, "
                                 + "landed = true where id = ?",
                         maintainer.id(),
-                        change);
-        reject(second, change);
-
-        assertThat(reject(third, change)).isEqualTo(Result.ok(PackEntryStatus.REJECTED));
-        assertThat(row(old)).startsWith("superseded");
+                        id);
     }
 
     private Result<EntryError, PackEntryStatus> review(PackEntryService on, User by, UUID id, ReviewVerdict verdict) {

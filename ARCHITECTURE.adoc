@@ -131,8 +131,8 @@ it's enforced by convention and PR review only.
  Another speaker's approval removes it, and a rejection reopens the entry as
  `pending_review`. Reviews are keyed by entry and round
  (`pack_entries.review_round`), and unique per entry and reviewer: a reopening
- starts a new round, which only someone who has not reviewed the entry can
- decide. The status changes only while the entry still has the status, mark
+ starts a new round, and it takes a verdict only from someone who has not
+ reviewed the entry. The status changes only while the entry still has the status, mark
  and round the request read, in the transaction that stores the review. A
  reopened entry that is in the pack stays `landed = true`: approving it lands
  it again, overriding it lands it with the mark, and a second rejection makes
