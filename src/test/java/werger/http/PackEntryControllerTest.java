@@ -1,0 +1,257 @@
+package werger.http;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import werger.adapters.db.PackEntryRepo;
+import werger.adapters.db.UserRepo;
+import werger.domain.Credit;
+import werger.domain.EntryView;
+import werger.domain.Language;
+import werger.domain.PackEntry;
+import werger.domain.PackEntryStatus;
+import werger.domain.Role;
+import werger.domain.SoundClass;
+import werger.domain.User;
+import werger.domain.UserStatus;
+import werger.ports.Result;
+import werger.service.EntryError;
+import werger.service.PackEntryService;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class PackEntryControllerTest {
+    private static final String SUBJECT = "supabase-user-1";
+    private static final User ACTIVE = new User(
+            UUID.randomUUID(),
+            SUBJECT,
+            Role.CONTRIBUTOR,
+            UserStatus.ACTIVE,
+            ZoneId.of("UTC"),
+            Optional.empty(),
+            Optional.empty(),
+            false);
+    private static final PackEntry.Sound SOUND = new PackEntry.Sound(
+            UUID.randomUUID(),
+            "kmr",
+            ACTIVE.id(),
+            Instant.parse("2026-12-29T12:00:00Z"),
+            Optional.empty(),
+            "ʃ",
+            SoundClass.CONSONANT,
+            "şev");
+    private static final String SOUND_JSON =
+            "{\"kind\":\"sound\",\"symbol\":\"ʃ\",\"soundClass\":\"CONSONANT\",\"exampleWord\":\"şev\"}";
+    private static final String ENTRIES = "/languages/kmr/entries";
+    private static final String ENTRY = ENTRIES + "/" + SOUND.id();
+
+    @Autowired
+    private MockMvc mvc;
+
+    @MockitoBean
+    private UserRepo users;
+
+    @MockitoBean
+    private PackEntryRepo entries;
+
+    @MockitoBean
+    private PackEntryService service;
+
+    @BeforeEach
+    void signIn() {
+        when(users.findOrProvision(SUBJECT)).thenReturn(ACTIVE);
+        when(entries.find(SOUND.id())).thenReturn(Optional.of(new EntryView(SOUND, PackEntryStatus.PENDING_REVIEW)));
+    }
+
+    private static MockHttpServletRequestBuilder signedIn(MockHttpServletRequestBuilder request, String json) {
+        return request.with(jwt().jwt(token -> token.subject(SUBJECT)))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json);
+    }
+
+    @Test
+    void theEntriesOfALanguageAreListedWithTheirStatus() throws Exception {
+        when(service.list("kmr")).thenReturn(List.of(new EntryView(SOUND, PackEntryStatus.ONE_SPEAKER)));
+
+        mvc.perform(signedIn(get(ENTRIES), ""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].kind").value("sound"))
+                .andExpect(jsonPath("$[0].status").value("one_speaker"))
+                .andExpect(jsonPath("$[0].symbol").value("ʃ"))
+                .andExpect(jsonPath("$[0].submitter").doesNotExist());
+    }
+
+    @Test
+    void aSavedEntryAnswersCreated() throws Exception {
+        when(service.save(eq(ACTIVE), any())).thenReturn(Result.ok(SOUND));
+
+        mvc.perform(signedIn(post(ENTRIES), SOUND_JSON))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("pending_review"))
+                .andExpect(jsonPath("$.exampleWord").value("şev"));
+    }
+
+    @Test
+    void aSpellingBodyBecomesASpellingOfThePathLanguage() throws Exception {
+        ArgumentCaptor<PackEntry> draft = ArgumentCaptor.forClass(PackEntry.class);
+        when(service.save(eq(ACTIVE), draft.capture())).thenReturn(Result.ok(SOUND));
+
+        mvc.perform(signedIn(
+                        post(ENTRIES),
+                        "{\"kind\":\"spelling\",\"letters\":\"ş\",\"sounds\":[\"ʃ\"],"
+                                + "\"exampleWritten\":\"şev\",\"exampleSaid\":[\"ʃ\",\"ɛ\",\"v\"],\"note\":\" \"}"))
+                .andExpect(status().isCreated());
+
+        assertThat(draft.getValue()).isInstanceOfSatisfying(PackEntry.Spelling.class, spelling -> {
+            assertThat(spelling.language()).isEqualTo("kmr");
+            assertThat(spelling.sounds()).containsExactly("ʃ");
+            assertThat(spelling.note()).isEmpty();
+        });
+    }
+
+    @Test
+    void anIncompleteEntryIsUnprocessable() throws Exception {
+        for (String body : List.of(
+                "{}",
+                "{\"kind\":\"sound\",\"symbol\":\"ʃ\"}",
+                "{\"kind\":\"spelling\",\"letters\":\"ş\",\"sounds\":[null],\"exampleWritten\":\"şev\","
+                        + "\"exampleSaid\":[\"ʃ\"]}")) {
+            mvc.perform(signedIn(post(ENTRIES), body))
+                    .andExpect(status().isUnprocessableContent())
+                    .andExpect(jsonPath("$.error").value("invalid-entry"));
+        }
+    }
+
+    @Test
+    void aSecondEntryForTheSameKeyIsAConflict() throws Exception {
+        when(service.save(eq(ACTIVE), any())).thenReturn(Result.err(new EntryError.Conflict()));
+
+        mvc.perform(signedIn(post(ENTRIES), SOUND_JSON))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("conflict"));
+    }
+
+    @Test
+    void savingWithoutTermsIsForbidden() throws Exception {
+        when(service.save(eq(ACTIVE), any())).thenReturn(Result.err(new EntryError.TermsMissing()));
+
+        mvc.perform(signedIn(post(ENTRIES), SOUND_JSON))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("terms-missing"));
+    }
+
+    @Test
+    void aChangeAnswersCreatedWithTheNewEntry() throws Exception {
+        when(service.replace(eq(ACTIVE), eq(SOUND.id()), any())).thenReturn(Result.ok(SOUND));
+
+        mvc.perform(signedIn(put(ENTRY), SOUND_JSON)).andExpect(status().isCreated());
+    }
+
+    @Test
+    void changingAnUnknownEntryIsNotFound() throws Exception {
+        when(service.replace(eq(ACTIVE), eq(SOUND.id()), any())).thenReturn(Result.err(new EntryError.NotFound()));
+
+        mvc.perform(signedIn(put(ENTRY), SOUND_JSON))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value("not-found"));
+    }
+
+    @Test
+    void aWithdrawalAnswersNoContent() throws Exception {
+        when(service.withdraw(ACTIVE, SOUND.id())).thenReturn(Result.ok(null));
+
+        mvc.perform(signedIn(delete(ENTRY), "")).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void withdrawingAnotherSpeakersEntryIsForbidden() throws Exception {
+        when(service.withdraw(ACTIVE, SOUND.id())).thenReturn(Result.err(new EntryError.NotYours()));
+
+        mvc.perform(signedIn(delete(ENTRY), ""))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("not-yours"));
+    }
+
+    @Test
+    void withdrawingThroughAnotherLanguageIsNotFound() throws Exception {
+        mvc.perform(signedIn(delete("/languages/abc/entries/" + SOUND.id()), ""))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value("not-found"));
+    }
+
+    @Test
+    void aNewLanguageAnswersCreated() throws Exception {
+        Language language = new Language("qaa", "Example");
+        when(service.addLanguage(ACTIVE, language)).thenReturn(Result.ok(language));
+
+        mvc.perform(signedIn(post("/languages"), "{\"code\":\"qaa\",\"name\":\" Example \"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.code").value("qaa"));
+    }
+
+    @Test
+    void anExistingLanguageCodeIsAConflict() throws Exception {
+        when(service.addLanguage(eq(ACTIVE), any())).thenReturn(Result.err(new EntryError.Conflict()));
+
+        mvc.perform(signedIn(post("/languages"), "{\"code\":\"kmr\",\"name\":\"Kurmanji\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("language-exists"));
+    }
+
+    @Test
+    void aLanguageNeedsAThreeLetterCodeAndAName() throws Exception {
+        for (String body : List.of("{}", "{\"code\":\"KM\",\"name\":\"x\"}", "{\"code\":\"qaa\",\"name\":\" \"}")) {
+            mvc.perform(signedIn(post("/languages"), body))
+                    .andExpect(status().isUnprocessableContent())
+                    .andExpect(jsonPath("$.error").value("invalid-language"));
+        }
+    }
+
+    @Test
+    void theTermsAreStoredWithTheCreditChoice() throws Exception {
+        mvc.perform(signedIn(
+                        put("/volunteer/terms"),
+                        "{\"sources\":\"my own speech\",\"credit\":\"alias\",\"creditText\":\"Zana\"}"))
+                .andExpect(status().isNoContent());
+
+        verify(service).acceptTerms(ACTIVE, "my own speech", new Credit.Alias("Zana"));
+    }
+
+    @Test
+    void termsNeedSourcesAndAUsableCredit() throws Exception {
+        for (String body : List.of(
+                "{}",
+                "{\"sources\":\" \",\"credit\":\"none\"}",
+                "{\"sources\":\"me\",\"credit\":\"named\"}",
+                "{\"sources\":\"me\",\"credit\":\"other\",\"creditText\":\"x\"}")) {
+            mvc.perform(signedIn(put("/volunteer/terms"), body))
+                    .andExpect(status().isUnprocessableContent())
+                    .andExpect(jsonPath("$.error").value("invalid-terms"));
+        }
+    }
+}

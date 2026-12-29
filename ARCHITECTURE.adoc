@@ -52,7 +52,8 @@ src/main/java/werger/
 │   └── db/              Db, DbConfig, *Repo (UserRepo, PronunciationFixRepo, ...) — HikariCP pool over pgjdbc
 ├── service/   DraftCredit           — pure: scores a submission against its machine-translated draft
 │              ListeningService      — test sentences and their audio, cached once spoken
-├── http/      HealthController, MeController, PronunciationFixController, ListeningController — HTTP entrypoints;
+├── http/      HealthController, MeController, PronunciationFixController, PackEntryController,
+│              ListeningController — HTTP entrypoints;
 │              SupabaseAuth checks sign-in tokens, SignedInUser provisions the user
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
 └── WergerApplication                — Spring Boot entrypoint
@@ -103,11 +104,16 @@ it's enforced by convention and PR review only.
  branch after the read survives the merge. Edits pushed to that branch by hand
  do not survive the next change. Nothing calls the publisher yet; the jobs
  endpoint (task 18) will.
-* *Volunteer pack entries have types and tables, but no behaviour yet* (#164).
- A `PackEntry` is a Sound or a Spelling of one language, stored in
- `pack_entries` (`V11`). The database allows one live entry per language, kind
- and key (the symbol of a Sound, the letters of a Spelling), and forbids a
- review of one's own entry.
+* *Volunteer pack entries are never edited in place* (#164, #165). A
+ `PackEntry` is a Sound or a Spelling of one language, stored in `pack_entries`
+ (`V11`). The database allows one live entry per language, kind and key (the
+ symbol of a Sound, the letters of a Spelling), and forbids a review of one's
+ own entry. A change marks the old entry `superseded` and inserts a new one
+ that waits for review; a withdrawal only marks it, and a landed entry cannot
+ be withdrawn. Only the submitter or a maintainer does either. A save needs
+ accepted volunteer terms. The first entry of a language makes its submitter a
+ speaker of it, decided under a lock on the language row. Purging an account
+ sets its credit to none and keeps its sources. Nothing reviews entries yet.
 * *GraalVM native-image on Cloud Run* remains the target, chosen for
  cold-start latency given request-driven (not always-on) traffic. The
  build ships a JVM image today (see `Dockerfile`); a native build via

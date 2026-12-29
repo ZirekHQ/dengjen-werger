@@ -13,6 +13,7 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import werger.domain.Credit;
 import werger.domain.Role;
 import werger.domain.User;
 import werger.domain.UserStatus;
@@ -176,6 +177,22 @@ class UserRepoIT {
 
         assertThat(column(user, "status")).isEqualTo("deleted");
         assertThat(column(user, "id")).isEqualTo(user.toString());
+    }
+
+    @Test
+    void purgeRemovesTheCreditButKeepsTheSources() {
+        UUID user = db.newUser();
+        new PackEntryRepo(db.jdbc()).saveTerms(user, "my own speech", new Credit.Named("Rojda"));
+
+        repo.purge(user);
+
+        assertThat(db.jdbc()
+                        .queryForObject(
+                                "select sources || ' ' || credit_kind || ' ' || coalesce(credit_text, '-') "
+                                        + "from volunteer_terms where user_id = ?",
+                                String.class,
+                                user))
+                .isEqualTo("my own speech none -");
     }
 
     @Test

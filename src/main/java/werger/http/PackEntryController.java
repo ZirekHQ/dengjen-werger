@@ -1,0 +1,316 @@
+package werger.http;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+import werger.adapters.db.PackEntryRepo;
+import werger.domain.Credit;
+import werger.domain.EntryView;
+import werger.domain.Language;
+import werger.domain.PackEntry;
+import werger.domain.PackEntryStatus;
+import werger.domain.SoundClass;
+import werger.domain.User;
+import werger.http.PronunciationFixController.Problem;
+import werger.ports.Result;
+import werger.service.EntryError;
+import werger.service.PackEntryService;
+
+/** The volunteer site's calls: the terms, new languages, and the Sounds and Spelling of a language. */
+@RestController
+public class PackEntryController {
+    private final PackEntryService service;
+    private final PackEntryRepo entries;
+
+    /**
+     * An entry as the volunteer typed it. {@code kind} is {@code sound} or {@code spelling}; only the fields of that
+     * kind are read.
+     */
+    public record EntryForm(
+            String kind,
+            String symbol,
+            SoundClass soundClass,
+            String exampleWord,
+            String letters,
+            List<String> sounds,
+            String exampleWritten,
+            List<String> exampleSaid,
+            String note) {
+        Optional<PackEntry> draft(String language) {
+            return switch (Objects.requireNonNullElse(kind, "")) {
+                case "sound" -> sound(language);
+                case "spelling" -> spelling(language);
+                default -> Optional.empty();
+            };
+        }
+
+        private Optional<PackEntry> sound(String language) {
+            if (soundClass == null || !filled(symbol) || !filled(exampleWord)) {
+                return Optional.empty();
+            }
+            return Optional.of(new PackEntry.Sound(
+                    UUID.randomUUID(),
+                    language,
+                    UUID.randomUUID(),
+                    Instant.EPOCH,
+                    typedNote(),
+                    symbol,
+                    soundClass,
+                    exampleWord.strip()));
+        }
+
+        private Optional<PackEntry> spelling(String language) {
+            if (!filled(letters) || !filled(exampleWritten) || !filled(sounds) || !filled(exampleSaid)) {
+                return Optional.empty();
+            }
+            return Optional.of(new PackEntry.Spelling(
+                    UUID.randomUUID(),
+                    language,
+                    UUID.randomUUID(),
+                    Instant.EPOCH,
+                    typedNote(),
+                    letters,
+                    sounds,
+                    exampleWritten.strip(),
+                    exampleSaid));
+        }
+
+        private Optional<String> typedNote() {
+            return Optional.ofNullable(note).map(String::strip).filter(text -> !text.isEmpty());
+        }
+
+        private static boolean filled(String text) {
+            return text != null && !text.isBlank();
+        }
+
+        private static boolean filled(List<String> texts) {
+            return texts != null && !texts.isEmpty() && texts.stream().allMatch(EntryForm::filled);
+        }
+    }
+
+    /** An entry as the page shows it, without its submitter. The fields of the other kind are null. */
+    public record EntryResponse(
+            UUID id,
+            String kind,
+            String status,
+            String note,
+            String symbol,
+            SoundClass soundClass,
+            String exampleWord,
+            String letters,
+            List<String> sounds,
+            String exampleWritten,
+            List<String> exampleSaid) {
+        static EntryResponse of(PackEntry entry, PackEntryStatus status) {
+            String state = status.name().toLowerCase(Locale.ROOT);
+            String note = entry.note().orElse(null);
+            return switch (entry) {
+                case PackEntry.Sound s ->
+                    new EntryResponse(
+                            s.id(),
+                            "sound",
+                            state,
+                            note,
+                            s.symbol(),
+                            s.soundClass(),
+                            s.exampleWord(),
+                            null,
+                            null,
+                            null,
+                            null);
+                case PackEntry.Spelling s ->
+                    new EntryResponse(
+                            s.id(),
+                            "spelling",
+                            state,
+                            note,
+                            null,
+                            null,
+                            null,
+                            s.letters(),
+                            s.sounds(),
+                            s.exampleWritten(),
+                            s.exampleSaid());
+            };
+        }
+    }
+
+    /** A language to add. */
+    public record NewLanguage(String code, String name) {}
+
+    /** The acceptance of the CC0-1.0 terms. {@code credit} is {@code named}, {@code alias} or {@code none}. */
+    public record Terms(String sources, String credit, String creditText) {
+        Optional<Credit> parsedCredit() {
+            boolean typed = creditText != null && !creditText.isBlank();
+            return switch (Objects.requireNonNullElse(credit, "")) {
+                case "named" -> typed ? Optional.of(new Credit.Named(creditText.strip())) : Optional.empty();
+                case "alias" -> typed ? Optional.of(new Credit.Alias(creditText.strip())) : Optional.empty();
+                case "none" -> Optional.of(new Credit.None());
+                default -> Optional.empty();
+            };
+        }
+    }
+
+    /**
+     * Serves entries through {@code service}, reading single entries from {@code entries}.
+     *
+     * @param service changing the pack
+     * @param entries the entry repository
+     */
+    public PackEntryController(PackEntryService service, PackEntryRepo entries) {
+        this.service = service;
+        this.entries = entries;
+    }
+
+    /**
+     * Records that the volunteer accepts the terms, where their knowledge comes from and how to name them.
+     *
+     * @param user the signed-in volunteer
+     * @param terms their choices
+     * @return 204, or 422 if sources or credit are unusable
+     */
+    @PutMapping("/volunteer/terms")
+    public ResponseEntity<Object> accept(User user, @RequestBody Terms terms) {
+        Optional<Credit> credit = terms.parsedCredit();
+        if (credit.isEmpty() || terms.sources() == null || terms.sources().isBlank()) {
+            return unprocessable("invalid-terms", "name your sources and choose named, alias or none");
+        }
+        service.acceptTerms(user, terms.sources().strip(), credit.get());
+        return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Adds a language.
+     *
+     * @param user the signed-in volunteer
+     * @param language its code and name
+     * @return 201, 409 if the code is taken, or 422
+     */
+    @PostMapping("/languages")
+    public ResponseEntity<Object> addLanguage(User user, @RequestBody NewLanguage language) {
+        String code = Objects.requireNonNullElse(language.code(), "");
+        String name = Objects.requireNonNullElse(language.name(), "").strip();
+        if (!code.matches("[a-z]{3}") || name.isEmpty()) {
+            return unprocessable("invalid-language", "a language needs a code of three lowercase letters and a name");
+        }
+        return service.addLanguage(user, new Language(code, name))
+                .fold(
+                        error -> problem(HttpStatus.CONFLICT, "language-exists", "this code is already in use"),
+                        added -> ResponseEntity.status(HttpStatus.CREATED).body(added));
+    }
+
+    /**
+     * The entries of a language.
+     *
+     * @param user the signed-in volunteer
+     * @param code the language
+     * @return each entry with its status
+     */
+    @GetMapping("/languages/{code}/entries")
+    public List<EntryResponse> list(User user, @PathVariable String code) {
+        return service.list(code).stream()
+                .map(view -> EntryResponse.of(view.entry(), view.status()))
+                .toList();
+    }
+
+    /**
+     * Stores a new entry for review.
+     *
+     * @param user the signed-in volunteer
+     * @param code the language
+     * @param form what they typed
+     * @return 201, 403, 404, 409 or 422
+     */
+    @PostMapping("/languages/{code}/entries")
+    public ResponseEntity<Object> save(User user, @PathVariable String code, @RequestBody EntryForm form) {
+        return form.draft(code)
+                .map(draft -> created(service.save(user, draft)))
+                .orElseGet(PackEntryController::invalidEntry);
+    }
+
+    /**
+     * Changes an entry, which sends it back to review.
+     *
+     * @param user the signed-in volunteer
+     * @param code the language
+     * @param id the entry to change
+     * @param form what they typed
+     * @return 201 with the new entry, or 403, 404, 409 or 422
+     */
+    @PutMapping("/languages/{code}/entries/{id}")
+    public ResponseEntity<Object> replace(
+            User user, @PathVariable String code, @PathVariable UUID id, @RequestBody EntryForm form) {
+        return form.draft(code)
+                .map(draft -> created(service.replace(user, id, draft)))
+                .orElseGet(PackEntryController::invalidEntry);
+    }
+
+    /**
+     * Withdraws an entry.
+     *
+     * @param user the signed-in volunteer
+     * @param code the language
+     * @param id the entry
+     * @return 204, or 403, 404 or 409
+     */
+    @DeleteMapping("/languages/{code}/entries/{id}")
+    public ResponseEntity<Object> withdraw(User user, @PathVariable String code, @PathVariable UUID id) {
+        boolean here = entries.find(id)
+                .map(EntryView::entry)
+                .filter(entry -> entry.language().equals(code))
+                .isPresent();
+        if (!here) {
+            return refused(new EntryError.NotFound());
+        }
+        return service.withdraw(user, id)
+                .fold(
+                        PackEntryController::refused,
+                        done -> ResponseEntity.noContent().build());
+    }
+
+    private static ResponseEntity<Object> created(Result<EntryError, PackEntry> result) {
+        return result.fold(
+                PackEntryController::refused,
+                entry -> ResponseEntity.status(HttpStatus.CREATED)
+                        .body(EntryResponse.of(entry, PackEntryStatus.PENDING_REVIEW)));
+    }
+
+    private static ResponseEntity<Object> refused(EntryError error) {
+        return switch (error) {
+            case EntryError.Conflict _ ->
+                problem(
+                        HttpStatus.CONFLICT,
+                        "conflict",
+                        "another entry holds this, or the entry has landed or changed");
+            case EntryError.NotFound _ -> problem(HttpStatus.NOT_FOUND, "not-found", "no such language or entry");
+            case EntryError.NotYours _ ->
+                problem(HttpStatus.FORBIDDEN, "not-yours", "only the submitter or a maintainer may do this");
+            case EntryError.TermsMissing _ ->
+                problem(HttpStatus.FORBIDDEN, "terms-missing", "accept the volunteer terms first");
+        };
+    }
+
+    private static ResponseEntity<Object> invalidEntry() {
+        return unprocessable("invalid-entry", "fill in every field of a sound or a spelling");
+    }
+
+    private static ResponseEntity<Object> unprocessable(String error, String detail) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, error, detail);
+    }
+
+    private static ResponseEntity<Object> problem(HttpStatus status, String error, String detail) {
+        return ResponseEntity.status(status).body(new Problem(error, detail));
+    }
+}

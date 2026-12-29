@@ -78,7 +78,8 @@ approved entries reach the eDeng pack through an automated pull request. Built i
 |===
 |Slice |Ships |Status
 
-|1. Types and schema (#164) |`PackEntry`, `PackEntryStatus`, `SoundClass`, `Credit`, `V11` migration; nothing uses them yet |Done
+|1. Types and schema (#164) |`PackEntry`, `PackEntryStatus`, `SoundClass`, `Credit`, `V11` migration |Done
+|2. Entries (#165) |`PackEntryRepo`, `PackEntryService`, `PackEntryController`: terms, new languages, save, change, withdraw, race-tested; no review yet |Done
 |===
 
 == Then: Milestone 3 — Contributor-Facing Surface

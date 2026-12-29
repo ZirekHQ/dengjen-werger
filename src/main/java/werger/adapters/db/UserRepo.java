@@ -57,18 +57,26 @@ public class UserRepo {
 
     /**
      * Strips the personal details and marks the account deleted, keeping the row so contributions stay attributed.
-     * Purging twice is harmless.
+     * The volunteer's credit becomes none; their sources stay, because a published pack names them. Purging twice is
+     * harmless.
      *
      * @param id the user to purge
      * @return false only when no such user exists
      */
     public boolean purge(UUID id) {
-        int rows = jdbc.update("""
-                update users
-                set email = null, email_opt_in = false, auth_provider_ref = null, status = 'deleted'
-                where id = ?
-                """, id);
-        return rows == 1;
+        Integer rows = jdbc.queryForObject("""
+                with purged as (
+                  update users
+                  set email = null, email_opt_in = false, auth_provider_ref = null, status = 'deleted'
+                  where id = ?
+                  returning id
+                ), uncredited as (
+                  update volunteer_terms set credit_kind = 'none', credit_text = null
+                  where user_id in (select id from purged)
+                )
+                select count(*) from purged
+                """, Integer.class, id);
+        return Integer.valueOf(1).equals(rows);
     }
 
     /**

@@ -15,11 +15,13 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import werger.adapters.db.Db;
 import werger.adapters.db.DbConfig;
+import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.PronunciationFixRepo;
 import werger.adapters.db.UserRepo;
 import werger.adapters.dengjen.DengjenGrpcSynthesizer;
 import werger.ports.SpeechSynthesizer;
 import werger.service.ListeningService;
+import werger.service.PackEntryService;
 import werger.service.PronunciationFixService;
 
 /** The one place that picks concrete adapters for the services the HTTP layer calls. */
@@ -102,6 +104,30 @@ public class AppWiring {
     PronunciationFixService pronunciationFixService(
             PronunciationFixRepo fixes, TransactionTemplate transactions, Clock clock) {
         return new PronunciationFixService(fixes, transactions, clock);
+    }
+
+    /**
+     * Pack entries, their languages and volunteer terms.
+     *
+     * @param jdbc JDBC access
+     * @return the repository
+     */
+    @Bean
+    PackEntryRepo packEntryRepo(JdbcTemplate jdbc) {
+        return new PackEntryRepo(jdbc);
+    }
+
+    /**
+     * Saving, changing and withdrawing pack entries.
+     *
+     * @param entries the entry repository
+     * @param transactions transactions over the pool
+     * @param clock the wall clock
+     * @return the service
+     */
+    @Bean
+    PackEntryService packEntryService(PackEntryRepo entries, TransactionTemplate transactions, Clock clock) {
+        return new PackEntryService(entries, transactions, clock);
     }
 
     /**

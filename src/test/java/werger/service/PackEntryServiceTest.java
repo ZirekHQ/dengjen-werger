@@ -1,0 +1,293 @@
+package werger.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.text.Normalizer;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import werger.adapters.db.PackEntryRepo;
+import werger.domain.Credit;
+import werger.domain.EntryView;
+import werger.domain.Language;
+import werger.domain.PackEntry;
+import werger.domain.PackEntryStatus;
+import werger.domain.Role;
+import werger.domain.User;
+import werger.domain.UserStatus;
+import werger.ports.Result;
+
+class PackEntryServiceTest {
+    private static final Instant NOW = Instant.parse("2026-12-29T12:00:00Z");
+    private static final User SPEAKER = user(Role.CONTRIBUTOR);
+    private static final User OTHER = user(Role.CONTRIBUTOR);
+    private static final User MAINTAINER = user(Role.MAINTAINER);
+
+    /** In memory; the SQL and the races are proven against Postgres in the integration tests. */
+    private static final class StubEntries extends PackEntryRepo {
+        final Map<UUID, EntryView> rows = new LinkedHashMap<>();
+        final Set<String> languages = new LinkedHashSet<>(List.of("kmr"));
+        final Set<UUID> accepted = new LinkedHashSet<>();
+        final Set<UUID> speakers = new LinkedHashSet<>();
+
+        StubEntries() {
+            super(new JdbcTemplate());
+        }
+
+        @Override
+        public boolean hasTerms(UUID user) {
+            return accepted.contains(user);
+        }
+
+        @Override
+        public void saveTerms(UUID user, String sources, Credit credit) {
+            accepted.add(user);
+        }
+
+        @Override
+        public boolean createLanguage(Language language, UUID creator) {
+            return languages.add(language.code());
+        }
+
+        @Override
+        public boolean lockLanguage(String code) {
+            return languages.contains(code);
+        }
+
+        @Override
+        public boolean hasEntries(String language) {
+            return rows.values().stream().anyMatch(row -> row.entry().language().equals(language));
+        }
+
+        @Override
+        public void addSpeaker(String language, UUID user) {
+            speakers.add(user);
+        }
+
+        @Override
+        public boolean insertIfFree(PackEntry entry) {
+            boolean taken = rows.values().stream()
+                    .anyMatch(row -> row.status() != PackEntryStatus.SUPERSEDED
+                            && row.entry().language().equals(entry.language())
+                            && key(row.entry()).equals(key(entry)));
+            if (!taken) {
+                rows.put(entry.id(), new EntryView(entry, PackEntryStatus.PENDING_REVIEW));
+            }
+            return !taken;
+        }
+
+        @Override
+        public Optional<EntryView> find(UUID id) {
+            return Optional.ofNullable(rows.get(id));
+        }
+
+        @Override
+        public List<EntryView> list(String language) {
+            return List.copyOf(rows.values());
+        }
+
+        @Override
+        public boolean supersede(UUID id) {
+            return move(id, Set.of(PackEntryStatus.SUPERSEDED));
+        }
+
+        @Override
+        public boolean withdraw(UUID id) {
+            return move(id, Set.of(PackEntryStatus.SUPERSEDED, PackEntryStatus.LANDED));
+        }
+
+        void set(UUID id, PackEntryStatus status) {
+            rows.put(id, new EntryView(rows.get(id).entry(), status));
+        }
+
+        private boolean move(UUID id, Set<PackEntryStatus> blocked) {
+            if (blocked.contains(rows.get(id).status())) {
+                return false;
+            }
+            set(id, PackEntryStatus.SUPERSEDED);
+            return true;
+        }
+
+        private static String key(PackEntry entry) {
+            return switch (entry) {
+                case PackEntry.Sound sound -> "sound " + sound.symbol();
+                case PackEntry.Spelling spelling -> "spelling " + spelling.letters();
+            };
+        }
+    }
+
+    private final StubEntries entries = new StubEntries();
+    private final PackEntryService service =
+            new PackEntryService(entries, NoTransactions.template(), Clock.fixed(NOW, ZoneOffset.UTC));
+
+    @BeforeEach
+    void acceptTerms() {
+        List.of(SPEAKER, OTHER, MAINTAINER)
+                .forEach(user -> service.acceptTerms(user, "my own speech", new Credit.None()));
+    }
+
+    private static User user(Role role) {
+        return new User(
+                UUID.randomUUID(),
+                "subject",
+                role,
+                UserStatus.ACTIVE,
+                ZoneId.of("UTC"),
+                Optional.empty(),
+                Optional.empty(),
+                false);
+    }
+
+    private static PackEntry spelling(String language, String letters) {
+        return new PackEntry.Spelling(
+                UUID.randomUUID(),
+                language,
+                UUID.randomUUID(),
+                Instant.EPOCH,
+                Optional.empty(),
+                letters,
+                List.of("t͡ʃ"),
+                "çav",
+                List.of("t͡ʃ", "a", "v"));
+    }
+
+    private PackEntry saved(User by, String letters) {
+        return switch (service.save(by, spelling("kmr", letters))) {
+            case Result.Ok<EntryError, PackEntry>(PackEntry entry) -> entry;
+            case Result.Err<EntryError, PackEntry>(EntryError error) -> throw new AssertionError(error.toString());
+        };
+    }
+
+    private PackEntryStatus status(PackEntry entry) {
+        return entries.rows.get(entry.id()).status();
+    }
+
+    @Test
+    void save_stamps_the_submitter_and_the_clock() {
+        PackEntry entry = saved(SPEAKER, "ç");
+
+        assertThat(entry.submitter()).isEqualTo(SPEAKER.id());
+        assertThat(entry.submittedAt()).isEqualTo(NOW);
+        assertThat(status(entry)).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+    }
+
+    @Test
+    void save_without_terms_is_refused() {
+        var result = service.save(user(Role.CONTRIBUTOR), spelling("kmr", "ç"));
+
+        assertThat(result).isEqualTo(Result.err(new EntryError.TermsMissing()));
+        assertThat(entries.rows).isEmpty();
+    }
+
+    @Test
+    void save_for_an_unknown_language_is_not_found() {
+        assertThat(service.save(SPEAKER, spelling("zzz", "ç"))).isEqualTo(Result.err(new EntryError.NotFound()));
+    }
+
+    @Test
+    void second_entry_for_the_same_letters_is_a_conflict() {
+        saved(SPEAKER, "ç");
+
+        var result = service.save(OTHER, spelling("kmr", " " + Normalizer.normalize("ç", Normalizer.Form.NFD)));
+
+        assertThat(result).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(entries.rows).hasSize(1);
+    }
+
+    @Test
+    void only_the_first_entry_of_a_language_makes_a_speaker() {
+        saved(SPEAKER, "ç");
+        saved(OTHER, "ş");
+
+        assertThat(entries.speakers).containsExactly(SPEAKER.id());
+    }
+
+    @Test
+    void replace_supersedes_the_old_entry() {
+        PackEntry old = saved(SPEAKER, "ç");
+
+        var result = service.replace(SPEAKER, old.id(), spelling("kmr", "ç"));
+
+        assertThat(result).isInstanceOf(Result.Ok.class);
+        assertThat(status(old)).isEqualTo(PackEntryStatus.SUPERSEDED);
+        assertThat(entries.rows.values())
+                .filteredOn(row -> row.status() == PackEntryStatus.PENDING_REVIEW)
+                .singleElement()
+                .satisfies(row -> assertThat(row.entry().id()).isNotEqualTo(old.id()));
+    }
+
+    @Test
+    void replacing_without_terms_or_an_unknown_entry_or_another_language_is_refused() {
+        PackEntry old = saved(SPEAKER, "ç");
+
+        assertThat(service.replace(user(Role.CONTRIBUTOR), old.id(), spelling("kmr", "ç")))
+                .isEqualTo(Result.err(new EntryError.TermsMissing()));
+        assertThat(service.replace(SPEAKER, UUID.randomUUID(), spelling("kmr", "ç")))
+                .isEqualTo(Result.err(new EntryError.NotFound()));
+        assertThat(service.replace(SPEAKER, old.id(), spelling("abc", "ç")))
+                .isEqualTo(Result.err(new EntryError.NotFound()));
+        assertThat(status(old)).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+    }
+
+    @Test
+    void replacing_onto_letters_another_entry_holds_is_a_conflict() {
+        PackEntry old = saved(SPEAKER, "ç");
+        saved(SPEAKER, "ş");
+
+        assertThat(service.replace(SPEAKER, old.id(), spelling("kmr", "ş")))
+                .isEqualTo(Result.err(new EntryError.Conflict()));
+    }
+
+    @Test
+    void only_the_submitter_or_a_maintainer_replaces() {
+        PackEntry old = saved(SPEAKER, "ç");
+
+        assertThat(service.replace(OTHER, old.id(), spelling("kmr", "ç")))
+                .isEqualTo(Result.err(new EntryError.NotYours()));
+        assertThat(service.replace(MAINTAINER, old.id(), spelling("kmr", "ç"))).isInstanceOf(Result.Ok.class);
+    }
+
+    @Test
+    void only_the_submitter_or_a_maintainer_withdraws() {
+        PackEntry first = saved(SPEAKER, "ç");
+        PackEntry second = saved(SPEAKER, "ş");
+
+        assertThat(service.withdraw(OTHER, first.id())).isEqualTo(Result.err(new EntryError.NotYours()));
+        assertThat(status(first)).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+        assertThat(service.withdraw(SPEAKER, first.id())).isInstanceOf(Result.Ok.class);
+        assertThat(service.withdraw(MAINTAINER, second.id())).isInstanceOf(Result.Ok.class);
+        assertThat(status(first)).isEqualTo(PackEntryStatus.SUPERSEDED);
+        assertThat(status(second)).isEqualTo(PackEntryStatus.SUPERSEDED);
+        assertThat(service.withdraw(SPEAKER, UUID.randomUUID())).isEqualTo(Result.err(new EntryError.NotFound()));
+    }
+
+    @Test
+    void landed_entry_is_replaced_not_deleted() {
+        PackEntry landed = saved(SPEAKER, "ç");
+        entries.set(landed.id(), PackEntryStatus.LANDED);
+
+        assertThat(service.withdraw(SPEAKER, landed.id())).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(status(landed)).isEqualTo(PackEntryStatus.LANDED);
+        assertThat(service.replace(SPEAKER, landed.id(), spelling("kmr", "ç"))).isInstanceOf(Result.Ok.class);
+        assertThat(entries.rows).containsKey(landed.id()).hasSize(2);
+    }
+
+    @Test
+    void a_language_code_is_added_once() {
+        Language language = new Language("qaa", "Example");
+
+        assertThat(service.addLanguage(SPEAKER, language)).isEqualTo(Result.ok(language));
+        assertThat(service.addLanguage(OTHER, language)).isEqualTo(Result.err(new EntryError.Conflict()));
+    }
+}
