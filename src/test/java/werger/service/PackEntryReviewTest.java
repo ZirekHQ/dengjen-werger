@@ -45,6 +45,8 @@ class PackEntryReviewTest {
         final List<String> reviews = new ArrayList<>();
         final List<String> comments = new ArrayList<>();
         final List<UUID> restored = new ArrayList<>();
+        final Map<UUID, UUID> standIns = new LinkedHashMap<>();
+        final Map<UUID, PackEntryStatus> supersededFrom = new LinkedHashMap<>();
         Optional<UUID> holder = Optional.empty();
 
         StubReviews() {
@@ -86,7 +88,50 @@ class PackEntryReviewTest {
         @Override
         public boolean restoreLanded(UUID standIn) {
             restored.add(standIn);
+            if (holder.isEmpty() && standIns.containsKey(standIn)) {
+                UUID old = standIns.remove(standIn);
+                states.put(old, withStatus(old, supersededFrom.remove(old)));
+            }
             return holder.isEmpty();
+        }
+
+        @Override
+        public boolean hasTerms(UUID user) {
+            return true;
+        }
+
+        @Override
+        public boolean insertIfFree(PackEntry entry) {
+            rows.put(entry.id(), entry);
+            states.put(entry.id(), new ReviewState(PackEntryStatus.PENDING_REVIEW, Optional.empty(), 1, false));
+            return true;
+        }
+
+        @Override
+        public Optional<UUID> landedBehind(UUID id) {
+            return states.get(id).landed() ? Optional.of(id) : Optional.ofNullable(standIns.get(id));
+        }
+
+        @Override
+        public void standFor(UUID id, UUID landed) {
+            standIns.put(id, landed);
+        }
+
+        @Override
+        public boolean supersede(UUID id) {
+            supersededFrom.put(id, states.get(id).status());
+            states.put(id, withStatus(id, PackEntryStatus.SUPERSEDED));
+            return true;
+        }
+
+        @Override
+        public boolean withdraw(UUID id) {
+            return !states.get(id).landed() && supersede(id);
+        }
+
+        private ReviewState withStatus(UUID id, PackEntryStatus status) {
+            ReviewState state = states.get(id);
+            return new ReviewState(status, state.overriddenBy(), state.round(), state.landed());
         }
 
         @Override
@@ -127,8 +172,112 @@ class PackEntryReviewTest {
                 id,
                 new PackEntry.Sound(
                         id, "kmr", SUBMITTER.id(), NOW, Optional.empty(), "ş", SoundClass.CONSONANT, "şev"));
-        repo.states.put(id, new ReviewState(status, oneSpeaker, 1));
+        repo.states.put(
+                id, state(status, oneSpeaker ? Optional.of(MAINTAINER.id()) : Optional.empty(), 1, isLanded(status)));
         return id;
+    }
+
+    private static boolean isLanded(PackEntryStatus status) {
+        return status == PackEntryStatus.LANDED;
+    }
+
+    private static ReviewState state(PackEntryStatus status, Optional<UUID> overriddenBy, int round, boolean landed) {
+        return new ReviewState(status, overriddenBy, round, landed);
+    }
+
+    private static ReviewState unmarked(PackEntryStatus status, int round, boolean landed) {
+        return state(status, Optional.empty(), round, landed);
+    }
+
+    /** A landed entry that a second speaker reopened. */
+    private UUID reopenedLanded() {
+        UUID id = entry(PackEntryStatus.LANDED, true);
+        reject(SECOND, id);
+        return id;
+    }
+
+    private static PackEntry draft() {
+        return new PackEntry.Sound(
+                UUID.randomUUID(),
+                "kmr",
+                UUID.randomUUID(),
+                Instant.EPOCH,
+                Optional.empty(),
+                "s",
+                SoundClass.CONSONANT,
+                "sê");
+    }
+
+    private UUID replaced(UUID old) {
+        return service.replace(SUBMITTER, old, draft()).fold(error -> null, PackEntry::id);
+    }
+
+    @Test
+    void a_maintainer_cannot_settle_their_own_override() {
+        repo.speakers.add(MAINTAINER.id());
+        UUID id = entry(PackEntryStatus.PENDING_REVIEW, false);
+        service.override(MAINTAINER, id);
+
+        assertThat(approve(MAINTAINER, id)).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(reject(MAINTAINER, id)).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(repo.reviews).isEmpty();
+    }
+
+    @Test
+    void the_maintainer_reviews_a_reopened_entry_like_any_speaker() {
+        repo.speakers.add(MAINTAINER.id());
+        UUID id = entry(PackEntryStatus.PENDING_REVIEW, false);
+        service.override(MAINTAINER, id);
+        reject(SECOND, id);
+
+        assertThat(approve(MAINTAINER, id)).isEqualTo(Result.ok(PackEntryStatus.APPROVED));
+    }
+
+    @Test
+    void a_reopened_landed_entry_is_not_withdrawn() {
+        UUID id = reopenedLanded();
+
+        assertThat(service.withdraw(SUBMITTER, id)).isEqualTo(Result.err(new EntryError.Conflict()));
+    }
+
+    @Test
+    void rejecting_a_change_of_a_reopened_landed_entry_gives_it_back_as_it_was() {
+        UUID old = reopenedLanded();
+
+        assertThat(reject(THIRD, replaced(old))).isEqualTo(Result.ok(PackEntryStatus.REJECTED));
+        assertThat(repo.states.get(old)).isEqualTo(unmarked(PackEntryStatus.PENDING_REVIEW, 2, true));
+    }
+
+    @Test
+    void withdrawing_a_change_of_a_reopened_landed_entry_gives_it_back_as_it_was() {
+        UUID old = reopenedLanded();
+
+        assertThat(service.withdraw(SUBMITTER, replaced(old))).isInstanceOf(Result.Ok.class);
+        assertThat(repo.states.get(old)).isEqualTo(unmarked(PackEntryStatus.PENDING_REVIEW, 2, true));
+    }
+
+    @Test
+    void approving_a_reopened_landed_entry_lands_it_again() {
+        UUID id = reopenedLanded();
+
+        assertThat(approve(THIRD, id)).isEqualTo(Result.ok(PackEntryStatus.LANDED));
+        assertThat(repo.states.get(id)).isEqualTo(unmarked(PackEntryStatus.LANDED, 2, true));
+    }
+
+    @Test
+    void overriding_a_reopened_landed_entry_lands_it_with_the_mark() {
+        UUID id = reopenedLanded();
+
+        assertThat(service.override(MAINTAINER, id)).isEqualTo(Result.ok(PackEntryStatus.LANDED));
+        assertThat(repo.states.get(id)).isEqualTo(state(PackEntryStatus.LANDED, Optional.of(MAINTAINER.id()), 2, true));
+    }
+
+    @Test
+    void a_second_rejection_of_a_reopened_landed_entry_rejects_it() {
+        UUID id = reopenedLanded();
+
+        assertThat(reject(THIRD, id)).isEqualTo(Result.ok(PackEntryStatus.REJECTED));
+        assertThat(repo.states.get(id)).isEqualTo(unmarked(PackEntryStatus.REJECTED, 2, true));
     }
 
     private Result<EntryError, PackEntryStatus> review(User by, UUID id, ReviewVerdict verdict) {
@@ -167,7 +316,7 @@ class PackEntryReviewTest {
         var result = service.review(SECOND, id, ReviewVerdict.APPROVED, Optional.of("good"));
 
         assertThat(result).isEqualTo(Result.ok(PackEntryStatus.APPROVED));
-        assertThat(repo.states.get(id)).isEqualTo(new ReviewState(PackEntryStatus.APPROVED, false, 1));
+        assertThat(repo.states.get(id)).isEqualTo(unmarked(PackEntryStatus.APPROVED, 1, false));
         assertThat(repo.comments).containsExactly("good");
     }
 
@@ -194,7 +343,8 @@ class PackEntryReviewTest {
 
         assertThat(service.override(SECOND, id)).isEqualTo(Result.err(new EntryError.NotMaintainer()));
         assertThat(service.override(MAINTAINER, id)).isEqualTo(Result.ok(PackEntryStatus.ONE_SPEAKER));
-        assertThat(repo.states.get(id)).isEqualTo(new ReviewState(PackEntryStatus.ONE_SPEAKER, true, 1));
+        assertThat(repo.states.get(id))
+                .isEqualTo(state(PackEntryStatus.ONE_SPEAKER, Optional.of(MAINTAINER.id()), 1, false));
         assertThat(repo.reviews).isEmpty();
     }
 
@@ -216,16 +366,19 @@ class PackEntryReviewTest {
 
         assertThat(approve(SECOND, waiting)).isEqualTo(Result.ok(PackEntryStatus.APPROVED));
         assertThat(approve(SECOND, landed)).isEqualTo(Result.ok(PackEntryStatus.LANDED));
-        assertThat(repo.states.get(waiting)).isEqualTo(new ReviewState(PackEntryStatus.APPROVED, false, 1));
-        assertThat(repo.states.get(landed)).isEqualTo(new ReviewState(PackEntryStatus.LANDED, false, 1));
+        assertThat(repo.states.get(waiting)).isEqualTo(unmarked(PackEntryStatus.APPROVED, 1, false));
+        assertThat(repo.states.get(landed)).isEqualTo(unmarked(PackEntryStatus.LANDED, 1, true));
     }
 
     @Test
     void second_speaker_reopens_a_one_speaker_entry() {
-        for (UUID id : List.of(entry(PackEntryStatus.ONE_SPEAKER, true), entry(PackEntryStatus.LANDED, true))) {
-            assertThat(reject(SECOND, id)).isEqualTo(Result.ok(PackEntryStatus.PENDING_REVIEW));
-            assertThat(repo.states.get(id)).isEqualTo(new ReviewState(PackEntryStatus.PENDING_REVIEW, false, 2));
-        }
+        UUID waiting = entry(PackEntryStatus.ONE_SPEAKER, true);
+        UUID landed = entry(PackEntryStatus.LANDED, true);
+
+        assertThat(reject(SECOND, waiting)).isEqualTo(Result.ok(PackEntryStatus.PENDING_REVIEW));
+        assertThat(reject(SECOND, landed)).isEqualTo(Result.ok(PackEntryStatus.PENDING_REVIEW));
+        assertThat(repo.states.get(waiting)).isEqualTo(unmarked(PackEntryStatus.PENDING_REVIEW, 2, false));
+        assertThat(repo.states.get(landed)).isEqualTo(unmarked(PackEntryStatus.PENDING_REVIEW, 2, true));
         assertThat(repo.restored).isEmpty();
     }
 

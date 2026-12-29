@@ -109,11 +109,13 @@ it's enforced by convention and PR review only.
  (`V11`). The database allows one live entry per language, kind and key (the
  symbol of a Sound, the letters of a Spelling), and forbids a review of one's
  own entry. A change marks the old entry `superseded` and inserts a new one
- that waits for review; a withdrawal only marks it, and a landed entry cannot
- be withdrawn. Only the submitter or a maintainer does either. A change of a
- landed entry records that entry in `replaces_landed`, and later changes
- inherit the reference. Withdrawing such a change gives the landed entry its
- status back, unless another live entry holds its key by then. A save needs
+ that waits for review; a withdrawal only marks it. Only the submitter or a
+ maintainer does either. `landed` records that an entry is in the pack, in any
+ status, and such an entry cannot be withdrawn. A change of it records it in
+ `replaces_landed`, and later changes inherit the reference. Withdrawing or
+ rejecting such a change gives the old entry back the status it had
+ (`superseded_from`), unless another live entry holds its key by then. A change
+ that has landed itself gives nothing back. A save needs
  accepted volunteer terms. While a language has no speaker, the submitter of an
  entry becomes one; after that only its speakers and maintainers add entries,
  decided under a lock on the language row. Purging an account keeps its speaker
@@ -122,18 +124,19 @@ it's enforced by convention and PR review only.
 * *A second speaker reviews each volunteer entry* (#166). `GET
  /languages/{code}/entries/next` gives a speaker the oldest waiting entry that
  is not theirs and that they have not reviewed; `POST .../{id}/review` records
- the verdict. Only active speakers review, maintainers included, and nobody
- reviews their own entry. `POST .../{id}/override` lets a maintainer confirm a
- waiting entry alone, which sets `one_speaker`. A later verdict approves a
- marked entry (a landed one stays `landed`) and removes the mark, or reopens it
- as `pending_review`. Reviews are keyed by entry and round
+ the verdict. Only speakers review, maintainers included, and nobody reviews
+ their own entry. `POST .../{id}/override` lets a maintainer confirm a waiting
+ entry alone, which sets `one_speaker` and `overridden_by`; the entry response
+ shows the mark as `oneSpeaker`. That maintainer cannot settle the mark.
+ Another speaker's approval removes it, and a rejection reopens the entry as
+ `pending_review`. Reviews are keyed by entry and round
  (`pack_entries.review_round`), and unique per entry and reviewer: a reopening
- starts a new round, which only a speaker new to the entry can decide. The
- status changes only while the entry still has the status, mark and round the
- request read, in the transaction that stores the review. Rejecting a change of
- a landed entry lands the old one again, or is refused while another entry
- holds its key. A reopened landed entry is an ordinary waiting entry: it can be
- withdrawn, and rejecting it restores nothing.
+ starts a new round, which only someone who has not reviewed the entry can
+ decide. The status changes only while the entry still has the status, mark
+ and round the request read, in the transaction that stores the review. A
+ reopened entry that is in the pack stays `landed = true`: approving it lands
+ it again, overriding it lands it with the mark, and a second rejection makes
+ it `rejected` until the pack drops it.
 * *GraalVM native-image on Cloud Run* remains the target, chosen for
  cold-start latency given request-driven (not always-on) traffic. The
  build ships a JVM image today (see `Dockerfile`); a native build via

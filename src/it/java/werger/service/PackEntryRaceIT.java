@@ -179,7 +179,11 @@ class PackEntryRaceIT {
 
     private PackEntry landed(User by, String letters) {
         PackEntry entry = saved(by, letters);
-        db.jdbc().update("update pack_entries set status = 'landed', one_speaker = true where id = ?", entry.id());
+        db.jdbc()
+                .update(
+                        "update pack_entries set status = 'landed', landed = true, one_speaker = true, "
+                                + "overridden_by = submitter_id where id = ?",
+                        entry.id());
         return entry;
     }
 

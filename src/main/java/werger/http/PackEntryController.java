@@ -104,11 +104,15 @@ public class PackEntryController {
         }
     }
 
-    /** An entry as the page shows it, without its submitter. The fields of the other kind are null. */
+    /**
+     * An entry as the page shows it, without its submitter. The fields of the other kind are null. {@code oneSpeaker}
+     * says that a maintainer alone confirmed it.
+     */
     public record EntryResponse(
             UUID id,
             String kind,
             String status,
+            boolean oneSpeaker,
             String note,
             String symbol,
             SoundClass soundClass,
@@ -117,8 +121,9 @@ public class PackEntryController {
             List<String> sounds,
             String exampleWritten,
             List<String> exampleSaid) {
-        static EntryResponse of(PackEntry entry, PackEntryStatus status) {
-            String state = status.name().toLowerCase(Locale.ROOT);
+        static EntryResponse of(EntryView view) {
+            PackEntry entry = view.entry();
+            String state = view.status().name().toLowerCase(Locale.ROOT);
             String note = entry.note().orElse(null);
             return switch (entry) {
                 case PackEntry.Sound s ->
@@ -126,6 +131,7 @@ public class PackEntryController {
                             s.id(),
                             "sound",
                             state,
+                            view.oneSpeaker(),
                             note,
                             s.symbol(),
                             s.soundClass(),
@@ -139,6 +145,7 @@ public class PackEntryController {
                             s.id(),
                             "spelling",
                             state,
+                            view.oneSpeaker(),
                             note,
                             null,
                             null,
@@ -241,9 +248,7 @@ public class PackEntryController {
      */
     @GetMapping("/languages/{code}/entries")
     public List<EntryResponse> list(User user, @PathVariable String code) {
-        return service.list(code).stream()
-                .map(view -> EntryResponse.of(view.entry(), view.status()))
-                .toList();
+        return service.list(code).stream().map(EntryResponse::of).toList();
     }
 
     /**
@@ -301,7 +306,7 @@ public class PackEntryController {
     @GetMapping("/languages/{code}/entries/next")
     public ResponseEntity<EntryResponse> next(User user, @PathVariable String code) {
         return service.nextForReview(user, code)
-                .map(view -> ResponseEntity.ok(EntryResponse.of(view.entry(), view.status())))
+                .map(view -> ResponseEntity.ok(EntryResponse.of(view)))
                 .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
@@ -355,7 +360,7 @@ public class PackEntryController {
         return result.fold(
                 PackEntryController::refused,
                 entry -> ResponseEntity.status(HttpStatus.CREATED)
-                        .body(EntryResponse.of(entry, PackEntryStatus.PENDING_REVIEW)));
+                        .body(EntryResponse.of(new EntryView(entry, PackEntryStatus.PENDING_REVIEW))));
     }
 
     private static ResponseEntity<Object> refused(EntryError error) {

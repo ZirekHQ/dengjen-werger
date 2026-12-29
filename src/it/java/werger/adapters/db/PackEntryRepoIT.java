@@ -102,7 +102,7 @@ class PackEntryRepoIT {
         PackEntry landed = sound("e");
         repo.insertIfFree(pending);
         repo.insertIfFree(landed);
-        db.jdbc().update("update pack_entries set status = 'landed' where id = ?", landed.id());
+        db.jdbc().update("update pack_entries set status = 'landed', landed = true where id = ?", landed.id());
 
         assertThat(repo.withdraw(pending.id())).isTrue();
         assertThat(repo.withdraw(pending.id())).isFalse();

@@ -75,26 +75,28 @@ public class PackEntryRepo {
 
     /** True only for the one caller that replaces this entry. */
     public boolean supersede(UUID id) {
-        return jdbc.update("update pack_entries set status = 'superseded' where id = ? and status <> 'superseded'", id)
-                == 1;
+        return jdbc.update("""
+                        update pack_entries set superseded_from = status, status = 'superseded'
+                        where id = ? and status <> 'superseded'
+                        """, id) == 1;
     }
 
-    /** Like {@link #supersede}, but a landed entry stays. */
+    /** Like {@link #supersede}, but an entry in the pack stays. */
     public boolean withdraw(UUID id) {
         return jdbc.update("""
-                        update pack_entries set status = 'superseded'
-                        where id = ? and status not in ('landed', 'superseded')
+                        update pack_entries set superseded_from = status, status = 'superseded'
+                        where id = ? and not landed and status <> 'superseded'
                         """, id) == 1;
     }
 
     /**
-     * The landed entry that row {@code id} is, or else stands in for. Locks the row until the transaction ends, so the
-     * answer still holds when the row is superseded.
+     * The entry in the pack that row {@code id} is, or else stands in for. Locks the row until the transaction ends, so
+     * the answer still holds when the row is superseded.
      */
     public Optional<UUID> landedBehind(UUID id) {
         return jdbc
                 .queryForList(
-                        "select case when status = 'landed' then id else replaces_landed end "
+                        "select case when landed then id else replaces_landed end "
                                 + "from pack_entries where id = ? for no key update",
                         UUID.class,
                         id)
@@ -109,15 +111,17 @@ public class PackEntryRepo {
     }
 
     /**
-     * Gives the entry that {@code standIn} stands in for the status {@code landed} again. Call it inside a transaction,
-     * after {@code standIn} has stopped being live. Returns false when another live entry holds the landed entry's key;
-     * the caller must then roll back. Returns true when there was nothing to restore.
+     * Gives the entry that {@code standIn} stands in for the status it had when it was superseded. A {@code standIn} that
+     * has landed itself restores nothing. Call it inside a transaction, after {@code standIn} has stopped being live.
+     * Returns false when another live entry holds the key to be restored; the caller must then roll back. Returns true
+     * when there was nothing to restore.
      */
     public boolean restoreLanded(UUID standIn) {
         try {
             jdbc.update("""
-                    update pack_entries set status = 'landed'
-                    where id = (select replaces_landed from pack_entries where id = ?) and status = 'superseded'
+                    update pack_entries set status = superseded_from, superseded_from = null
+                    where id = (select replaces_landed from pack_entries where id = ? and not landed)
+                      and status = 'superseded'
                     """, standIn);
         } catch (DuplicateKeyException _) {
             return false;
@@ -129,7 +133,7 @@ public class PackEntryRepo {
     public Optional<ReviewState> reviewState(UUID id) {
         return jdbc
                 .query(
-                        "select status, one_speaker, review_round from pack_entries where id = ?",
+                        "select status, overridden_by, review_round, landed from pack_entries where id = ?",
                         PackEntryRepo::toReviewState,
                         id)
                 .stream()
@@ -152,11 +156,13 @@ public class PackEntryRepo {
     public boolean move(UUID id, ReviewState from, ReviewState to) {
         return jdbc.update(
                         """
-                        update pack_entries set status = ?::pack_entry_status, one_speaker = ?, review_round = ?
+                        update pack_entries
+                        set status = ?::pack_entry_status, one_speaker = ?, overridden_by = ?, review_round = ?
                         where id = ? and status = ?::pack_entry_status and one_speaker = ? and review_round = ?
                         """,
                         sqlName(to.status()),
                         to.oneSpeaker(),
+                        to.overriddenBy().orElse(null),
                         to.round(),
                         id,
                         sqlName(from.status()),
@@ -185,7 +191,8 @@ public class PackEntryRepo {
                         join pack_entries l on l.id = s.replaces_landed
                         join pack_entries h
                           on h.language_code = l.language_code and h.kind = l.kind and h.key = l.key
-                        where s.id = ? and h.id not in (s.id, l.id) and h.status not in ('rejected', 'superseded')
+                        where s.id = ? and not s.landed and l.superseded_from <> 'rejected'
+                          and h.id not in (s.id, l.id) and h.status not in ('rejected', 'superseded')
                         """, UUID.class, standIn).stream().findFirst();
     }
 
@@ -313,12 +320,16 @@ public class PackEntryRepo {
     }
 
     private static ReviewState toReviewState(ResultSet row, int rowNum) throws SQLException {
-        return new ReviewState(status(row), row.getBoolean("one_speaker"), row.getInt("review_round"));
+        return new ReviewState(
+                status(row),
+                Optional.ofNullable(row.getObject("overridden_by", UUID.class)),
+                row.getInt("review_round"),
+                row.getBoolean("landed"));
     }
 
     private static EntryView toView(ResultSet row, int rowNum) throws SQLException {
         PackEntry entry = "sound".equals(row.getString("kind")) ? toSound(row) : toSpelling(row);
-        return new EntryView(entry, status(row));
+        return new EntryView(entry, status(row), row.getBoolean("one_speaker"));
     }
 
     private static PackEntry toSound(ResultSet row) throws SQLException {

@@ -22,7 +22,8 @@ import werger.ports.Result;
 
 /**
  * Takes a speaker's Sounds and Spelling entries and their review. A change never edits an entry in place: the old one
- * is superseded and the new one waits for review. Callers must already have checked that the user is active.
+ * is superseded and the new one waits for review. No method checks the user's account status; being a speaker rules out
+ * deleted accounts only. Callers must already have refused suspended and deleted users.
  */
 public class PackEntryService {
     private final PackEntryRepo entries;
@@ -82,8 +83,8 @@ public class PackEntryService {
 
     /**
      * Takes entry {@code id} back. Only its submitter or a maintainer may, and never once it has landed. When the entry
-     * stands in for a landed one, that one is landed again; if another entry holds its key by then, nothing changes and
-     * the answer is {@link EntryError.Conflict}.
+     * stands in for a landed one, that one gets its earlier status back; if another entry holds its key by then, nothing
+     * changes and the answer is {@link EntryError.Conflict}.
      */
     public Result<EntryError, Void> withdraw(User by, UUID id) {
         return switch (owned(by, id)) {
@@ -100,9 +101,9 @@ public class PackEntryService {
     }
 
     /**
-     * Records a second speaker's verdict and answers the status it leaves. Rejecting a change of a landed entry lands
-     * the old one again; if another entry holds its key by then, nothing changes and the answer is
-     * {@link EntryError.KeyTaken}.
+     * Records a second speaker's verdict and answers the status it leaves. The maintainer who confirmed a marked entry
+     * alone gets {@link EntryError.Conflict}. Rejecting a change of a landed entry gives the old one its earlier status
+     * back; if another entry holds its key by then, nothing changes and the answer is {@link EntryError.KeyTaken}.
      */
     public Result<EntryError, PackEntryStatus> review(
             User reviewer, UUID id, ReviewVerdict verdict, Optional<String> comment) {
@@ -120,18 +121,22 @@ public class PackEntryService {
         return decide(id, read.get(), new Judgement(reviewer.id(), verdict, comment));
     }
 
-    /** Lets a maintainer confirm a waiting entry without a second speaker, which marks it. */
+    /**
+     * Lets a maintainer confirm a waiting entry without a second speaker, which marks it. An entry already in the pack
+     * becomes {@code LANDED}, any other {@code ONE_SPEAKER}.
+     */
     public Result<EntryError, PackEntryStatus> override(User maintainer, UUID id) {
         if (maintainer.role() != Role.MAINTAINER) {
             return Result.err(new EntryError.NotMaintainer());
         }
         return entries.reviewState(id)
-                .map(from -> atomically(() -> confirmAlone(id, from)))
+                .map(from -> atomically(() -> confirmAlone(id, from, maintainer.id())))
                 .orElseGet(() -> Result.err(new EntryError.NotFound()));
     }
 
-    private Result<EntryError, PackEntryStatus> confirmAlone(UUID id, ReviewState from) {
-        ReviewState to = new ReviewState(PackEntryStatus.ONE_SPEAKER, true, from.round());
+    private Result<EntryError, PackEntryStatus> confirmAlone(UUID id, ReviewState from, UUID maintainer) {
+        PackEntryStatus confirmed = from.landed() ? PackEntryStatus.LANDED : PackEntryStatus.ONE_SPEAKER;
+        ReviewState to = new ReviewState(confirmed, Optional.of(maintainer), from.round(), from.landed());
         return from.status() == PackEntryStatus.PENDING_REVIEW && entries.move(id, from, to)
                 ? Result.ok(to.status())
                 : Result.err(new EntryError.Conflict());
@@ -140,7 +145,9 @@ public class PackEntryService {
     private record Judgement(UUID reviewer, ReviewVerdict verdict, Optional<String> comment) {}
 
     private Result<EntryError, PackEntryStatus> decide(UUID id, ReviewState from, Judgement judgement) {
+        // Read once, checked here: move() refuses if the entry was marked or reopened since the read.
         return after(from, judgement.verdict())
+                .filter(to -> !from.overriddenBy().equals(Optional.of(judgement.reviewer())))
                 .map(to -> atomically(() -> settle(id, from, to, judgement)))
                 .orElseGet(() -> Result.err(new EntryError.Conflict()));
     }
@@ -148,20 +155,15 @@ public class PackEntryService {
     /** Where a verdict takes an entry; empty when the entry takes no verdict. */
     private static Optional<ReviewState> after(ReviewState from, ReviewVerdict verdict) {
         boolean approved = verdict == ReviewVerdict.APPROVED;
-        ReviewState reopened = new ReviewState(PackEntryStatus.PENDING_REVIEW, false, from.round() + 1);
+        PackEntryStatus confirmed = from.landed() ? PackEntryStatus.LANDED : PackEntryStatus.APPROVED;
         return switch (from.status()) {
-            case PENDING_REVIEW ->
-                Optional.of(decided(from, approved ? PackEntryStatus.APPROVED : PackEntryStatus.REJECTED));
-            case ONE_SPEAKER -> Optional.of(approved ? decided(from, PackEntryStatus.APPROVED) : reopened);
+            case PENDING_REVIEW -> Optional.of(from.decided(approved ? confirmed : PackEntryStatus.REJECTED));
+            case ONE_SPEAKER -> Optional.of(approved ? from.decided(PackEntryStatus.APPROVED) : from.reopened());
             case LANDED ->
-                Optional.of(approved ? decided(from, PackEntryStatus.LANDED) : reopened)
+                Optional.of(approved ? from.decided(PackEntryStatus.LANDED) : from.reopened())
                         .filter(to -> from.oneSpeaker());
             case APPROVED, REJECTED, SUPERSEDED -> Optional.empty();
         };
-    }
-
-    private static ReviewState decided(ReviewState from, PackEntryStatus status) {
-        return new ReviewState(status, false, from.round());
     }
 
     // The review goes first: its trigger locks the entry, so a second verdict waits and then finds the round taken.

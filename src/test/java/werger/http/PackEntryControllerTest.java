@@ -100,6 +100,16 @@ class PackEntryControllerTest {
     }
 
     @Test
+    void aLandedEntryThatOneSpeakerConfirmedIsListedWithTheMark() throws Exception {
+        when(service.list("kmr")).thenReturn(List.of(new EntryView(SOUND, PackEntryStatus.LANDED, true)));
+
+        mvc.perform(signedIn(get(ENTRIES), ""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("landed"))
+                .andExpect(jsonPath("$[0].oneSpeaker").value(true));
+    }
+
+    @Test
     void theEntriesOfALanguageAreListedWithTheirStatus() throws Exception {
         when(service.list("kmr")).thenReturn(List.of(new EntryView(SOUND, PackEntryStatus.ONE_SPEAKER)));
 

@@ -105,10 +105,204 @@ class PackEntryReviewIT {
         UUID id = saved(letters);
         db.jdbc()
                 .update(
-                        "update pack_entries set status = ?::pack_entry_status, one_speaker = true where id = ?",
+                        "update pack_entries set status = ?::pack_entry_status, one_speaker = true, overridden_by = ?, "
+                                + "landed = ? where id = ?",
                         status,
+                        maintainer.id(),
+                        "landed".equals(status),
                         id);
         return id;
+    }
+
+    /** A landed entry that a second speaker reopened, so it waits in round 2. */
+    private UUID reopenedLanded(String letters) {
+        UUID id = marked(letters, "landed");
+        reject(second, id);
+        return id;
+    }
+
+    private Result<EntryError, Void> withdraw(UUID id) {
+        return service.withdraw(submitter, id);
+    }
+
+    /** The maintainer, who is also a speaker of the language. */
+    private User speakingMaintainer() {
+        new PackEntryRepo(db.jdbc()).addSpeaker(language, maintainer.id());
+        return maintainer;
+    }
+
+    @Test
+    void a_maintainer_cannot_settle_their_own_override() {
+        User both = speakingMaintainer();
+        UUID id = saved("a");
+        service.override(both, id);
+
+        assertThat(approve(both, id)).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(reject(both, id)).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(row(id)).isEqualTo("one_speaker true 1");
+        assertThat(reviews(id)).isZero();
+    }
+
+    @Test
+    void the_maintainer_reviews_a_reopened_entry_like_any_speaker() {
+        User both = speakingMaintainer();
+        UUID id = saved("a");
+        service.override(both, id);
+        reject(second, id);
+
+        assertThat(approve(both, id)).isEqualTo(Result.ok(PackEntryStatus.APPROVED));
+        assertThat(row(id)).isEqualTo("approved false 2");
+    }
+
+    @Test
+    void a_verdict_read_before_the_same_maintainers_override_is_a_conflict() {
+        User both = speakingMaintainer();
+        UUID id = saved("a");
+        var late = serviceOn(new PackEntryRepo(db.jdbc()) {
+            @Override
+            public Optional<ReviewState> reviewState(UUID entry) {
+                Optional<ReviewState> read = super.reviewState(entry);
+                service.override(both, entry);
+                return read;
+            }
+        });
+
+        assertThat(review(late, both, id, ReviewVerdict.APPROVED)).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(row(id)).isEqualTo("one_speaker true 1");
+        assertThat(reviews(id)).isZero();
+    }
+
+    @Test
+    void an_override_beside_a_verdict_of_the_same_maintainer_leaves_one_of_them() {
+        User both = speakingMaintainer();
+        IntStream.range(0, ROUNDS).forEach(i -> {
+            UUID id = saved("s" + i);
+
+            var approval = CompletableFuture.supplyAsync(() -> approve(both, id));
+            var override = CompletableFuture.supplyAsync(() -> service.override(both, id));
+
+            assertThat(List.of(approval.join(), override.join()))
+                    .filteredOn(r -> r instanceof Result.Ok<?, ?>)
+                    .hasSize(1);
+            assertThat(row(id) + " " + reviews(id)).isIn("approved false 1 1", "one_speaker true 1 0");
+        });
+    }
+
+    @Test
+    void a_stale_override_never_moves_the_round_back() {
+        UUID id = saved("a");
+        var late = serviceOn(new PackEntryRepo(db.jdbc()) {
+            @Override
+            public Optional<ReviewState> reviewState(UUID entry) {
+                Optional<ReviewState> read = super.reviewState(entry);
+                service.override(maintainer, entry);
+                reject(third, entry);
+                return read;
+            }
+        });
+
+        assertThat(late.override(maintainer, id)).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(row(id)).isEqualTo("pending_review false 2");
+    }
+
+    @Test
+    void a_save_that_takes_the_key_after_the_holder_lookup_stops_the_rejection() {
+        UUID landed = marked("a", "landed");
+        UUID change = changed(landed, "b");
+        var late = serviceOn(new PackEntryRepo(db.jdbc()) {
+            @Override
+            public Optional<UUID> holderOfLandedKey(UUID standIn) {
+                Optional<UUID> holder = super.holderOfLandedKey(standIn);
+                CompletableFuture.supplyAsync(() -> saved("a")).join();
+                return holder;
+            }
+        });
+
+        assertThat(review(late, second, change, ReviewVerdict.REJECTED))
+                .isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(row(change)).isEqualTo("pending_review false 1");
+        assertThat(row(landed)).startsWith("superseded");
+        assertThat(reviews(change)).isZero();
+    }
+
+    @Test
+    void a_reopened_landed_entry_is_not_withdrawn() {
+        UUID id = reopenedLanded("a");
+
+        assertThat(withdraw(id)).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(row(id)).isEqualTo("pending_review false 2");
+    }
+
+    @Test
+    void rejecting_a_change_of_a_reopened_landed_entry_gives_it_back_as_it_was() {
+        UUID old = reopenedLanded("a");
+        UUID change = changed(old, "b");
+
+        assertThat(reject(third, change)).isEqualTo(Result.ok(PackEntryStatus.REJECTED));
+        assertThat(row(old)).isEqualTo("pending_review false 2");
+        assertThat(withdraw(old)).isEqualTo(Result.err(new EntryError.Conflict()));
+    }
+
+    @Test
+    void withdrawing_a_change_of_a_reopened_landed_entry_gives_it_back_as_it_was() {
+        UUID old = reopenedLanded("a");
+        UUID change = changed(old, "b");
+
+        assertThat(withdraw(change)).isInstanceOf(Result.Ok.class);
+        assertThat(row(old)).isEqualTo("pending_review false 2");
+    }
+
+    @Test
+    void approving_a_reopened_landed_entry_lands_it_again() {
+        UUID id = reopenedLanded("a");
+
+        assertThat(approve(third, id)).isEqualTo(Result.ok(PackEntryStatus.LANDED));
+        assertThat(row(id)).isEqualTo("landed false 2");
+    }
+
+    @Test
+    void overriding_a_reopened_landed_entry_lands_it_with_the_mark() {
+        UUID id = reopenedLanded("a");
+
+        assertThat(service.override(maintainer, id)).isEqualTo(Result.ok(PackEntryStatus.LANDED));
+        assertThat(row(id)).isEqualTo("landed true 2");
+        assertThat(service.list(language)).extracting(EntryView::oneSpeaker).containsExactly(true);
+    }
+
+    @Test
+    void a_second_rejection_of_a_reopened_landed_entry_keeps_it_in_the_pack() {
+        UUID id = reopenedLanded("a");
+
+        assertThat(reject(third, id)).isEqualTo(Result.ok(PackEntryStatus.REJECTED));
+        assertThat(row(id)).isEqualTo("rejected false 2");
+        assertThat(withdraw(id)).isEqualTo(Result.err(new EntryError.Conflict()));
+    }
+
+    @Test
+    void a_change_of_a_rejected_entry_in_the_pack_can_be_rejected_beside_a_newer_holder_of_its_letters() {
+        UUID old = reopenedLanded("a");
+        reject(third, old);
+        UUID change = changed(old, "b");
+        saved("a");
+
+        assertThat(reject(second, change)).isEqualTo(Result.ok(PackEntryStatus.REJECTED));
+        assertThat(row(old)).isEqualTo("rejected false 2");
+    }
+
+    @Test
+    void rejecting_a_stand_in_that_has_landed_restores_nothing() {
+        UUID old = marked("a", "landed");
+        UUID change = changed(old, "b");
+        db.jdbc()
+                .update(
+                        "update pack_entries set status = 'landed', one_speaker = true, overridden_by = ?, "
+                                + "landed = true where id = ?",
+                        maintainer.id(),
+                        change);
+        reject(second, change);
+
+        assertThat(reject(third, change)).isEqualTo(Result.ok(PackEntryStatus.REJECTED));
+        assertThat(row(old)).startsWith("superseded");
     }
 
     private Result<EntryError, PackEntryStatus> review(PackEntryService on, User by, UUID id, ReviewVerdict verdict) {
@@ -144,7 +338,7 @@ class PackEntryReviewIT {
         assertThat(row(id)).isEqualTo("pending_review false 2");
         assertThat(approve(second, id)).isEqualTo(Result.err(new EntryError.Conflict()));
         assertThat(service.nextForReview(second, language)).isEmpty();
-        assertThat(approve(third, id)).isEqualTo(Result.ok(PackEntryStatus.APPROVED));
+        assertThat(approve(third, id)).isEqualTo(Result.ok(PackEntryStatus.LANDED));
         assertThat(reviews(id)).isEqualTo(2);
     }
 
@@ -280,25 +474,59 @@ class PackEntryReviewIT {
         assertThat(reviews(id)).isZero();
     }
 
+    /** The listed entries that came from {@code ids}, each as its id, status and review count. */
+    private List<String> live(UUID... ids) {
+        List<UUID> round = List.of(ids);
+        return service.list(language).stream()
+                .filter(view -> round.contains(view.entry().id()))
+                .map(view -> view.entry().id() + " " + view.status() + " "
+                        + reviews(view.entry().id()))
+                .toList();
+    }
+
     @Test
-    void a_rejection_beside_a_change_or_a_withdrawal_never_fails() {
+    void a_rejection_beside_a_withdrawal_lands_the_old_entry_either_way() {
         IntStream.range(0, ROUNDS).forEach(i -> {
             UUID landed = marked("l" + i, "landed");
             UUID change = changed(landed, "c" + i);
 
             var rejection = CompletableFuture.supplyAsync(() -> reject(second, change));
-            var other = CompletableFuture.supplyAsync(() -> i % 2 == 0
-                    ? service.withdraw(submitter, change).fold(error -> false, done -> true)
-                    : changed(change, "d" + i) != null);
-            rejection.join();
-            other.join();
+            var withdrawal = CompletableFuture.supplyAsync(() -> withdraw(change));
 
-            assertThat(service.list(language))
-                    .filteredOn(view -> view.status() == PackEntryStatus.LANDED)
-                    .extracting(EntryView::entry)
-                    .extracting(PackEntry::id)
-                    .containsAll(i % 2 == 0 ? List.of(landed) : List.of());
+            assertThat(withdrawal.join()).isInstanceOf(Result.Ok.class);
+            boolean counted = rejection.join() instanceof Result.Ok<?, ?>;
+            assertThat(live(landed, change)).containsExactly(landed + " LANDED 0");
+            assertThat(row(change)).startsWith("superseded");
+            assertThat(reviews(change)).isEqualTo(counted ? 1 : 0);
         });
+    }
+
+    @Test
+    void a_rejection_beside_a_change_leaves_the_new_entry_waiting() {
+        IntStream.range(0, ROUNDS).forEach(i -> {
+            UUID landed = marked("l" + i, "landed");
+            UUID change = changed(landed, "c" + i);
+
+            var rejection = CompletableFuture.supplyAsync(() -> reject(second, change));
+            var replacement = CompletableFuture.supplyAsync(() -> changed(change, "d" + i));
+            UUID newer = replacement.join();
+            boolean counted = rejection.join() instanceof Result.Ok<?, ?>;
+
+            assertThat(newer).isNotNull();
+            assertThat(row(change)).startsWith("superseded");
+            assertThat(reviews(change)).isEqualTo(counted ? 1 : 0);
+            assertThat(live(landed, change, newer))
+                    .containsExactlyElementsOf(
+                            counted
+                                    ? List.of(landed + " LANDED 0", newer + " PENDING_REVIEW 0")
+                                    : List.of(newer + " PENDING_REVIEW 0"));
+            assertThat(standsFor(newer)).isEqualTo(counted ? Optional.empty() : Optional.of(landed));
+        });
+    }
+
+    private Optional<UUID> standsFor(UUID id) {
+        return Optional.ofNullable(
+                db.jdbc().queryForObject("select replaces_landed from pack_entries where id = ?", UUID.class, id));
     }
 
     @Test
@@ -311,7 +539,7 @@ class PackEntryReviewIT {
             approval.join();
             override.join();
 
-            assertThat(row(id)).isIn("approved false 1", "one_speaker true 1");
+            assertThat(row(id) + " " + reviews(id)).isIn("approved false 1 1", "one_speaker true 1 0");
         });
     }
 

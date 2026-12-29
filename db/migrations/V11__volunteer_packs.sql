@@ -35,9 +35,15 @@ CREATE TABLE pack_entries (
   note TEXT,
   submitter_id UUID NOT NULL REFERENCES users(id),
   status pack_entry_status NOT NULL DEFAULT 'pending_review',
-  -- A landed entry leaves status 'one_speaker', so this flag records that one speaker confirmed it.
+  -- One maintainer confirmed the entry alone. A landed entry has no 'one_speaker' status, and a verdict clears this.
   one_speaker BOOLEAN NOT NULL DEFAULT FALSE,
-  -- The landed entry this row stands in for. Withdrawing or rejecting the row gives that entry its status back.
+  -- That maintainer, who must not be the one to settle the mark.
+  overridden_by UUID REFERENCES users(id),
+  -- The entry is in the pack. A rejection that reopens it does not take it out.
+  landed BOOLEAN NOT NULL DEFAULT FALSE,
+  -- What a superseded entry gets back when the row standing in for it is rejected or withdrawn.
+  superseded_from pack_entry_status,
+  -- The landed entry this row stands in for.
   replaces_landed UUID REFERENCES pack_entries(id),
   -- A rejection that reopens a marked entry starts a new round.
   review_round INTEGER NOT NULL DEFAULT 1,
@@ -45,6 +51,14 @@ CREATE TABLE pack_entries (
   CONSTRAINT pack_entries_key_not_blank CHECK (NOT is_blank(key)),
   CONSTRAINT pack_entries_no_blank_sound CHECK (NOT has_blank(sounds)),
   CONSTRAINT pack_entries_one_speaker_status CHECK (status <> 'one_speaker' OR one_speaker),
+  CONSTRAINT pack_entries_mark_names_overrider CHECK (one_speaker = (overridden_by IS NOT NULL)),
+  CONSTRAINT pack_entries_landed_status CHECK (status <> 'landed' OR landed),
+  CONSTRAINT pack_entries_superseded_from CHECK (
+    CASE
+      WHEN status <> 'superseded' THEN superseded_from IS NULL
+      -- An entry in the pack must be restorable.
+      ELSE superseded_from IS DISTINCT FROM 'superseded' AND (superseded_from IS NOT NULL OR NOT landed)
+    END),
   -- A NULL element would be stored, then fail when the row is read into an immutable list.
   CONSTRAINT pack_entries_no_null_sound CHECK (array_position(sounds, NULL) IS NULL),
   CONSTRAINT pack_entries_no_null_example_said CHECK (array_position(example_said, NULL) IS NULL),
