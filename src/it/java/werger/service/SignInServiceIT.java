@@ -209,23 +209,11 @@ class SignInServiceIT {
             db.transactions().executeWithoutResult(_ -> {
                 users.purge(user);
                 paused.resume.countDown();
-                awaitBlockedByThisTransaction(request);
+                db.awaitBlockedByThisTransaction(request);
             });
 
             assertThat(request.get()).isEqualTo(REFUSED);
         }
         assertThat(accountsOf(subject)).isZero();
-    }
-
-    private void awaitBlockedByThisTransaction(Future<?> waiter) {
-        Instant deadline = Instant.now().plusSeconds(10);
-        String blocked = "select exists (select 1 from pg_locks "
-                + "where not granted and pg_backend_pid() = any(pg_blocking_pids(pid)))";
-        while (!db.jdbc().queryForObject(blocked, Boolean.class)) {
-            if (waiter.isDone() || Instant.now().isAfter(deadline)) {
-                throw new AssertionError("the insert never waited for the deletion");
-            }
-            Thread.onSpinWait();
-        }
     }
 }

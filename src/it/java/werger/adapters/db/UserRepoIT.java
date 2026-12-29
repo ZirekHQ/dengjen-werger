@@ -2,9 +2,16 @@ package werger.adapters.db;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -96,7 +103,7 @@ class UserRepoIT {
     }
 
     @Test
-    void purgeRecordsOnlyAHashOfTheSubjectAndTheTime() {
+    void purgeRecordsOnlyAHashOfTheSubjectAndTheTime() throws Exception {
         String subject = db.newSubject();
         Instant before = databaseTime();
 
@@ -105,10 +112,44 @@ class UserRepoIT {
         assertThat(repo.findDeletion(subject).orElseThrow()).isBetween(before, databaseTime());
         assertThat(db.jdbc()
                         .queryForObject(
-                                "select count(*) from account_deletions d where strpos(d::text, ?) > 0",
+                                "select count(*) from account_deletions where subject_hash = ?",
                                 Integer.class,
-                                subject))
-                .isZero();
+                                sha256(subject)))
+                .isEqualTo(1);
+        assertThat(db.jdbc()
+                        .queryForList(
+                                "select column_name from information_schema.columns "
+                                        + "where table_schema = current_schema() and table_name = 'account_deletions'",
+                                String.class))
+                .containsExactlyInAnyOrder("subject_hash", "deleted_at");
+    }
+
+    private static byte[] sha256(String text) throws NoSuchAlgorithmException {
+        return MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** An open contribution holds this lock on its author's row, through the foreign key. */
+    private void holdLikeAnOpenContribution(UUID user) {
+        db.jdbc().queryForList("select id from users where id = ? for key share", UUID.class, user);
+    }
+
+    @Test
+    void aPurgeThatWaitsForTheUserRowRecordsATimeAfterTheWait() throws Exception {
+        String subject = db.newSubject();
+        UUID user = signedUp(subject);
+
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            AtomicReference<Future<Boolean>> purge = new AtomicReference<>();
+            Instant duringTheWait = db.transactions().execute(_ -> {
+                holdLikeAnOpenContribution(user);
+                purge.set(executor.submit(() -> db.transactions().execute(_ -> repo.purge(user))));
+                db.awaitBlockedByThisTransaction(purge.get());
+                return databaseTime();
+            });
+
+            assertThat(purge.get().get()).isTrue();
+            assertThat(repo.findDeletion(subject).orElseThrow()).isAfter(duringTheWait);
+        }
     }
 
     private Instant databaseTime() {

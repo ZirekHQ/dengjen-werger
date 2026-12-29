@@ -9,6 +9,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Future;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -111,6 +112,19 @@ public final class ItFixture implements AutoCloseable {
                 submission,
                 item);
         return new Submission(submission, item, submitter, "x", submittedAt);
+    }
+
+    /** Returns once a statement waits for a lock the caller's transaction holds; fails if {@code waiter} ends first. */
+    public void awaitBlockedByThisTransaction(Future<?> waiter) {
+        Instant deadline = Instant.now().plusSeconds(10);
+        String blocked = "select exists (select 1 from pg_locks "
+                + "where not granted and pg_backend_pid() = any(pg_blocking_pids(pid)))";
+        while (!jdbc.queryForObject(blocked, Boolean.class)) {
+            if (waiter.isDone() || Instant.now().isAfter(deadline)) {
+                throw new AssertionError("nothing waited for this transaction");
+            }
+            Thread.onSpinWait();
+        }
     }
 
     public String statusOf(UUID item) {
