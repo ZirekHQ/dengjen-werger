@@ -466,7 +466,7 @@ class PackEntryReviewIT {
                     UUID entry, int round, UUID reviewer, ReviewVerdict verdict, Optional<String> comment) {
                 boolean added = super.addReview(entry, round, reviewer, verdict, comment);
                 reviewed.countDown();
-                pause();
+                awaitABlockedSession();
                 return added;
             }
         });
@@ -489,7 +489,7 @@ class PackEntryReviewIT {
             public boolean withdraw(UUID entry) {
                 boolean done = super.withdraw(entry);
                 withdrawn.countDown();
-                pause();
+                awaitABlockedSession();
                 return done;
             }
         });
@@ -592,12 +592,21 @@ class PackEntryReviewIT {
         }
     }
 
-    private static void pause() {
-        try {
-            Thread.sleep(300);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
+    /** Returns once another session waits for a lock that this transaction holds. */
+    private void awaitABlockedSession() {
+        Instant deadline = Instant.now().plusSeconds(10);
+        while (!blocksASession()) {
+            if (Instant.now().isAfter(deadline)) {
+                throw new AssertionError("no session waited for this transaction");
+            }
+            Thread.onSpinWait();
         }
+    }
+
+    private boolean blocksASession() {
+        return Boolean.TRUE.equals(db.jdbc().queryForObject("""
+                select exists (select 1 from pg_locks
+                where not granted and pg_backend_pid() = any(pg_blocking_pids(pid)))
+                """, Boolean.class));
     }
 }
