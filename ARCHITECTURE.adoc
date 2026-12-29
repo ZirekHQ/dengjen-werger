@@ -52,8 +52,9 @@ src/main/java/werger/
 │   └── db/              Db, DbConfig, *Repo (UserRepo, PronunciationFixRepo, ...) — HikariCP pool over pgjdbc
 ├── service/   DraftCredit           — pure: scores a submission against its machine-translated draft
 │              ListeningService      — test sentences and their audio, cached once spoken
+│              SignInService         — finds or creates the user, refuses sign-ins from before a deletion
 ├── http/      HealthController, MeController, PronunciationFixController, ListeningController — HTTP entrypoints;
-│              SupabaseAuth checks sign-in tokens, SignedInUser provisions the user
+│              SupabaseAuth checks sign-in tokens, SignedInUser asks SignInService for the user
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
 └── WergerApplication                — Spring Boot entrypoint
 ----
@@ -103,6 +104,20 @@ it's enforced by convention and PR review only.
  branch after the read survives the merge. Edits pushed to that branch by hand
  do not survive the next change. Nothing calls the publisher yet; the jobs
  endpoint (task 18) will.
+* *Deleting an account keeps a hash of the sign-in subject.* A deletion
+ removes the email and the Supabase subject from the `users` row and keeps
+ the row, so contributions stay attributed. It also writes the SHA-256 hash of
+ the subject and the time of the deletion to `account_deletions` (`V12`),
+ which has no reference to the deleted row. Without that record, a token
+ issued before the deletion would create a new account on its next request.
+ The record has no end date, because a Supabase refresh token does not expire.
+ `SignInService` refuses, with 401, a token whose sign-in is not at least a
+ second later than the deletion. The sign-in time is the earliest one in the
+ token's `amr` claim, which a refresh keeps; `iat` stands in when `amr` has no
+ time. A new sign-in creates a new account; one made within about two seconds
+ of the deletion has to be repeated. A request that creates an account inserts
+ the row first and reads `account_deletions` afterwards, in one transaction:
+ the insert waits for a running deletion, and the later read then sees it.
 * *GraalVM native-image on Cloud Run* remains the target, chosen for
  cold-start latency given request-driven (not always-on) traffic. The
  build ships a JVM image today (see `Dockerfile`); a native build via

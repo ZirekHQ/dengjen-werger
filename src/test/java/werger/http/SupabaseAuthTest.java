@@ -23,8 +23,10 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -135,6 +137,31 @@ class SupabaseAuthTest {
     }
 
     @Test
+    void theDecoderInventsNoIssueTimeForATokenWithoutOne() throws Exception {
+        ECKey key = new ECKeyGenerator(Curve.P_256).keyID("k1").generate();
+        String issuer = serveKeys(new JWKSet(key.toPublicJWK()));
+
+        Jwt decoded = SupabaseAuth.decoder(issuer).decode(sign(key, issuer, "authenticated"));
+
+        assertThat(SignInTime.of(decoded)).isEmpty();
+    }
+
+    @Test
+    void theDecoderReadsTheSignInTimeOfARefreshedToken() throws Exception {
+        ECKey key = new ECKeyGenerator(Curve.P_256).keyID("k1").generate();
+        String issuer = serveKeys(new JWKSet(key.toPublicJWK()));
+        Instant signedInAt = Instant.now().minusSeconds(7200).truncatedTo(ChronoUnit.SECONDS);
+        JWTClaimsSet claims = claims(issuer, "authenticated")
+                .issueTime(new Date())
+                .claim("amr", List.of(Map.of("method", "otp", "timestamp", signedInAt.getEpochSecond())))
+                .build();
+
+        Jwt decoded = SupabaseAuth.decoder(issuer).decode(sign(key, claims));
+
+        assertThat(SignInTime.of(decoded)).contains(signedInAt);
+    }
+
+    @Test
     void theDecoderRefusesATokenSignedWithAnUnpublishedKey() throws Exception {
         ECKey published = new ECKeyGenerator(Curve.P_256).keyID("k1").generate();
         ECKey other = new ECKeyGenerator(Curve.P_256).keyID("k1").generate();
@@ -191,12 +218,18 @@ class SupabaseAuthTest {
      * @throws JOSEException if signing fails
      */
     private static String sign(ECKey key, String issuer, String audience) throws JOSEException {
-        JWTClaimsSet claims = new JWTClaimsSet.Builder()
+        return sign(key, claims(issuer, audience).build());
+    }
+
+    private static JWTClaimsSet.Builder claims(String issuer, String audience) {
+        return new JWTClaimsSet.Builder()
                 .subject("user-1")
                 .issuer(issuer)
                 .audience(audience)
-                .expirationTime(Date.from(Instant.now().plusSeconds(300)))
-                .build();
+                .expirationTime(Date.from(Instant.now().plusSeconds(300)));
+    }
+
+    private static String sign(ECKey key, JWTClaimsSet claims) throws JOSEException {
         SignedJWT jwt = new SignedJWT(
                 new JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.getKeyID()).build(), claims);
         jwt.sign(new ECDSASigner(key));

@@ -2,20 +2,13 @@ package werger.adapters.db;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.util.List;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.UUID;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import werger.domain.Role;
 import werger.domain.User;
-import werger.domain.UserStatus;
 
 class UserRepoIT {
     private static final String ADAPTER = "user-repo-it";
@@ -38,59 +31,15 @@ class UserRepoIT {
         }
     }
 
-    /**
-     * A subject the fixture's clean-up will remove.
-     *
-     * @return a new subject owned by this test
-     */
-    private static String newSubject() {
-        return ADAPTER + "-" + UUID.randomUUID();
-    }
-
-    /**
-     * How many users have this subject.
-     *
-     * @param subject the provider subject
-     * @return the number of rows
-     */
-    private int countOf(String subject) {
-        return db.jdbc()
-                .queryForObject("select count(*) from users where auth_provider_ref = ?", Integer.class, subject);
-    }
-
-    @Test
-    void aFirstSignInCreatesAnActiveContributor() {
-        String subject = newSubject();
-
-        User user = repo.findOrProvision(subject);
-
-        assertThat(user.authProviderRef()).isEqualTo(subject);
-        assertThat(user.role()).isEqualTo(Role.CONTRIBUTOR);
-        assertThat(user.status()).isEqualTo(UserStatus.ACTIVE);
-        assertThat(user.timezone().getId()).isEqualTo("UTC");
-        assertThat(user.commitment()).isEmpty();
-        assertThat(user.email()).isEmpty();
-        assertThat(user.emailOptIn()).isFalse();
-    }
-
-    @Test
-    void aLaterSignInFindsTheSameUser() {
-        String subject = newSubject();
-        User first = repo.findOrProvision(subject);
-
-        assertThat(repo.findOrProvision(subject)).isEqualTo(first);
-        assertThat(countOf(subject)).isEqualTo(1);
-    }
-
     @Test
     void anUnknownSubjectIsNotFound() {
-        assertThat(repo.findByAuthProviderRef(newSubject())).isEmpty();
+        assertThat(repo.findByAuthProviderRef(db.newSubject())).isEmpty();
     }
 
     @Test
     void aStoredCommitmentIsRead() {
-        String subject = newSubject();
-        repo.findOrProvision(subject);
+        String subject = db.newSubject();
+        repo.provision(subject);
         db.jdbc()
                 .update(
                         "update users set commitment_tier = 'medium', commitment_started_at = now(), "
@@ -102,45 +51,6 @@ class UserRepoIT {
         assertThat(user.commitment())
                 .hasValueSatisfying(c -> assertThat(c.tier().name()).isEqualTo("MEDIUM"));
         assertThat(user.timezone().getId()).isEqualTo("Europe/Istanbul");
-    }
-
-    @Test
-    void simultaneousFirstSignInsCreateOneUser() throws Exception {
-        String subject = newSubject();
-        CountDownLatch start = new CountDownLatch(1);
-
-        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Future<User>> futures = IntStream.range(0, 8)
-                    .<Callable<User>>mapToObj(i -> () -> {
-                        start.await();
-                        return repo.findOrProvision(subject);
-                    })
-                    .map(executor::submit)
-                    .toList();
-            start.countDown();
-            List<UUID> ids = futures.stream()
-                    .map(UserRepoIT::get)
-                    .map(User::id)
-                    .distinct()
-                    .toList();
-
-            assertThat(ids).hasSize(1);
-            assertThat(countOf(subject)).isEqualTo(1);
-        }
-    }
-
-    /**
-     * The value of a finished future.
-     *
-     * @param future a future that completed
-     * @return its value
-     */
-    private static User get(Future<User> future) {
-        try {
-            return future.get();
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     private UUID userWithDetails() {
@@ -176,6 +86,72 @@ class UserRepoIT {
 
         assertThat(column(user, "status")).isEqualTo("deleted");
         assertThat(column(user, "id")).isEqualTo(user.toString());
+    }
+
+    private UUID signedUp(String subject) {
+        repo.provision(subject);
+        UUID user = repo.findByAuthProviderRef(subject).orElseThrow().id();
+        db.remember(user);
+        return user;
+    }
+
+    @Test
+    void purgeRecordsOnlyAHashOfTheSubjectAndTheTime() {
+        String subject = db.newSubject();
+        Instant before = databaseTime();
+
+        repo.purge(signedUp(subject));
+
+        assertThat(repo.findDeletion(subject).orElseThrow()).isBetween(before, databaseTime());
+        assertThat(db.jdbc()
+                        .queryForObject(
+                                "select count(*) from account_deletions d where strpos(d::text, ?) > 0",
+                                Integer.class,
+                                subject))
+                .isZero();
+    }
+
+    private Instant databaseTime() {
+        return db.jdbc()
+                .queryForObject("select clock_timestamp()", OffsetDateTime.class)
+                .toInstant();
+    }
+
+    @Test
+    void purgingTheSameAccountAgainKeepsTheTimeOfTheFirstPurge() {
+        String subject = db.newSubject();
+        UUID user = signedUp(subject);
+        repo.purge(user);
+        Instant first = repo.findDeletion(subject).orElseThrow();
+
+        repo.purge(user);
+
+        assertThat(repo.findDeletion(subject)).contains(first);
+    }
+
+    @Test
+    void deletingANewAccountOfTheSameSubjectMovesTheTimeForward() {
+        String subject = db.newSubject();
+        repo.purge(signedUp(subject));
+        Instant first = repo.findDeletion(subject).orElseThrow();
+
+        repo.purge(signedUp(subject));
+
+        assertThat(repo.findDeletion(subject).orElseThrow()).isAfter(first);
+    }
+
+    @Test
+    void aRolledBackPurgeRecordsNoDeletion() {
+        String subject = db.newSubject();
+        UUID user = signedUp(subject);
+
+        db.transactions().executeWithoutResult(status -> {
+            repo.purge(user);
+            status.setRollbackOnly();
+        });
+
+        assertThat(repo.findDeletion(subject)).isEmpty();
+        assertThat(repo.findByAuthProviderRef(subject)).isPresent();
     }
 
     @Test

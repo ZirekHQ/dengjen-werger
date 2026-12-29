@@ -25,7 +25,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import werger.adapters.db.PronunciationFixRepo;
-import werger.adapters.db.UserRepo;
 import werger.domain.PronunciationFix;
 import werger.domain.PronunciationSay;
 import werger.domain.ReviewVerdict;
@@ -36,6 +35,8 @@ import werger.ports.Result;
 import werger.service.LexiconRowError;
 import werger.service.PronunciationFixService;
 import werger.service.ReviewError;
+import werger.service.SignInError;
+import werger.service.SignInService;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -55,7 +56,7 @@ class PronunciationFixControllerTest {
     private MockMvc mvc;
 
     @MockitoBean
-    private UserRepo users;
+    private SignInService signIns;
 
     @MockitoBean
     private PronunciationFixRepo fixes;
@@ -66,7 +67,7 @@ class PronunciationFixControllerTest {
     /** Signs in {@link #ACTIVE} unless a test says otherwise. */
     @BeforeEach
     void signIn() {
-        when(users.findOrProvision(SUBJECT)).thenReturn(ACTIVE);
+        when(signIns.signIn(eq(SUBJECT), any())).thenReturn(Result.ok(ACTIVE));
     }
 
     /**
@@ -111,9 +112,19 @@ class PronunciationFixControllerTest {
 
     @Test
     void aSuspendedVolunteerIsRefused() throws Exception {
-        when(users.findOrProvision(SUBJECT)).thenReturn(user(UserStatus.SUSPENDED));
+        when(signIns.signIn(eq(SUBJECT), any())).thenReturn(Result.ok(user(UserStatus.SUSPENDED)));
 
         mvc.perform(get("/me").with(jwt().jwt(token -> token.subject(SUBJECT)))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void aSignInFromBeforeTheAccountWasDeletedIsUnauthorized() throws Exception {
+        Instant signedInAt = Instant.parse("2026-11-11T12:00:00Z");
+        when(signIns.signIn(SUBJECT, Optional.of(signedInAt)))
+                .thenReturn(Result.err(new SignInError.SignedInBeforeDeletion()));
+
+        mvc.perform(get("/me").with(jwt().jwt(token -> token.subject(SUBJECT).issuedAt(signedInAt))))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

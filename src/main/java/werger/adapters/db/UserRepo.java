@@ -2,6 +2,7 @@ package werger.adapters.db;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.Locale;
@@ -28,20 +29,32 @@ public class UserRepo {
     }
 
     /**
-     * The user with this provider subject, created as an active contributor on their first sign-in, so there is no
-     * separate registration step. Two first sign-ins at once still create one user.
+     * Creates an active contributor with this provider subject, unless one exists. Waits for a concurrent
+     * {@link #purge} of the subject to commit or roll back.
      *
      * @param authProviderRef the {@code sub} claim of the sign-in token
-     * @return the existing or newly created user
      */
-    public User findOrProvision(String authProviderRef) {
-        return findByAuthProviderRef(authProviderRef).orElseGet(() -> {
-            jdbc.update(
-                    "insert into users (auth_provider_ref) values (?) on conflict (auth_provider_ref) do nothing",
-                    authProviderRef);
-            return findByAuthProviderRef(authProviderRef)
-                    .orElseThrow(() -> new IllegalStateException("user vanished right after provisioning"));
-        });
+    public void provision(String authProviderRef) {
+        jdbc.update(
+                "insert into users (auth_provider_ref) values (?) on conflict (auth_provider_ref) do nothing",
+                authProviderRef);
+    }
+
+    /**
+     * When this provider subject last deleted an account.
+     *
+     * @param authProviderRef the {@code sub} claim of the sign-in token
+     * @return the time of the deletion, or empty if the subject never deleted an account
+     */
+    public Optional<Instant> findDeletion(String authProviderRef) {
+        return jdbc
+                .queryForList(
+                        "select deleted_at from account_deletions where subject_hash = sha256(convert_to(?, 'UTF8'))",
+                        OffsetDateTime.class,
+                        authProviderRef)
+                .stream()
+                .findFirst()
+                .map(OffsetDateTime::toInstant);
     }
 
     /**
@@ -59,16 +72,33 @@ public class UserRepo {
      * Strips the personal details and marks the account deleted, keeping the row so contributions stay attributed.
      * Purging twice is harmless.
      *
+     * <p>Also records a hash of the provider subject with the time, for {@link #findDeletion}. Call it in a transaction,
+     * so that no request sees one change without the other.
+     *
      * @param id the user to purge
      * @return false only when no such user exists
      */
     public boolean purge(UUID id) {
+        recordDeletion(id);
         int rows = jdbc.update("""
                 update users
                 set email = null, email_opt_in = false, auth_provider_ref = null, status = 'deleted'
                 where id = ?
                 """, id);
         return rows == 1;
+    }
+
+    private void recordDeletion(UUID id) {
+        // Locked in its own statement, so that the recorded time is not from before a wait for the lock.
+        jdbc.queryForList("select id from users where id = ? for update", UUID.class, id);
+        jdbc.update("""
+                insert into account_deletions (subject_hash, deleted_at)
+                select sha256(convert_to(auth_provider_ref, 'UTF8')), clock_timestamp()
+                from users
+                where id = ? and auth_provider_ref is not null
+                on conflict (subject_hash) do update
+                set deleted_at = greatest(account_deletions.deleted_at, excluded.deleted_at)
+                """, id);
     }
 
     /**

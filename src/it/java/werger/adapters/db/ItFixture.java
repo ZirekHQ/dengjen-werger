@@ -21,6 +21,7 @@ public final class ItFixture implements AutoCloseable {
     private final JdbcTemplate jdbc;
     // A purged user loses the auth ref that cleanup matches on, so created users are also remembered by id.
     private final List<UUID> createdUsers = new ArrayList<>();
+    private final List<String> subjects = new ArrayList<>();
 
     private ItFixture(String adapter, HikariDataSource pool) {
         this.adapter = adapter;
@@ -58,10 +59,22 @@ public final class ItFixture implements AutoCloseable {
         jdbc.update(
                 "insert into users (id, auth_provider_ref, status) values (?, ?, ?::user_status)",
                 id,
-                adapter + "-" + id,
+                newSubject(),
                 status);
-        createdUsers.add(id);
+        remember(id);
         return id;
+    }
+
+    /** A sign-in subject whose account and recorded deletion the clean-up removes. */
+    public String newSubject() {
+        String subject = adapter + "-" + UUID.randomUUID();
+        subjects.add(subject);
+        return subject;
+    }
+
+    /** Lets the clean-up remove a user the code under test created, even after a purge. */
+    public void remember(UUID user) {
+        createdUsers.add(user);
     }
 
     /** A language only this fixture uses, so queries scoped to it see no rows another test or a person made. */
@@ -126,6 +139,8 @@ public final class ItFixture implements AutoCloseable {
             jdbc.update("delete from users where auth_provider_ref like ?", adapter + "-%");
             jdbc.update("delete from languages where code like ?", "x-" + adapter + "-%");
             createdUsers.forEach(this::deleteWithTheirFixes);
+            subjects.forEach(subject -> jdbc.update(
+                    "delete from account_deletions where subject_hash = sha256(convert_to(?, 'UTF8'))", subject));
         } finally {
             pool.close();
         }

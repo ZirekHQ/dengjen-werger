@@ -11,6 +11,9 @@ import werger.ports.Result;
 /**
  * Purges a user's personal details and returns their unfinished work to the queue, leaving approved contributions and
  * their points attributed to the retained account row.
+ *
+ * <p>A SHA-256 hash of the sign-in subject and the time of the deletion are kept too, with no link to that row.
+ * {@link SignInService} needs them to refuse tokens from before the deletion.
  */
 public class AccountDeletionService {
     private final UserRepo users;
