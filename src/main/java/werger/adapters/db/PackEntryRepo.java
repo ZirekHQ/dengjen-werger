@@ -134,24 +134,28 @@ public class PackEntryRepo {
     }
 
     /**
-     * Holds the language row until the transaction ends, so two first entries cannot both see an empty language.
-     * Returns false for an unknown language.
+     * Holds the language row until the transaction ends, so two submitters cannot both find the language without a
+     * speaker. It holds nothing outside a transaction. Returns false for an unknown language.
      */
     public boolean lockLanguage(String code) {
         return !jdbc.queryForList("select code from languages where code = ? for no key update", String.class, code)
                 .isEmpty();
     }
 
+    /** A speaker whose account is deleted does not count. */
     public boolean hasSpeaker(String language) {
-        return exists("select exists (select 1 from language_speakers where language_code = ?)", language);
+        return exists("""
+                select exists (select 1 from language_speakers s join users u on u.id = s.user_id
+                where s.language_code = ? and u.status <> 'deleted')
+                """, language);
     }
 
+    /** A speaker whose account is deleted does not count. */
     public boolean isSpeaker(String language, UUID user) {
-        return Boolean.TRUE.equals(jdbc.queryForObject(
-                "select exists (select 1 from language_speakers where language_code = ? and user_id = ?)",
-                Boolean.class,
-                language,
-                user));
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists (select 1 from language_speakers s join users u on u.id = s.user_id
+                where s.language_code = ? and s.user_id = ? and u.status <> 'deleted')
+                """, Boolean.class, language, user));
     }
 
     public void addSpeaker(String language, UUID user) {

@@ -155,8 +155,8 @@ public class PackEntryService {
     }
 
     /**
-     * The draft as a new entry of {@code submitter}. Every text but the note takes one Unicode form and loses the white
-     * space around it, so equal letters collide and a spelling's sounds match the sounds they name.
+     * The draft as a new entry of {@code submitter}. Every text but the note takes one Unicode form and goes through
+     * {@link String#strip}, so equal letters collide and a spelling's sounds match the sounds they name.
      */
     private PackEntry stamped(PackEntry draft, UUID submitter) {
         return switch (draft) {

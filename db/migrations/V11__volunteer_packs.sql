@@ -37,7 +37,7 @@ CREATE TABLE pack_entries (
   status pack_entry_status NOT NULL DEFAULT 'pending_review',
   -- A landed entry leaves status 'one_speaker', so this flag records that one speaker confirmed it.
   one_speaker BOOLEAN NOT NULL DEFAULT FALSE,
-  -- The landed entry this row stands in for, which withdrawing or rejecting the row gives its status back.
+  -- The landed entry this row stands in for. Withdrawing the row gives that entry its status back.
   replaces_landed UUID REFERENCES pack_entries(id),
   submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT pack_entries_key_not_blank CHECK (NOT is_blank(key)),

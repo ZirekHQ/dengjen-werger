@@ -372,6 +372,41 @@ class PackEntryControllerTest {
     }
 
     @Test
+    void textsOfInformationSeparatorsAreBlankInEveryField() throws Exception {
+        String one = list(1, "a");
+        for (String bad :
+                List.of("\\u001c", "\\u001d", "\\u001e", "\\u001f", "\\u001c\\u00a0", "\\u00a0\\u001f\\u001d")) {
+            expectEntry(sound(bad, "a", ""), HttpStatus.UNPROCESSABLE_CONTENT);
+            expectEntry(sound("a", bad, ""), HttpStatus.UNPROCESSABLE_CONTENT);
+            expectEntry(spelling(bad, one, "a", one), HttpStatus.UNPROCESSABLE_CONTENT);
+            expectEntry(spelling("a", list(1, bad), "a", one), HttpStatus.UNPROCESSABLE_CONTENT);
+            expectEntry(spelling("a", one, bad, one), HttpStatus.UNPROCESSABLE_CONTENT);
+            expectEntry(spelling("a", one, "a", list(1, bad)), HttpStatus.UNPROCESSABLE_CONTENT);
+            expectTerms(bad, "a", HttpStatus.UNPROCESSABLE_CONTENT);
+            expectTerms("a", bad, HttpStatus.UNPROCESSABLE_CONTENT);
+            expectLanguage(bad, HttpStatus.UNPROCESSABLE_CONTENT);
+        }
+    }
+
+    @Test
+    void aBlankNoteIsNoNote() throws Exception {
+        ArgumentCaptor<PackEntry> draft = ArgumentCaptor.forClass(PackEntry.class);
+        when(service.save(eq(ACTIVE), draft.capture())).thenReturn(Result.ok(SOUND));
+
+        mvc.perform(signedIn(post(ENTRIES), sound("a", "a", "\\u001c\\u00a0\\u001f")))
+                .andExpect(status().isCreated());
+
+        assertThat(draft.getValue().note()).isEmpty();
+    }
+
+    @Test
+    void anExampleSoundHoldsNoControlCharacter() throws Exception {
+        for (String control : List.of("a\\tb", "a\\nb", "a\\u007f")) {
+            expectEntry(spelling("a", list(1, "a"), "a", list(1, control)), HttpStatus.UNPROCESSABLE_CONTENT);
+        }
+    }
+
+    @Test
     void termsNeedSourcesAndAUsableCredit() throws Exception {
         for (String body : List.of(
                 "{}",

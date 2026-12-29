@@ -2,7 +2,11 @@ package werger.adapters.db;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -14,9 +18,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import werger.domain.Credit;
+import werger.domain.PackEntry;
 import werger.domain.Role;
+import werger.domain.SoundClass;
 import werger.domain.User;
 import werger.domain.UserStatus;
+import werger.ports.Result;
+import werger.service.EntryError;
+import werger.service.PackEntryService;
 
 class UserRepoIT {
     private static final String ADAPTER = "user-repo-it";
@@ -193,6 +202,60 @@ class UserRepoIT {
                                 String.class,
                                 user))
                 .isEqualTo("my own speech none -");
+    }
+
+    private PackEntryService packs() {
+        return new PackEntryService(new PackEntryRepo(db.jdbc()), db.transactions(), Clock.systemUTC());
+    }
+
+    private User volunteer() {
+        User user = new User(
+                db.newUser(),
+                "unused",
+                Role.CONTRIBUTOR,
+                UserStatus.ACTIVE,
+                ZoneId.of("UTC"),
+                Optional.empty(),
+                Optional.empty(),
+                false);
+        packs().acceptTerms(user, "my own speech", new Credit.None());
+        return user;
+    }
+
+    private Result<EntryError, PackEntry> add(User by, String language, String symbol) {
+        var draft = new PackEntry.Sound(
+                UUID.randomUUID(), language, by.id(), Instant.EPOCH, Optional.empty(), symbol, SoundClass.VOWEL, "av");
+        return packs().save(by, draft);
+    }
+
+    private List<UUID> speakersOf(String language) {
+        return db.jdbc()
+                .queryForList("select user_id from language_speakers where language_code = ?", UUID.class, language);
+    }
+
+    @Test
+    void afterTheOnlySpeakerIsPurgedTheNextSubmitterBecomesASpeaker() {
+        String language = db.newLanguage();
+        User gone = volunteer();
+        add(gone, language, "a");
+        repo.purge(gone.id());
+        User next = volunteer();
+
+        assertThat(add(next, language, "e")).isInstanceOf(Result.Ok.class);
+
+        assertThat(speakersOf(language)).containsExactlyInAnyOrder(gone.id(), next.id());
+    }
+
+    @Test
+    void aLanguageWithOneActiveSpeakerLeftStillRefusesStrangers() {
+        String language = db.newLanguage();
+        User gone = volunteer();
+        add(gone, language, "a");
+        new PackEntryRepo(db.jdbc()).addSpeaker(language, volunteer().id());
+        repo.purge(gone.id());
+
+        assertThat(add(volunteer(), language, "e")).isEqualTo(Result.err(new EntryError.NotASpeaker()));
+        assertThat(new PackEntryRepo(db.jdbc()).isSpeaker(language, gone.id())).isFalse();
     }
 
     @Test

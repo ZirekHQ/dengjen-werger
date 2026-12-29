@@ -11,8 +11,9 @@ final class TypedText {
     static final int MAX_LONG_TEXT = 2000;
     static final int MAX_NAME = 100;
 
-    // String.isBlank misses the no-break spaces and U+0085.
-    private static final Pattern BLANK = Pattern.compile("\\p{IsWhite_Space}*+");
+    // White_Space lacks U+001C to U+001F, which strip() removes; Java's white space lacks the no-break spaces and
+    // U+0085.
+    private static final Pattern BLANK = Pattern.compile("[\\p{IsWhite_Space}\\p{javaWhitespace}]*+");
 
     private TypedText() {}
 
@@ -34,9 +35,9 @@ final class TypedText {
         return text != null && !blank(text) && storable(text) && fits(text, max);
     }
 
-    /** A symbol, letters or a sound, which hold no control character. */
+    /** A symbol, letters or a sound. */
     static boolean key(String text) {
-        return filled(text, MAX_KEY) && text.codePoints().noneMatch(Character::isISOControl);
+        return spoken(text, MAX_KEY);
     }
 
     static boolean keys(List<String> texts) {
@@ -44,7 +45,12 @@ final class TypedText {
     }
 
     static boolean examples(List<String> texts) {
-        return listed(texts) && texts.stream().allMatch(text -> filled(text, MAX_EXAMPLE));
+        return listed(texts) && texts.stream().allMatch(text -> spoken(text, MAX_EXAMPLE));
+    }
+
+    // The site plays these as phonemes, and dengjen refuses a tab.
+    private static boolean spoken(String text, int max) {
+        return filled(text, max) && text.codePoints().noneMatch(Character::isISOControl);
     }
 
     private static boolean listed(List<String> texts) {

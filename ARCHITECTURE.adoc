@@ -116,8 +116,9 @@ it's enforced by convention and PR review only.
  status back, unless another live entry holds its key by then. A save needs
  accepted volunteer terms. While a language has no speaker, the submitter of an
  entry becomes one; after that only its speakers and maintainers add entries,
- decided under a lock on the language row. Purging an account sets its credit to
- none and keeps its sources. Nothing reviews entries yet.
+ decided under a lock on the language row. Purging an account keeps its speaker
+ rows, but a deleted account no longer counts as a speaker. Purging also sets its
+ credit to none and keeps its sources. Nothing reviews entries yet.
 * *GraalVM native-image on Cloud Run* remains the target, chosen for
  cold-start latency given request-driven (not always-on) traffic. The
  build ships a JVM image today (see `Dockerfile`); a native build via
