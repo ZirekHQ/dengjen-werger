@@ -1,4 +1,4 @@
--- Volunteer pack entries (#164): the Sounds and Spelling of a language, each reviewed by a second speaker.
+-- Volunteer pack entries: the Sounds and Spelling of a language, each reviewed by a second speaker.
 CREATE TYPE pack_entry_kind AS ENUM ('sound', 'spelling');
 CREATE TYPE sound_class AS ENUM ('vowel', 'consonant');
 CREATE TYPE pack_entry_status AS ENUM
@@ -23,7 +23,7 @@ CREATE TABLE pack_entries (
   note TEXT,
   submitter_id UUID NOT NULL REFERENCES users(id),
   status pack_entry_status NOT NULL DEFAULT 'pending_review',
-  -- A landed entry no longer has status 'one_speaker', yet must still say that one speaker confirmed it.
+  -- A landed entry leaves status 'one_speaker', so this flag records that one speaker confirmed it.
   one_speaker BOOLEAN NOT NULL DEFAULT FALSE,
   submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT pack_entries_key_not_blank CHECK (btrim(key) <> ''),

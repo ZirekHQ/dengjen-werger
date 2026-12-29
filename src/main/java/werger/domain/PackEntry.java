@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/** One Sound or Spelling of a language, as a native speaker enters it for review. */
+/** One Sound or Spelling of a language, as submitted for review. */
 public sealed interface PackEntry {
     UUID id();
 
@@ -17,7 +17,7 @@ public sealed interface PackEntry {
 
     Optional<String> note();
 
-    /** A phoneme of the language, with a word that contains it. */
+    /** A sound of the language, with an example word that contains it. */
     record Sound(
             UUID id,
             String language,
