@@ -235,7 +235,20 @@ class PackEntryControllerTest {
     }
 
     @Test
+    void termsOfAnAccountPurgedMeanwhileAreForbidden() throws Exception {
+        when(service.acceptTerms(ACTIVE, "my own speech", new Credit.None()))
+                .thenReturn(Result.err(new EntryError.NotActive()));
+
+        mvc.perform(signedIn(put("/volunteer/terms"), "{\"sources\":\"my own speech\",\"credit\":\"none\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("not-active"));
+    }
+
+    @Test
     void theTermsAreStoredWithTheCreditChoice() throws Exception {
+        when(service.acceptTerms(ACTIVE, "my own speech", new Credit.Alias("Zana")))
+                .thenReturn(Result.ok(null));
+
         mvc.perform(signedIn(
                         put("/volunteer/terms"),
                         "{\"sources\":\"my own speech\",\"credit\":\"alias\",\"creditText\":\"Zana\"}"))
@@ -342,6 +355,7 @@ class PackEntryControllerTest {
     void termsAndLanguageNamesHaveLimits() throws Exception {
         String sources = "a".repeat(2000);
         String name = "a".repeat(100);
+        when(service.acceptTerms(ACTIVE, sources, new Credit.Named(name))).thenReturn(Result.ok(null));
 
         expectTerms(sources, name, HttpStatus.NO_CONTENT);
         expectTerms(sources + "a", name, HttpStatus.UNPROCESSABLE_CONTENT);

@@ -169,7 +169,13 @@ public class PackEntryRepo {
         return exists("select exists (select 1 from volunteer_terms where user_id = ?)", user);
     }
 
-    public void saveTerms(UUID user, String sources, Credit credit) {
+    /**
+     * Stores the terms of an active account, replacing earlier ones. The lock on the account makes a purge wait, or
+     * makes this call wait and then see the purged account.
+     *
+     * @return false, storing nothing, when the account is not active
+     */
+    public boolean saveTerms(UUID user, String sources, Credit credit) {
         String kind = switch (credit) {
             case Credit.Named _ -> "named";
             case Credit.Alias _ -> "alias";
@@ -180,13 +186,16 @@ public class PackEntryRepo {
             case Credit.Alias(String alias) -> alias;
             case Credit.None _ -> null;
         };
-        jdbc.update("""
+        return jdbc.update("""
+                with account as (
+                  select id from users where id = ? and status = 'active' for share
+                )
                 insert into volunteer_terms (user_id, sources, credit_kind, credit_text)
-                values (?, ?, ?::credit_kind, ?)
+                select id, ?, ?::credit_kind, ? from account
                 on conflict (user_id) do update
                 set accepted_at = now(), sources = excluded.sources, credit_kind = excluded.credit_kind,
                     credit_text = excluded.credit_text
-                """, user, sources, kind, text);
+                """, user, sources, kind, text) == 1;
     }
 
     private boolean exists(String sql, Object argument) {

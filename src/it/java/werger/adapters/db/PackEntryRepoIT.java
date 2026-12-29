@@ -130,13 +130,22 @@ class PackEntryRepoIT {
 
     @Test
     void aLanguageIsCreatedOnceWithItsCreator() {
-        // ISO 639-3 reserves qaa to qtz for local use, so no real language is touched.
-        String code = "q" + (char) ('a' + ThreadLocalRandom.current().nextInt(20))
-                + (char) ('a' + ThreadLocalRandom.current().nextInt(26));
+        String code = createUnusedLanguage();
 
-        assertThat(repo.createLanguage(new Language(code, "Example"), user)).isTrue();
         assertThat(repo.createLanguage(new Language(code, "Again"), user)).isFalse();
         assertThat(repo.lockLanguage(code)).isTrue();
         assertThat(repo.lockLanguage("x-missing")).isFalse();
+    }
+
+    private String createUnusedLanguage() {
+        for (int attempt = 0; attempt < 50; attempt++) {
+            // ISO 639-3 reserves qaa to qtz for local use, so no real language is touched.
+            String code = "q" + (char) ('a' + ThreadLocalRandom.current().nextInt(20))
+                    + (char) ('a' + ThreadLocalRandom.current().nextInt(26));
+            if (repo.createLanguage(new Language(code, "Example"), user)) {
+                return code;
+            }
+        }
+        throw new AssertionError("no unused local-use language code in 50 attempts");
     }
 }

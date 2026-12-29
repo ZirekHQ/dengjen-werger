@@ -8,6 +8,9 @@ public sealed interface EntryError {
     /** The language has speakers, and the user is neither one of them nor a maintainer. */
     record NotASpeaker() implements EntryError {}
 
+    /** The account stopped being active after the request signed in. */
+    record NotActive() implements EntryError {}
+
     record NotFound() implements EntryError {}
 
     record NotYours() implements EntryError {}

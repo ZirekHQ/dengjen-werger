@@ -33,8 +33,8 @@ public class PackEntryService {
         this.clock = clock;
     }
 
-    public void acceptTerms(User by, String sources, Credit credit) {
-        entries.saveTerms(by.id(), sources, credit);
+    public Result<EntryError, Void> acceptTerms(User by, String sources, Credit credit) {
+        return entries.saveTerms(by.id(), sources, credit) ? Result.ok(null) : Result.err(new EntryError.NotActive());
     }
 
     public Result<EntryError, Language> addLanguage(User by, Language language) {

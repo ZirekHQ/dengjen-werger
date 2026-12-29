@@ -259,6 +259,66 @@ class UserRepoIT {
     }
 
     @Test
+    void termsAcceptedWhileAPurgeIsOpenKeepNoCredit() throws Exception {
+        UUID user = db.newUser();
+        var terms = new PackEntryRepo(db.jdbc());
+
+        boolean stored = whileHeld(
+                () -> repo.purge(user), () -> terms.saveTerms(user, "my own speech", new Credit.Named("Rojda")));
+
+        assertThat(stored).isFalse();
+        assertThat(creditedRows(user)).isZero();
+    }
+
+    @Test
+    void aPurgeThatWaitsForNewTermsRemovesTheirCredit() throws Exception {
+        UUID user = db.newUser();
+        var terms = new PackEntryRepo(db.jdbc());
+
+        boolean purged = whileHeld(
+                () -> terms.saveTerms(user, "my own speech", new Credit.Named("Rojda")),
+                () -> db.transactions().execute(status -> repo.purge(user)));
+
+        assertThat(purged).isTrue();
+        assertThat(creditedRows(user)).isZero();
+    }
+
+    private int creditedRows(UUID user) {
+        return db.jdbc()
+                .queryForObject(
+                        "select count(*) from volunteer_terms "
+                                + "where user_id = ? and (credit_kind <> 'none' or credit_text is not null)",
+                        Integer.class,
+                        user);
+    }
+
+    /** Commits {@code first} only once {@code second}, on another connection, waits for its locks. */
+    private <T> T whileHeld(Runnable first, Callable<T> second) throws Exception {
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<T> waiting = db.transactions().execute(status -> {
+                first.run();
+                int holder = db.jdbc().queryForObject("select pg_backend_pid()", Integer.class);
+                Future<T> later = executor.submit(second);
+                awaitBlockedBy(holder, later);
+                return later;
+            });
+            return waiting.get();
+        }
+    }
+
+    private void awaitBlockedBy(int holder, Future<?> waiter) {
+        Instant deadline = Instant.now().plusSeconds(10);
+        // pg_locks is read live; pg_stat_activity would repeat its first answer for the rest of this transaction.
+        String blocked = "select exists (select 1 from pg_locks where not granted and ? = any(pg_blocking_pids(pid)))";
+        while (!db.jdbc().queryForObject(blocked, Boolean.class, holder)) {
+            if (waiter.isDone() || Instant.now().isAfter(deadline)) {
+                throw new AssertionError("the second statement never waited for the first");
+            }
+            Thread.onSpinWait();
+        }
+    }
+
+    @Test
     void purgeReturnsFalseForAnUnknownUser() {
         assertThat(repo.purge(UUID.randomUUID())).isFalse();
     }

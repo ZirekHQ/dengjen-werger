@@ -179,7 +179,7 @@ public class PackEntryController {
      *
      * @param user the signed-in volunteer
      * @param terms their choices
-     * @return 204, or 422 if sources or credit are unusable
+     * @return 204, 403 if the account is no longer active, or 422 if sources or credit are unusable
      */
     @PutMapping("/volunteer/terms")
     public ResponseEntity<Object> accept(User user, @RequestBody Terms terms) {
@@ -187,8 +187,10 @@ public class PackEntryController {
         if (credit.isEmpty() || !TypedText.filled(terms.sources(), TypedText.MAX_LONG_TEXT)) {
             return unprocessable("invalid-terms", "name your sources and choose named, alias or none");
         }
-        service.acceptTerms(user, terms.sources().strip(), credit.get());
-        return ResponseEntity.noContent().build();
+        return service.acceptTerms(user, terms.sources().strip(), credit.get())
+                .fold(
+                        PackEntryController::refused,
+                        done -> ResponseEntity.noContent().build());
     }
 
     /**
@@ -299,6 +301,7 @@ public class PackEntryController {
                 problem(HttpStatus.FORBIDDEN, "not-yours", "only the submitter or a maintainer may do this");
             case EntryError.NotASpeaker _ ->
                 problem(HttpStatus.FORBIDDEN, "not-a-speaker", "only a speaker of this language adds entries to it");
+            case EntryError.NotActive _ -> problem(HttpStatus.FORBIDDEN, "not-active", "account suspended");
             case EntryError.TermsMissing _ ->
                 problem(HttpStatus.FORBIDDEN, "terms-missing", "accept the volunteer terms first");
         };

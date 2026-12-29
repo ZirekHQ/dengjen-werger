@@ -42,6 +42,7 @@ class PackEntryServiceTest {
         final Set<String> languages = new LinkedHashSet<>(List.of("kmr"));
         final Set<UUID> accepted = new LinkedHashSet<>();
         final Set<UUID> speakers = new LinkedHashSet<>();
+        final Set<UUID> purged = new LinkedHashSet<>();
         final Map<UUID, UUID> standIns = new LinkedHashMap<>();
         RuntimeException failure;
 
@@ -55,8 +56,12 @@ class PackEntryServiceTest {
         }
 
         @Override
-        public void saveTerms(UUID user, String sources, Credit credit) {
+        public boolean saveTerms(UUID user, String sources, Credit credit) {
+            if (purged.contains(user)) {
+                return false;
+            }
             accepted.add(user);
+            return true;
         }
 
         @Override
@@ -221,6 +226,15 @@ class PackEntryServiceTest {
         assertThat(entry.submitter()).isEqualTo(SPEAKER.id());
         assertThat(entry.submittedAt()).isEqualTo(NOW);
         assertThat(status(entry)).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+    }
+
+    @Test
+    void terms_of_a_purged_account_are_refused() {
+        entries.purged.add(SPEAKER.id());
+
+        var result = service.acceptTerms(SPEAKER, "my own speech", new Credit.Named("Rojda"));
+
+        assertThat(result).isEqualTo(Result.err(new EntryError.NotActive()));
     }
 
     @Test
