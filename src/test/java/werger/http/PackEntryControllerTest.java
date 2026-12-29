@@ -241,7 +241,8 @@ class PackEntryControllerTest {
 
         mvc.perform(signedIn(put("/volunteer/terms"), "{\"sources\":\"my own speech\",\"credit\":\"none\"}"))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error").value("not-active"));
+                .andExpect(jsonPath("$.error").value("not-active"))
+                .andExpect(jsonPath("$.detail").value("account is no longer active"));
     }
 
     @Test

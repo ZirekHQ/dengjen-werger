@@ -301,7 +301,7 @@ public class PackEntryController {
                 problem(HttpStatus.FORBIDDEN, "not-yours", "only the submitter or a maintainer may do this");
             case EntryError.NotASpeaker _ ->
                 problem(HttpStatus.FORBIDDEN, "not-a-speaker", "only a speaker of this language adds entries to it");
-            case EntryError.NotActive _ -> problem(HttpStatus.FORBIDDEN, "not-active", "account suspended");
+            case EntryError.NotActive _ -> problem(HttpStatus.FORBIDDEN, "not-active", "account is no longer active");
             case EntryError.TermsMissing _ ->
                 problem(HttpStatus.FORBIDDEN, "terms-missing", "accept the volunteer terms first");
         };
