@@ -49,6 +49,9 @@ public class PackEntryController {
             List<String> exampleSaid,
             String note) {
         Optional<PackEntry> draft(String language) {
+            if (!storable(note)) {
+                return Optional.empty();
+            }
             return switch (Objects.requireNonNullElse(kind, "")) {
                 case "sound" -> sound(language);
                 case "spelling" -> spelling(language);
@@ -92,7 +95,7 @@ public class PackEntryController {
         }
 
         private static boolean filled(String text) {
-            return text != null && !text.isBlank();
+            return text != null && !text.isBlank() && storable(text);
         }
 
         private static boolean filled(List<String> texts) {
@@ -153,7 +156,7 @@ public class PackEntryController {
     /** The acceptance of the CC0-1.0 terms. {@code credit} is {@code named}, {@code alias} or {@code none}. */
     public record Terms(String sources, String credit, String creditText) {
         Optional<Credit> parsedCredit() {
-            boolean typed = creditText != null && !creditText.isBlank();
+            boolean typed = creditText != null && !creditText.isBlank() && storable(creditText);
             return switch (Objects.requireNonNullElse(credit, "")) {
                 case "named" -> typed ? Optional.of(new Credit.Named(creditText.strip())) : Optional.empty();
                 case "alias" -> typed ? Optional.of(new Credit.Alias(creditText.strip())) : Optional.empty();
@@ -184,7 +187,7 @@ public class PackEntryController {
     @PutMapping("/volunteer/terms")
     public ResponseEntity<Object> accept(User user, @RequestBody Terms terms) {
         Optional<Credit> credit = terms.parsedCredit();
-        if (credit.isEmpty() || terms.sources() == null || terms.sources().isBlank()) {
+        if (credit.isEmpty() || terms.sources() == null || terms.sources().isBlank() || !storable(terms.sources())) {
             return unprocessable("invalid-terms", "name your sources and choose named, alias or none");
         }
         service.acceptTerms(user, terms.sources().strip(), credit.get());
@@ -202,7 +205,7 @@ public class PackEntryController {
     public ResponseEntity<Object> addLanguage(User user, @RequestBody NewLanguage language) {
         String code = Objects.requireNonNullElse(language.code(), "");
         String name = Objects.requireNonNullElse(language.name(), "").strip();
-        if (!code.matches("[a-z]{3}") || name.isEmpty()) {
+        if (!code.matches("[a-z]{3}") || name.isEmpty() || !storable(name)) {
             return unprocessable("invalid-language", "a language needs a code of three lowercase letters and a name");
         }
         return service.addLanguage(user, new Language(code, name))
@@ -278,6 +281,11 @@ public class PackEntryController {
                 .fold(
                         PackEntryController::refused,
                         done -> ResponseEntity.noContent().build());
+    }
+
+    // Postgres cannot store U+0000 in text.
+    private static boolean storable(String text) {
+        return text == null || text.indexOf('\0') < 0;
     }
 
     private static ResponseEntity<Object> created(Result<EntryError, PackEntry> result) {

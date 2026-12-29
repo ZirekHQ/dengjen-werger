@@ -243,6 +243,33 @@ class PackEntryControllerTest {
     }
 
     @Test
+    void textWithANulCharacterIsUnprocessable() throws Exception {
+        String nul = "\\u0000";
+        when(service.save(eq(ACTIVE), any())).thenReturn(Result.ok(SOUND));
+        when(service.addLanguage(eq(ACTIVE), any())).thenReturn(Result.ok(new Language("qaa", "x")));
+
+        for (String body : List.of(
+                SOUND_JSON.replace("şev", "ş" + nul),
+                SOUND_JSON.replace("}", ",\"note\":\"a" + nul + "\"}"),
+                "{\"kind\":\"spelling\",\"letters\":\"ş\",\"sounds\":[\"ʃ" + nul + "\"],"
+                        + "\"exampleWritten\":\"şev\",\"exampleSaid\":[\"ʃ\"]}")) {
+            mvc.perform(signedIn(post(ENTRIES), body))
+                    .andExpect(status().isUnprocessableContent())
+                    .andExpect(jsonPath("$.error").value("invalid-entry"));
+        }
+        mvc.perform(signedIn(post("/languages"), "{\"code\":\"qaa\",\"name\":\"x" + nul + "\"}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.error").value("invalid-language"));
+        for (String body : List.of(
+                "{\"sources\":\"me" + nul + "\",\"credit\":\"none\"}",
+                "{\"sources\":\"me\",\"credit\":\"named\",\"creditText\":\"x" + nul + "\"}")) {
+            mvc.perform(signedIn(put("/volunteer/terms"), body))
+                    .andExpect(status().isUnprocessableContent())
+                    .andExpect(jsonPath("$.error").value("invalid-terms"));
+        }
+    }
+
+    @Test
     void termsNeedSourcesAndAUsableCredit() throws Exception {
         for (String body : List.of(
                 "{}",

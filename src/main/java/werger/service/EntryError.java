@@ -2,7 +2,7 @@ package werger.service;
 
 /** Why a change to a volunteer's pack was refused. */
 public sealed interface EntryError {
-    /** Another entry or language holds the key, or the entry has landed or changed meanwhile. */
+    /** Another entry or language holds the key, the entry has landed or changed meanwhile, or is of another kind. */
     record Conflict() implements EntryError {}
 
     record NotFound() implements EntryError {}

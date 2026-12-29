@@ -24,6 +24,7 @@ import werger.domain.Language;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
 import werger.domain.Role;
+import werger.domain.SoundClass;
 import werger.domain.User;
 import werger.domain.UserStatus;
 import werger.ports.Result;
@@ -281,6 +282,64 @@ class PackEntryServiceTest {
         assertThat(status(landed)).isEqualTo(PackEntryStatus.LANDED);
         assertThat(service.replace(SPEAKER, landed.id(), spelling("kmr", "ç"))).isInstanceOf(Result.Ok.class);
         assertThat(entries.rows).containsKey(landed.id()).hasSize(2);
+    }
+
+    @Test
+    void sound_references_take_the_same_form_as_sound_keys() {
+        String typed = " " + Normalizer.normalize("ê", Normalizer.Form.NFD) + " ";
+        var sound = new PackEntry.Sound(
+                UUID.randomUUID(),
+                "kmr",
+                UUID.randomUUID(),
+                Instant.EPOCH,
+                Optional.empty(),
+                typed,
+                SoundClass.VOWEL,
+                typed);
+        var spelling = new PackEntry.Spelling(
+                UUID.randomUUID(),
+                "kmr",
+                UUID.randomUUID(),
+                Instant.EPOCH,
+                Optional.empty(),
+                typed,
+                List.of(typed),
+                typed,
+                List.of(typed));
+
+        service.save(SPEAKER, sound);
+        service.save(SPEAKER, spelling);
+
+        assertThat(entries.rows.values())
+                .extracting(EntryView::entry)
+                .satisfiesExactly(
+                        entry -> assertThat(entry).isInstanceOfSatisfying(PackEntry.Sound.class, stored -> {
+                            assertThat(stored.symbol()).isEqualTo("ê");
+                            assertThat(stored.exampleWord()).isEqualTo("ê");
+                        }),
+                        entry -> assertThat(entry).isInstanceOfSatisfying(PackEntry.Spelling.class, stored -> {
+                            assertThat(stored.sounds()).containsExactly("ê");
+                            assertThat(stored.exampleWritten()).isEqualTo("ê");
+                            assertThat(stored.exampleSaid()).containsExactly("ê");
+                        }));
+    }
+
+    @Test
+    void a_change_cannot_switch_kind() {
+        PackEntry old = saved(SPEAKER, "ç");
+        var sound = new PackEntry.Sound(
+                UUID.randomUUID(),
+                "kmr",
+                UUID.randomUUID(),
+                Instant.EPOCH,
+                Optional.empty(),
+                "ç",
+                SoundClass.CONSONANT,
+                "çav");
+
+        assertThat(service.replace(SPEAKER, old.id(), sound)).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(status(old)).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+        assertThat(entries.rows).hasSize(1);
     }
 
     @Test

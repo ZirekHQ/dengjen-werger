@@ -157,6 +157,21 @@ class PackEntryRaceIT {
     }
 
     @Test
+    void a_change_onto_taken_letters_keeps_the_old_entry() {
+        User submitter = speaker();
+        UUID old = service.save(submitter, spelling("a")).fold(error -> null, PackEntry::id);
+        service.save(submitter, spelling("b"));
+
+        var result = service.replace(submitter, old, spelling("b"));
+
+        assertThat(result).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(service.list(language))
+                .filteredOn(view -> view.entry().id().equals(old))
+                .extracting(EntryView::status)
+                .containsExactly(PackEntryStatus.PENDING_REVIEW);
+    }
+
+    @Test
     void of_simultaneous_changes_to_one_entry_exactly_one_succeeds() throws Exception {
         User submitter = speaker();
         var saved = service.save(submitter, spelling("a"));

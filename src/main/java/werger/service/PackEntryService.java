@@ -61,6 +61,8 @@ public class PackEntryService {
             case Result.Err<EntryError, EntryView>(EntryError error) -> Result.err(error);
             case Result.Ok<EntryError, EntryView>(EntryView old)
             when !old.entry().language().equals(draft.language()) -> Result.err(new EntryError.NotFound());
+            case Result.Ok<EntryError, EntryView>(EntryView old)
+            when old.entry().getClass() != draft.getClass() -> Result.err(new EntryError.Conflict());
             case Result.Ok<EntryError, EntryView> _ -> {
                 PackEntry entry = stamped(draft, by.id());
                 yield Objects.requireNonNull(transactions.execute(status -> swap(status, id, entry)));
@@ -112,7 +114,10 @@ public class PackEntryService {
         return Result.ok(entry);
     }
 
-    /** The draft as a new entry of {@code submitter}, with its key in one Unicode form so equal letters collide. */
+    /**
+     * The draft as a new entry of {@code submitter}. Keys, sounds and example words share one Unicode form, so equal
+     * letters collide and a spelling's sounds match the sounds they name.
+     */
     private PackEntry stamped(PackEntry draft, UUID submitter) {
         return switch (draft) {
             case PackEntry.Sound sound ->
@@ -124,7 +129,7 @@ public class PackEntryService {
                         sound.note(),
                         normalized(sound.symbol()),
                         sound.soundClass(),
-                        sound.exampleWord());
+                        normalized(sound.exampleWord()));
             case PackEntry.Spelling spelling ->
                 new PackEntry.Spelling(
                         UUID.randomUUID(),
@@ -133,13 +138,17 @@ public class PackEntryService {
                         clock.instant(),
                         spelling.note(),
                         normalized(spelling.letters()),
-                        spelling.sounds(),
-                        spelling.exampleWritten(),
-                        spelling.exampleSaid());
+                        normalized(spelling.sounds()),
+                        normalized(spelling.exampleWritten()),
+                        normalized(spelling.exampleSaid()));
         };
     }
 
-    private static String normalized(String key) {
-        return Normalizer.normalize(key, Normalizer.Form.NFC).strip();
+    private static List<String> normalized(List<String> texts) {
+        return texts.stream().map(PackEntryService::normalized).toList();
+    }
+
+    private static String normalized(String text) {
+        return Normalizer.normalize(text, Normalizer.Form.NFC).strip();
     }
 }
