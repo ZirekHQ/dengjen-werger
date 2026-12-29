@@ -12,6 +12,9 @@ final class TypedText {
     static final int MAX_LONG_TEXT = 2000;
     static final int MAX_NAME = 100;
 
+    // No code point decomposes into more than this many, so NFC cannot shorten a text by a larger factor.
+    static final int MAX_NFC_SHRINK = 4;
+
     // White_Space lacks U+001C to U+001F, which strip() removes; Java's white space lacks the no-break spaces and
     // U+0085.
     private static final Pattern BLANK = Pattern.compile("[\\p{IsWhite_Space}\\p{javaWhitespace}]*+");
@@ -38,7 +41,12 @@ final class TypedText {
 
     /** A text of an entry, whose limit counts the form that is stored. */
     static boolean entryText(String text, int max) {
-        return present(text) && fits(PackEntry.storedForm(text), max);
+        return present(text) && storedFormFits(text.strip(), max);
+    }
+
+    // NFC takes quadratic time on a long run of combining marks, so a text that cannot fit is never normalized.
+    private static boolean storedFormFits(String stripped, int max) {
+        return fits(stripped, MAX_NFC_SHRINK * max) && fits(PackEntry.storedForm(stripped), max);
     }
 
     private static boolean present(String text) {

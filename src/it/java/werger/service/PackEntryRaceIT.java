@@ -7,9 +7,11 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -139,12 +141,19 @@ class PackEntryRaceIT {
 
         // Holds the gap between "has the language a speaker" and the insert open, which the row lock must cover.
         AtomicInteger read = new AtomicInteger();
+        Set<Integer> backends = ConcurrentHashMap.newKeySet();
         var slow = new PackEntryService(
                 new PackEntryRepo(db.jdbc()) {
                     @Override
+                    public boolean lockLanguage(String code) {
+                        backends.add(db.jdbc().queryForObject("select pg_backend_pid()", Integer.class));
+                        return super.lockLanguage(code);
+                    }
+
+                    @Override
                     public boolean hasSpeaker(String code) {
                         boolean found = super.hasSpeaker(code);
-                        awaitTheOthers(read);
+                        awaitTheOthers(read, backends);
                         return found;
                     }
                 },
@@ -267,17 +276,23 @@ class PackEntryRaceIT {
     }
 
     /** Returns once every speaker has either made the same read or waits for a lock, so none can read any later. */
-    private void awaitTheOthers(AtomicInteger read) {
+    private void awaitTheOthers(AtomicInteger read, Set<Integer> backends) {
         read.incrementAndGet();
         Instant deadline = Instant.now().plusSeconds(10);
-        // pg_locks is read live; pg_stat_activity would repeat its first answer for the rest of this transaction.
-        String waiting = "select count(distinct pid) from pg_locks where not granted";
-        while (read.get() + db.jdbc().queryForObject(waiting, Integer.class) < SPEAKERS) {
+        while (read.get() + waiting(backends) < SPEAKERS) {
             if (Instant.now().isAfter(deadline)) {
                 throw new AssertionError("some speaker neither read nor waited for a lock");
             }
             Thread.onSpinWait();
         }
+    }
+
+    /** How many of {@code backends} wait for a lock now; other sessions of the database server do not count. */
+    private long waiting(Set<Integer> backends) {
+        // pg_locks is read live; pg_stat_activity would repeat its first answer for the rest of this transaction.
+        return db.jdbc().queryForList("select distinct pid from pg_locks where not granted", Integer.class).stream()
+                .filter(backends::contains)
+                .count();
     }
 
     @Test
