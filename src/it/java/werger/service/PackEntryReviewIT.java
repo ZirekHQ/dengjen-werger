@@ -8,9 +8,12 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -411,11 +414,21 @@ class PackEntryReviewIT {
 
     @Test
     void of_two_verdicts_at_once_exactly_one_counts() {
+        // A verdict read after a rejection is a verdict on the next round, so both must read before either writes.
+        var bothRead = new CyclicBarrier(2);
+        var together = serviceOn(new PackEntryRepo(db.jdbc()) {
+            @Override
+            public Optional<ReviewState> reviewState(UUID entry) {
+                Optional<ReviewState> read = super.reviewState(entry);
+                await(bothRead);
+                return read;
+            }
+        });
         IntStream.range(0, ROUNDS).forEach(i -> {
             UUID id = marked("a" + i, "one_speaker");
 
-            var approval = CompletableFuture.supplyAsync(() -> approve(second, id));
-            var rejection = CompletableFuture.supplyAsync(() -> reject(third, id));
+            var approval = CompletableFuture.supplyAsync(() -> review(together, second, id, ReviewVerdict.APPROVED));
+            var rejection = CompletableFuture.supplyAsync(() -> review(together, third, id, ReviewVerdict.REJECTED));
             List<Result<EntryError, PackEntryStatus>> results = List.of(approval.join(), rejection.join());
 
             assertThat(results).filteredOn(r -> r instanceof Result.Ok<?, ?>).hasSize(1);
@@ -557,6 +570,17 @@ class PackEntryReviewIT {
 
             assertThat(row(id) + " " + reviews(id)).isIn("approved false 1 1", "one_speaker true 1 0");
         });
+    }
+
+    private static void await(CyclicBarrier barrier) {
+        try {
+            barrier.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        } catch (BrokenBarrierException | TimeoutException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void await(CountDownLatch latch) {
