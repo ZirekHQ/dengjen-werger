@@ -16,6 +16,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +44,8 @@ class PackEntryReviewIT {
     private User second;
     private User third;
     private User maintainer;
+    // The common pool has one worker on two CPUs, so two tasks there would never run at the same time.
+    private final ExecutorService racers = Executors.newVirtualThreadPerTaskExecutor();
 
     @BeforeEach
     void connect() {
@@ -57,9 +60,14 @@ class PackEntryReviewIT {
 
     @AfterEach
     void cleanUp() {
+        racers.close();
         if (db != null) {
             db.close();
         }
+    }
+
+    private <T> CompletableFuture<T> onItsOwnThread(Supplier<T> task) {
+        return CompletableFuture.supplyAsync(task, racers);
     }
 
     private PackEntryService serviceOn(PackEntryRepo repo) {
@@ -183,8 +191,8 @@ class PackEntryReviewIT {
         IntStream.range(0, ROUNDS).forEach(i -> {
             UUID id = saved("s" + i);
 
-            var approval = CompletableFuture.supplyAsync(() -> approve(both, id));
-            var override = CompletableFuture.supplyAsync(() -> service.override(both, id));
+            var approval = onItsOwnThread(() -> approve(both, id));
+            var override = onItsOwnThread(() -> service.override(both, id));
 
             assertThat(List.of(approval.join(), override.join()))
                     .filteredOn(r -> r instanceof Result.Ok<?, ?>)
@@ -426,25 +434,18 @@ class PackEntryReviewIT {
                 return read;
             }
         });
-        // The common pool has one worker on two CPUs, so the second verdict would never reach the barrier.
-        try (ExecutorService verdicts = Executors.newVirtualThreadPerTaskExecutor()) {
-            IntStream.range(0, ROUNDS).forEach(i -> {
-                UUID id = marked("a" + i, "one_speaker");
+        IntStream.range(0, ROUNDS).forEach(i -> {
+            UUID id = marked("a" + i, "one_speaker");
 
-                var approval = CompletableFuture.supplyAsync(
-                        () -> review(together, second, id, ReviewVerdict.APPROVED), verdicts);
-                var rejection = CompletableFuture.supplyAsync(
-                        () -> review(together, third, id, ReviewVerdict.REJECTED), verdicts);
-                List<Result<EntryError, PackEntryStatus>> results = List.of(approval.join(), rejection.join());
+            var approval = onItsOwnThread(() -> review(together, second, id, ReviewVerdict.APPROVED));
+            var rejection = onItsOwnThread(() -> review(together, third, id, ReviewVerdict.REJECTED));
+            List<Result<EntryError, PackEntryStatus>> results = List.of(approval.join(), rejection.join());
 
-                assertThat(results)
-                        .filteredOn(r -> r instanceof Result.Ok<?, ?>)
-                        .hasSize(1);
-                assertThat(results).contains(Result.err(new EntryError.Conflict()));
-                assertThat(row(id)).isIn("approved false 1", "pending_review false 2");
-                assertThat(reviews(id)).isEqualTo(1);
-            });
-        }
+            assertThat(results).filteredOn(r -> r instanceof Result.Ok<?, ?>).hasSize(1);
+            assertThat(results).contains(Result.err(new EntryError.Conflict()));
+            assertThat(row(id)).isIn("approved false 1", "pending_review false 2");
+            assertThat(reviews(id)).isEqualTo(1);
+        });
     }
 
     @Test
@@ -528,8 +529,8 @@ class PackEntryReviewIT {
             UUID landed = marked("l" + i, "landed");
             UUID change = changed(landed, "c" + i);
 
-            var rejection = CompletableFuture.supplyAsync(() -> reject(second, change));
-            var withdrawal = CompletableFuture.supplyAsync(() -> withdraw(change));
+            var rejection = onItsOwnThread(() -> reject(second, change));
+            var withdrawal = onItsOwnThread(() -> withdraw(change));
 
             assertThat(withdrawal.join()).isInstanceOf(Result.Ok.class);
             boolean counted = rejection.join() instanceof Result.Ok<?, ?>;
@@ -545,8 +546,8 @@ class PackEntryReviewIT {
             UUID landed = marked("l" + i, "landed");
             UUID change = changed(landed, "c" + i);
 
-            var rejection = CompletableFuture.supplyAsync(() -> reject(second, change));
-            var replacement = CompletableFuture.supplyAsync(() -> changed(change, "d" + i));
+            var rejection = onItsOwnThread(() -> reject(second, change));
+            var replacement = onItsOwnThread(() -> changed(change, "d" + i));
             UUID newer = replacement.join();
             boolean counted = rejection.join() instanceof Result.Ok<?, ?>;
 
@@ -572,8 +573,8 @@ class PackEntryReviewIT {
         IntStream.range(0, ROUNDS).forEach(i -> {
             UUID id = saved("o" + i);
 
-            var approval = CompletableFuture.supplyAsync(() -> approve(second, id));
-            var override = CompletableFuture.supplyAsync(() -> service.override(maintainer, id));
+            var approval = onItsOwnThread(() -> approve(second, id));
+            var override = onItsOwnThread(() -> service.override(maintainer, id));
             approval.join();
             override.join();
 
