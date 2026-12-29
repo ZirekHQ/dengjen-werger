@@ -9,13 +9,16 @@ import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -73,7 +76,7 @@ class InviteIT {
     }
 
     private String invited() {
-        URI link = service.invite(sender, language).fold(error -> URI.create(""), made -> made);
+        URI link = service.invite(sender, language).fold(_ -> URI.create(""), made -> made);
         return link.getQuery().substring("invite=".length());
     }
 
@@ -96,6 +99,32 @@ class InviteIT {
         assertThat(speakers.isSpeaker(language, guest.id())).isTrue();
         assertThat(acceptedBy(token)).contains(guest.id());
         assertThat(service.accept(user(), token)).isEqualTo(Result.err(new InviteError.Used()));
+        assertThat(service.accept(guest, token)).isEqualTo(Result.ok(language));
+    }
+
+    @Test
+    void an_accept_waits_for_a_suspension_of_the_sender_and_then_finds_no_link() {
+        String token = invited();
+        User guest = user();
+        Set<Integer> backends = ConcurrentHashMap.newKeySet();
+        InviteService watched = service(new InviteRepo(db.jdbc()) {
+            @Override
+            public Optional<Invite> lock(String wanted) {
+                backends.add(backend());
+                return super.lock(wanted);
+            }
+        });
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var accept = db.transactions().execute(_ -> {
+                setStatus(sender, "suspended");
+                var pending = executor.submit(() -> watched.accept(guest, token));
+                awaitBlocked(pending, backends);
+                return pending;
+            });
+            assertThat(get(accept)).isEqualTo(Result.err(new InviteError.Unknown()));
+        }
+        assertThat(speakers.isSpeaker(language, guest.id())).isFalse();
     }
 
     @Test
@@ -172,12 +201,16 @@ class InviteIT {
     void of_two_users_accepting_one_link_at_once_exactly_one_becomes_a_speaker() {
         String token = invited();
         List<User> guests = List.of(user(), user());
-        // The pause widens the gap between reading the link and marking it, which the row lock must cover.
+        Set<Integer> backends = ConcurrentHashMap.newKeySet();
+        AtomicInteger read = new AtomicInteger();
+        // Neither marks the link until the other has read it too or waits for it, which the row lock must force.
         InviteService slow = service(new InviteRepo(db.jdbc()) {
             @Override
             public Optional<Invite> lock(String held) {
+                backends.add(backend());
                 Optional<Invite> found = super.lock(held);
-                pause();
+                read.incrementAndGet();
+                await(() -> read.get() + waiting(backends) >= 2);
                 return found;
             }
         });
@@ -215,13 +248,17 @@ class InviteIT {
             }
         });
 
+        Set<Integer> backends = ConcurrentHashMap.newKeySet();
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             var accept = executor.submit(() -> held.accept(guest, token));
             Future<Boolean> purge;
             try {
                 assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
-                purge = executor.submit(() -> new UserRepo(db.jdbc()).purge(guest.id()));
-                assertThat(isBlocked(purge)).isTrue();
+                purge = executor.submit(() -> db.transactions().execute(_ -> {
+                    backends.add(backend());
+                    return new UserRepo(db.jdbc()).purge(guest.id());
+                }));
+                awaitBlocked(purge, backends);
             } finally {
                 // Closing the executor waits for the accept, so it must be released even when an assertion fails.
                 mayFinish.complete(null);
@@ -231,12 +268,33 @@ class InviteIT {
         }
     }
 
-    private static boolean isBlocked(Future<?> future) throws Exception {
-        try {
-            future.get(500, TimeUnit.MILLISECONDS);
-            return false;
-        } catch (TimeoutException e) {
-            return true;
+    private int backend() {
+        return db.jdbc().queryForObject("select pg_backend_pid()", Integer.class);
+    }
+
+    /** How many of {@code backends} wait for a lock now; other sessions of the database server do not count. */
+    private long waiting(Set<Integer> backends) {
+        return db.jdbc().queryForList("select distinct pid from pg_locks where not granted", Integer.class).stream()
+                .filter(backends::contains)
+                .count();
+    }
+
+    private void awaitBlocked(Future<?> blocked, Set<Integer> backends) {
+        await(() -> {
+            assertThat(blocked.isDone())
+                    .as("finished without waiting for a lock")
+                    .isFalse();
+            return waiting(backends) > 0;
+        });
+    }
+
+    private static void await(BooleanSupplier reached) {
+        Instant deadline = Instant.now().plusSeconds(10);
+        while (!reached.getAsBoolean()) {
+            if (Instant.now().isAfter(deadline)) {
+                throw new AssertionError("waited too long");
+            }
+            Thread.onSpinWait();
         }
     }
 
@@ -244,15 +302,6 @@ class InviteIT {
         try {
             return future.get(20, TimeUnit.SECONDS);
         } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    private static void pause() {
-        try {
-            Thread.sleep(300);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
         }
     }

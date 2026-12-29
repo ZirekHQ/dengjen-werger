@@ -80,7 +80,7 @@ public class InviteController {
             case InviteError.NotSpeaker _ ->
                 problem(HttpStatus.FORBIDDEN, "not-a-speaker", "only a speaker of this language may do this");
             case InviteError.NoSuchLanguage _ -> problem(HttpStatus.NOT_FOUND, "not-found", "no such language");
-            case InviteError.NotActive _ -> problem(HttpStatus.FORBIDDEN, "not-active", "account suspended");
+            case InviteError.NotActive _ -> problem(HttpStatus.FORBIDDEN, "not-active", "account is no longer active");
         };
     }
 

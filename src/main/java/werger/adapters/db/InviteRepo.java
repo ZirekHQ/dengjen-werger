@@ -44,15 +44,16 @@ public class InviteRepo {
     }
 
     /**
-     * The link with this token, if its sender's account is active. Holds the link until the transaction ends, so a
-     * second caller waits and then reads what the first one did. It holds nothing outside a transaction.
+     * The link with this token, if its sender's account is active. Holds the link and the sender's account until the
+     * transaction ends, so a second caller waits and then reads what the first one did, and the sender cannot be
+     * suspended or purged meanwhile. It holds nothing outside a transaction.
      */
     public Optional<Invite> lock(String token) {
         return jdbc.query("""
                         select i.language_code, i.inviter_id, i.expires_at, i.accepted_by
                         from language_invites i join users u on u.id = i.inviter_id
                         where i.token = ? and u.status = 'active'
-                        for no key update of i
+                        for no key update of i for share of u
                         """, InviteRepo::toInvite, token).stream().findFirst();
     }
 

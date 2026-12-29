@@ -110,7 +110,7 @@ class InviteControllerTest {
         expectRefusal(new InviteError.OwnInvite(), 403, "own-invite", "you sent this link: give it to another speaker");
         expectRefusal(new InviteError.Used(), 409, "invite-used", "somebody has already used this invitation link");
         expectRefusal(new InviteError.Expired(), 409, "invite-expired", "this invitation link has expired");
-        expectRefusal(new InviteError.NotActive(), 403, "not-active", "account suspended");
+        expectRefusal(new InviteError.NotActive(), 403, "not-active", "account is no longer active");
     }
 
     @Test

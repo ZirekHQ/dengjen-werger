@@ -68,7 +68,7 @@ class InviteServiceTest {
         @Override
         public void markAccepted(String token, UUID user) {
             rows.computeIfPresent(
-                    token, (key, old) -> new Invite(old.language(), old.inviter(), old.expiresAt(), Optional.of(user)));
+                    token, (_, old) -> new Invite(old.language(), old.inviter(), old.expiresAt(), Optional.of(user)));
         }
     }
 
@@ -162,6 +162,16 @@ class InviteServiceTest {
     }
 
     @Test
+    void a_base_url_with_user_info_is_refused_without_repeating_it() {
+        for (String bad : List.of("https://user:secret@example.org", "https://secret@example.org")) {
+            assertThatIllegalArgumentException()
+                    .isThrownBy(() -> service(NOW, bad))
+                    .withMessageContaining("werger.site.base-url")
+                    .withMessageNotContaining("secret");
+        }
+    }
+
+    @Test
     void a_link_is_valid_for_14_days() {
         String token = invited();
 
@@ -196,8 +206,30 @@ class InviteServiceTest {
         service.accept(OTHER, token);
 
         assertThat(service.accept(THIRD, token)).isEqualTo(Result.err(new InviteError.Used()));
-        assertThat(service.accept(OTHER, token)).isEqualTo(Result.err(new InviteError.Used()));
         assertThat(speakers.speakers).doesNotContain(THIRD.id());
+    }
+
+    @Test
+    void a_speaker_gets_the_language_even_from_a_used_link() {
+        String token = invited();
+        service.accept(OTHER, token);
+
+        assertThat(service.accept(OTHER, token)).isEqualTo(Result.ok("kmr"));
+
+        speakers.speakers.add(THIRD.id());
+        assertThat(service.accept(THIRD, token)).isEqualTo(Result.ok("kmr"));
+    }
+
+    @Test
+    void a_speaker_still_hears_that_a_link_is_unknown_or_expired() {
+        String unused = invited();
+        String used = invited();
+        service.accept(OTHER, used);
+        InviteService later = service(NOW.plus(Duration.ofDays(15)), BASE);
+
+        assertThat(service.accept(OTHER, "nothing")).isEqualTo(Result.err(new InviteError.Unknown()));
+        assertThat(later.accept(OTHER, unused)).isEqualTo(Result.err(new InviteError.Expired()));
+        assertThat(later.accept(OTHER, used)).isEqualTo(Result.err(new InviteError.Used()));
     }
 
     @Test

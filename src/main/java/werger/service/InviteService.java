@@ -23,7 +23,9 @@ import werger.ports.Result;
 public class InviteService {
     private static final Duration VALIDITY = Duration.ofDays(14);
     private static final int TOKEN_BYTES = 32;
-    private static final String BAD_BASE_URL = "werger.site.base-url must be an http or https URL, got: ";
+    // The refused value is left out: it can hold a password.
+    private static final String BAD_BASE_URL =
+            "werger.site.base-url must be an http or https URL without user info, query or fragment";
 
     private final InviteRepo invites;
     private final PackEntryRepo speakers;
@@ -35,8 +37,8 @@ public class InviteService {
     /**
      * Makes links below {@code baseUrl}.
      *
-     * @throws IllegalArgumentException if {@code baseUrl} is not an absolute http or https URL without a query or
-     *     fragment
+     * @throws IllegalArgumentException if {@code baseUrl} is not an absolute http or https URL without user info, query
+     *     or fragment
      */
     public InviteService(
             InviteRepo invites, PackEntryRepo speakers, TransactionTemplate transactions, Clock clock, String baseUrl) {
@@ -61,14 +63,14 @@ public class InviteService {
     }
 
     /**
-     * Makes {@code user} a speaker and answers the language. A user who already speaks it gets the same answer, and the
-     * link stays unused.
+     * Makes {@code user} a speaker and answers the language. A user who already speaks it gets the same answer, even
+     * when somebody has used the link, unless the link has expired; the link is not marked as used.
      */
     public Result<InviteError, String> accept(User user, String token) {
-        return Objects.requireNonNull(transactions.execute(status -> redeem(user.id(), token)));
+        return Objects.requireNonNull(transactions.execute(_ -> redeem(user.id(), token)));
     }
 
-    // Every accept locks the account first, then the link, so two accepts cannot deadlock.
+    // Accepts lock the account, then the link and its sender. Account locks are shared, so accepts cannot deadlock.
     private Result<InviteError, String> redeem(UUID user, String token) {
         if (!invites.lockActiveAccount(user)) {
             return Result.err(new InviteError.NotActive());
@@ -87,10 +89,12 @@ public class InviteService {
         if (invite.inviter().equals(user)) {
             return Optional.of(new InviteError.OwnInvite());
         }
+        boolean expired = !clock.instant().isBefore(invite.expiresAt());
         if (invite.acceptedBy().isPresent()) {
-            return Optional.of(new InviteError.Used());
+            boolean harmless = !expired && speakers.isSpeaker(invite.language(), user);
+            return harmless ? Optional.empty() : Optional.of(new InviteError.Used());
         }
-        return clock.instant().isBefore(invite.expiresAt()) ? Optional.empty() : Optional.of(new InviteError.Expired());
+        return expired ? Optional.of(new InviteError.Expired()) : Optional.empty();
     }
 
     private Result<InviteError, String> join(UUID user, String token, String language) {
@@ -110,13 +114,21 @@ public class InviteService {
         String trimmed = baseUrl.strip();
         try {
             URI uri = new URI(trimmed);
-            boolean web = "http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme());
-            if (web && uri.getHost() != null && uri.getRawQuery() == null && uri.getRawFragment() == null) {
+            if (isSiteAddress(uri)) {
                 return trimmed.replaceFirst("/+$", "");
             }
-        } catch (URISyntaxException e) {
-            throw new IllegalArgumentException(BAD_BASE_URL + baseUrl, e);
+        } catch (URISyntaxException _) {
+            throw new IllegalArgumentException(BAD_BASE_URL);
         }
-        throw new IllegalArgumentException(BAD_BASE_URL + baseUrl);
+        throw new IllegalArgumentException(BAD_BASE_URL);
+    }
+
+    private static boolean isSiteAddress(URI uri) {
+        boolean web = "http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme());
+        return web
+                && uri.getHost() != null
+                && uri.getRawUserInfo() == null
+                && uri.getRawQuery() == null
+                && uri.getRawFragment() == null;
     }
 }
