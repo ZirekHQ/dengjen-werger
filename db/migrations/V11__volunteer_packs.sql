@@ -9,6 +9,16 @@ ALTER TABLE languages
   ADD COLUMN base_voice TEXT,
   ADD COLUMN created_by UUID REFERENCES users(id);
 
+-- btrim strips spaces only, so blankness is tested as "no non-whitespace character".
+CREATE FUNCTION is_blank(value TEXT) RETURNS BOOLEAN AS $$
+  SELECT value !~ '\S'
+$$ LANGUAGE sql IMMUTABLE STRICT;
+
+-- A CHECK constraint cannot hold a subquery.
+CREATE FUNCTION has_blank(items TEXT[]) RETURNS BOOLEAN AS $$
+  SELECT EXISTS (SELECT 1 FROM unnest(items) AS item WHERE is_blank(item))
+$$ LANGUAGE sql IMMUTABLE;
+
 -- `key` is the symbol of a sound and the letters of a spelling.
 CREATE TABLE pack_entries (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -26,7 +36,8 @@ CREATE TABLE pack_entries (
   -- A landed entry leaves status 'one_speaker', so this flag records that one speaker confirmed it.
   one_speaker BOOLEAN NOT NULL DEFAULT FALSE,
   submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT pack_entries_key_not_blank CHECK (btrim(key) <> ''),
+  CONSTRAINT pack_entries_key_not_blank CHECK (NOT is_blank(key)),
+  CONSTRAINT pack_entries_no_blank_sound CHECK (NOT has_blank(sounds)),
   CONSTRAINT pack_entries_one_speaker_status CHECK (status <> 'one_speaker' OR one_speaker),
   -- A NULL element would be stored, then fail when the row is read into an immutable list.
   CONSTRAINT pack_entries_no_null_sound CHECK (array_position(sounds, NULL) IS NULL),
@@ -54,9 +65,9 @@ CREATE TABLE pack_entry_reviews (
 
 CREATE FUNCTION check_entry_reviewer_not_submitter() RETURNS TRIGGER AS $$
 BEGIN
-  -- FOR SHARE makes a concurrent submitter_id change and this review wait for each other. The foreign key's
-  -- KEY SHARE lock does not, so both could commit.
-  IF NEW.reviewer_id = (SELECT submitter_id FROM pack_entries WHERE id = NEW.entry_id FOR SHARE) THEN
+  -- Reviews and updates of one entry wait for each other here. The foreign key's KEY SHARE lock lets a submitter_id
+  -- change commit beside a review. FOR SHARE lets two reviews hold the entry, then deadlock on its status update.
+  IF NEW.reviewer_id = (SELECT submitter_id FROM pack_entries WHERE id = NEW.entry_id FOR NO KEY UPDATE) THEN
     RAISE EXCEPTION 'reviewer cannot review their own pack entry';
   END IF;
   RETURN NEW;
@@ -100,5 +111,6 @@ CREATE TABLE volunteer_terms (
   sources TEXT NOT NULL,
   credit_kind credit_kind NOT NULL,
   credit_text TEXT,
-  CONSTRAINT volunteer_terms_credit_text_unless_none CHECK ((credit_kind = 'none') = (credit_text IS NULL))
+  CONSTRAINT volunteer_terms_credit_text_unless_none CHECK ((credit_kind = 'none') = (credit_text IS NULL)),
+  CONSTRAINT volunteer_terms_credit_text_not_blank CHECK (NOT is_blank(credit_text))
 );
