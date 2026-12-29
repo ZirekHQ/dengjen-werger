@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -350,6 +351,60 @@ class PackEntryControllerTest {
         expectEntry(spelling("a", most, "a", list(33, "a")), HttpStatus.UNPROCESSABLE_CONTENT);
         // A character outside the basic plane counts once.
         expectEntry(sound("\ud835\udc4e".repeat(32), "a", ""), HttpStatus.CREATED);
+    }
+
+    // U+0958 is one code point that NFC, the stored form, writes as the two in STORED_QA.
+    private static final String TYPED_QA = "\u0958";
+
+    private static final String STORED_QA = "\u0915\u093c";
+
+    @Test
+    void aTextAcceptedOnCreationIsAcceptedAgainAsStored() throws Exception {
+        when(service.replace(eq(ACTIVE), eq(SOUND.id()), any())).thenReturn(Result.ok(SOUND));
+
+        for (BiFunction<String, String, String> body : entryFields()) {
+            expectEntry(body.apply(TYPED_QA, "key"), HttpStatus.CREATED);
+            mvc.perform(signedIn(put(ENTRIES + "/" + SOUND.id()), body.apply(STORED_QA, "key")))
+                    .andExpect(status().isCreated());
+        }
+    }
+
+    @Test
+    void aTextWhoseStoredFormIsOverTheLimitIsRefused() throws Exception {
+        for (BiFunction<String, String, String> body : entryFields()) {
+            expectEntry(body.apply(TYPED_QA, "over"), HttpStatus.UNPROCESSABLE_CONTENT);
+        }
+    }
+
+    @Test
+    void aDecomposedTextWhoseStoredFormFitsIsAccepted() throws Exception {
+        for (BiFunction<String, String, String> body : entryFields()) {
+            expectEntry(body.apply("e\u0302", "full"), HttpStatus.CREATED);
+        }
+    }
+
+    /**
+     * One body for each text field the service normalizes. The first argument is repeated: to half the limit for
+     * "key", one repeat more for "over", and to the whole limit for "full".
+     */
+    private static List<BiFunction<String, String, String>> entryFields() {
+        String one = list(1, "a");
+        return List.of(
+                (unit, size) -> sound(repeated(unit, size, 32), "a", ""),
+                (unit, size) -> sound("a", repeated(unit, size, 100), ""),
+                (unit, size) -> spelling(repeated(unit, size, 32), one, "a", one),
+                (unit, size) -> spelling("a", list(1, repeated(unit, size, 32)), "a", one),
+                (unit, size) -> spelling("a", one, repeated(unit, size, 100), one),
+                (unit, size) -> spelling("a", one, "a", list(1, repeated(unit, size, 100))));
+    }
+
+    private static String repeated(String unit, String size, int limit) {
+        return unit.repeat(
+                switch (size) {
+                    case "key" -> limit / 2;
+                    case "over" -> limit / 2 + 1;
+                    default -> limit;
+                });
     }
 
     @Test

@@ -60,7 +60,9 @@ public class PackEntryController {
         }
 
         private Optional<PackEntry> sound(String language) {
-            if (soundClass == null || !TypedText.key(symbol) || !TypedText.filled(exampleWord, TypedText.MAX_EXAMPLE)) {
+            if (soundClass == null
+                    || !TypedText.key(symbol)
+                    || !TypedText.entryText(exampleWord, TypedText.MAX_EXAMPLE)) {
                 return Optional.empty();
             }
             return Optional.of(new PackEntry.Sound(
@@ -76,7 +78,7 @@ public class PackEntryController {
 
         private Optional<PackEntry> spelling(String language) {
             if (!TypedText.key(letters)
-                    || !TypedText.filled(exampleWritten, TypedText.MAX_EXAMPLE)
+                    || !TypedText.entryText(exampleWritten, TypedText.MAX_EXAMPLE)
                     || !TypedText.keys(sounds)
                     || !TypedText.examples(exampleSaid)) {
                 return Optional.empty();

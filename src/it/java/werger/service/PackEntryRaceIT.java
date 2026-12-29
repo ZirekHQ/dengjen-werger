@@ -17,6 +17,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
@@ -136,13 +137,14 @@ class PackEntryRaceIT {
     void of_simultaneous_first_entries_only_one_submitter_becomes_a_speaker() throws Exception {
         List<User> users = IntStream.range(0, SPEAKERS).mapToObj(i -> speaker()).toList();
 
-        // The pause widens the gap between "has the language a speaker" and the insert, which the row lock must cover.
+        // Holds the gap between "has the language a speaker" and the insert open, which the row lock must cover.
+        AtomicInteger read = new AtomicInteger();
         var slow = new PackEntryService(
                 new PackEntryRepo(db.jdbc()) {
                     @Override
                     public boolean hasSpeaker(String code) {
                         boolean found = super.hasSpeaker(code);
-                        pause();
+                        awaitTheOthers(read);
                         return found;
                     }
                 },
@@ -264,12 +266,17 @@ class PackEntryRaceIT {
         }
     }
 
-    private static void pause() {
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
+    /** Returns once every speaker has either made the same read or waits for a lock, so none can read any later. */
+    private void awaitTheOthers(AtomicInteger read) {
+        read.incrementAndGet();
+        Instant deadline = Instant.now().plusSeconds(10);
+        // pg_locks is read live; pg_stat_activity would repeat its first answer for the rest of this transaction.
+        String waiting = "select count(distinct pid) from pg_locks where not granted";
+        while (read.get() + db.jdbc().queryForObject(waiting, Integer.class) < SPEAKERS) {
+            if (Instant.now().isAfter(deadline)) {
+                throw new AssertionError("some speaker neither read nor waited for a lock");
+            }
+            Thread.onSpinWait();
         }
     }
 

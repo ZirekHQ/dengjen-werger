@@ -48,9 +48,9 @@ public class PackEntryRepo {
                         columns.key(),
                         columns.soundClass(),
                         columns.exampleWord(),
-                        columns.sounds(),
+                        Columns.array(columns.sounds()),
                         columns.exampleWritten(),
-                        columns.exampleSaid(),
+                        Columns.array(columns.exampleSaid()),
                         entry.note().orElse(null),
                         entry.submitter(),
                         OffsetDateTime.ofInstant(entry.submittedAt(), ZoneOffset.UTC))
@@ -117,7 +117,7 @@ public class PackEntryRepo {
                     update pack_entries set status = 'landed'
                     where id = (select replaces_landed from pack_entries where id = ?) and status = 'superseded'
                     """, standIn);
-        } catch (DuplicateKeyException e) {
+        } catch (DuplicateKeyException _) {
             return false;
         }
         jdbc.update("update pack_entries set replaces_landed = null where id = ?", standIn);
@@ -208,9 +208,9 @@ public class PackEntryRepo {
             String key,
             String soundClass,
             String exampleWord,
-            String[] sounds,
+            List<String> sounds,
             String exampleWritten,
-            String[] exampleSaid) {
+            List<String> exampleSaid) {
         static Columns of(PackEntry entry) {
             return switch (entry) {
                 case PackEntry.Sound sound ->
@@ -228,10 +228,14 @@ public class PackEntryRepo {
                             spelling.letters(),
                             null,
                             null,
-                            spelling.sounds().toArray(String[]::new),
+                            spelling.sounds(),
                             spelling.exampleWritten(),
-                            spelling.exampleSaid().toArray(String[]::new));
+                            spelling.exampleSaid());
             };
+        }
+
+        private static String[] array(List<String> texts) {
+            return texts == null ? null : texts.toArray(String[]::new);
         }
     }
 

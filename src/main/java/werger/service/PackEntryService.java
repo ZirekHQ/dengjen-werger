@@ -1,6 +1,5 @@
 package werger.service;
 
-import java.text.Normalizer;
 import java.time.Clock;
 import java.util.List;
 import java.util.Objects;
@@ -100,7 +99,7 @@ public class PackEntryService {
                 }
                 return result;
             }));
-        } catch (PessimisticLockingFailureException e) {
+        } catch (PessimisticLockingFailureException _) {
             return Result.err(new EntryError.Conflict());
         }
     }
@@ -155,8 +154,8 @@ public class PackEntryService {
     }
 
     /**
-     * The draft as a new entry of {@code submitter}. Every text but the note takes one Unicode form and goes through
-     * {@link String#strip}, so equal letters collide and a spelling's sounds match the sounds they name.
+     * The draft as a new entry of {@code submitter}. Every text but the note takes its {@link PackEntry#storedForm},
+     * so equal letters collide and a spelling's sounds match the sounds they name.
      */
     private PackEntry stamped(PackEntry draft, UUID submitter) {
         return switch (draft) {
@@ -167,9 +166,9 @@ public class PackEntryService {
                         submitter,
                         clock.instant(),
                         sound.note(),
-                        normalized(sound.symbol()),
+                        PackEntry.storedForm(sound.symbol()),
                         sound.soundClass(),
-                        normalized(sound.exampleWord()));
+                        PackEntry.storedForm(sound.exampleWord()));
             case PackEntry.Spelling spelling ->
                 new PackEntry.Spelling(
                         UUID.randomUUID(),
@@ -177,18 +176,14 @@ public class PackEntryService {
                         submitter,
                         clock.instant(),
                         spelling.note(),
-                        normalized(spelling.letters()),
+                        PackEntry.storedForm(spelling.letters()),
                         normalized(spelling.sounds()),
-                        normalized(spelling.exampleWritten()),
+                        PackEntry.storedForm(spelling.exampleWritten()),
                         normalized(spelling.exampleSaid()));
         };
     }
 
     private static List<String> normalized(List<String> texts) {
-        return texts.stream().map(PackEntryService::normalized).toList();
-    }
-
-    private static String normalized(String text) {
-        return Normalizer.normalize(text, Normalizer.Form.NFC).strip();
+        return texts.stream().map(PackEntry::storedForm).toList();
     }
 }

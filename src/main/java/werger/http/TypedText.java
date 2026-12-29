@@ -2,6 +2,7 @@ package werger.http;
 
 import java.util.List;
 import java.util.regex.Pattern;
+import werger.domain.PackEntry;
 
 /** The checks on a text a volunteer typed. A length counts code points. */
 final class TypedText {
@@ -32,7 +33,16 @@ final class TypedText {
     }
 
     static boolean filled(String text, int max) {
-        return text != null && !blank(text) && storable(text) && fits(text, max);
+        return present(text) && fits(text, max);
+    }
+
+    /** A text of an entry, whose limit counts the form that is stored. */
+    static boolean entryText(String text, int max) {
+        return present(text) && fits(PackEntry.storedForm(text), max);
+    }
+
+    private static boolean present(String text) {
+        return text != null && !blank(text) && storable(text);
     }
 
     /** A symbol, letters or a sound. */
@@ -50,7 +60,7 @@ final class TypedText {
 
     // The site plays a symbol, a sound and a spoken example as phonemes, and dengjen refuses a tab in phonemes.
     private static boolean spoken(String text, int max) {
-        return filled(text, max) && text.codePoints().noneMatch(Character::isISOControl);
+        return entryText(text, max) && text.codePoints().noneMatch(Character::isISOControl);
     }
 
     private static boolean listed(List<String> texts) {

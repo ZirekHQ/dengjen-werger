@@ -1,5 +1,6 @@
 package werger.domain;
 
+import java.text.Normalizer;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -16,6 +17,11 @@ public sealed interface PackEntry {
     Instant submittedAt();
 
     Optional<String> note();
+
+    /** The stored form of every text of an entry but its note: NFC, then {@link String#strip}. */
+    static String storedForm(String text) {
+        return Normalizer.normalize(text, Normalizer.Form.NFC).strip();
+    }
 
     /** A sound of the language, with an example word that contains it. */
     record Sound(

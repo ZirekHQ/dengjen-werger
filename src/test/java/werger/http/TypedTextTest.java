@@ -2,14 +2,14 @@ package werger.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.text.Normalizer;
 import java.util.List;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import werger.domain.PackEntry;
 
 class TypedTextTest {
     private static boolean emptiedByTheService(String text) {
-        return Normalizer.normalize(text, Normalizer.Form.NFC).strip().isEmpty();
+        return PackEntry.storedForm(text).isEmpty();
     }
 
     @Test
