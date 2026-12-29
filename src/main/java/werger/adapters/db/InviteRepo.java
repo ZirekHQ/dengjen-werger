@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,6 +22,27 @@ public class InviteRepo {
     public boolean languageExists(String code) {
         return Boolean.TRUE.equals(
                 jdbc.queryForObject("select exists (select 1 from languages where code = ?)", Boolean.class, code));
+    }
+
+    /**
+     * Holds the speaker's membership of the language until the transaction ends, so that a second caller for the same
+     * speaker and language waits. It holds nothing outside a transaction.
+     */
+    public void lockSpeaker(String language, UUID user) {
+        jdbc.queryForList(
+                "select user_id from language_speakers where language_code = ? and user_id = ? for no key update",
+                UUID.class,
+                language,
+                user);
+    }
+
+    /** How many links of this speaker to the language are unused and not expired at {@code now}. */
+    public int openLinks(String language, UUID inviter, Instant now) {
+        return Objects.requireNonNull(jdbc.queryForObject(
+                """
+                select count(*) from language_invites
+                where language_code = ? and inviter_id = ? and accepted_by is null and expires_at > ?
+                """, Integer.class, language, inviter, OffsetDateTime.ofInstant(now, ZoneOffset.UTC)));
     }
 
     public void create(String token, String language, UUID inviter, Instant expiresAt) {

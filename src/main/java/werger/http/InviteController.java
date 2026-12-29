@@ -44,7 +44,8 @@ public class InviteController {
      *
      * @param user the signed-in speaker
      * @param code the language
-     * @return 201 with the link, 403 if the user does not speak the language, or 404
+     * @return 201 with the link, 403 if the user does not speak the language, 404, or 409 if the user holds too many
+     *     open links
      */
     @PostMapping("/languages/{code}/invites")
     public ResponseEntity<Object> invite(User user, @PathVariable String code) {
@@ -81,6 +82,13 @@ public class InviteController {
                 problem(HttpStatus.FORBIDDEN, "not-a-speaker", "only a speaker of this language may do this");
             case InviteError.NoSuchLanguage _ -> problem(HttpStatus.NOT_FOUND, "not-found", "no such language");
             case InviteError.NotActive _ -> problem(HttpStatus.FORBIDDEN, "not-active", "account is no longer active");
+            case InviteError.TooManyLinks _ ->
+                problem(
+                        HttpStatus.CONFLICT,
+                        "too-many-invites",
+                        "you have " + InviteService.MAX_OPEN_LINKS
+                                + " open invitation links for this language, which is the limit: "
+                                + "a link frees its place when it is used or expires");
         };
     }
 

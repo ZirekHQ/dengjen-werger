@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -47,7 +48,20 @@ class InviteServiceTest {
 
         @Override
         public boolean languageExists(String code) {
-            return code.equals("kmr");
+            return code.equals("kmr") || code.equals("ckb");
+        }
+
+        @Override
+        public void lockSpeaker(String language, UUID user) {}
+
+        @Override
+        public int openLinks(String language, UUID inviter, Instant now) {
+            return (int) rows.values().stream()
+                    .filter(invite -> invite.language().equals(language)
+                            && invite.inviter().equals(inviter)
+                            && invite.acceptedBy().isEmpty()
+                            && now.isBefore(invite.expiresAt()))
+                    .count();
         }
 
         @Override
@@ -189,6 +203,57 @@ class InviteServiceTest {
     @Test
     void nobody_invites_to_an_unknown_language() {
         assertThat(service.invite(SPEAKER, "zzz")).isEqualTo(Result.err(new InviteError.NoSuchLanguage()));
+    }
+
+    private List<String> fiveOpenLinks() {
+        return Stream.generate(this::invited).limit(5).toList();
+    }
+
+    private void expectNoMoreLinks(User speaker) {
+        assertThat(service.invite(speaker, "kmr")).isEqualTo(Result.err(new InviteError.TooManyLinks()));
+    }
+
+    @Test
+    void a_speaker_holds_at_most_five_open_links() {
+        fiveOpenLinks();
+
+        expectNoMoreLinks(SPEAKER);
+        assertThat(invites.rows).hasSize(5);
+    }
+
+    @Test
+    void a_maintainer_has_the_same_limit() {
+        speakers.speakers.add(MAINTAINER.id());
+        for (int i = 0; i < 5; i++) {
+            assertThat(service.invite(MAINTAINER, "kmr")).isInstanceOf(Result.Ok.class);
+        }
+
+        expectNoMoreLinks(MAINTAINER);
+    }
+
+    @Test
+    void a_used_link_frees_its_place() {
+        service.accept(OTHER, fiveOpenLinks().getFirst());
+
+        assertThat(service.invite(SPEAKER, "kmr")).isInstanceOf(Result.Ok.class);
+        expectNoMoreLinks(SPEAKER);
+    }
+
+    @Test
+    void an_expired_link_frees_its_place() {
+        fiveOpenLinks();
+
+        assertThat(service(NOW.plus(Duration.ofDays(14)), BASE).invite(SPEAKER, "kmr"))
+                .isInstanceOf(Result.Ok.class);
+    }
+
+    @Test
+    void the_limit_counts_one_speaker_and_one_language() {
+        fiveOpenLinks();
+        speakers.speakers.add(OTHER.id());
+
+        assertThat(service.invite(OTHER, "kmr")).isInstanceOf(Result.Ok.class);
+        assertThat(service.invite(SPEAKER, "ckb")).isInstanceOf(Result.Ok.class);
     }
 
     @Test

@@ -19,6 +19,9 @@ public sealed interface InviteError {
 
     record NoSuchLanguage() implements InviteError {}
 
+    /** The speaker already holds {@link InviteService#MAX_OPEN_LINKS} open links to the language. */
+    record TooManyLinks() implements InviteError {}
+
     /** The account stopped being active after the request signed in. */
     record NotActive() implements InviteError {}
 }

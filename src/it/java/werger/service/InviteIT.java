@@ -268,6 +268,56 @@ class InviteIT {
         }
     }
 
+    @Test
+    void used_expired_and_other_links_are_not_open() {
+        String used = invited();
+        String expired = invited();
+        invited();
+        service.accept(user(), used);
+        db.jdbc().update("update language_invites set expires_at = now() where token = ?", expired);
+        String otherLanguage = db.newLanguage();
+
+        assertThat(invites.openLinks(language, sender.id(), Instant.now())).isEqualTo(1);
+        assertThat(invites.openLinks(otherLanguage, sender.id(), Instant.now())).isZero();
+        assertThat(invites.openLinks(language, user().id(), Instant.now())).isZero();
+    }
+
+    @Test
+    void of_two_links_asked_for_at_once_at_four_open_exactly_one_is_made() {
+        for (int i = 0; i < 4; i++) {
+            invited();
+        }
+        Set<Integer> backends = ConcurrentHashMap.newKeySet();
+        AtomicInteger counted = new AtomicInteger();
+        // Neither stores its link until the other has counted too or waits for it, which the row lock must force.
+        InviteService slow = service(new InviteRepo(db.jdbc()) {
+            @Override
+            public void lockSpeaker(String code, UUID speaker) {
+                backends.add(backend());
+                super.lockSpeaker(code, speaker);
+            }
+
+            @Override
+            public int openLinks(String code, UUID inviter, Instant now) {
+                int open = super.openLinks(code, inviter, now);
+                counted.incrementAndGet();
+                await(() -> counted.get() + waiting(backends) >= 2);
+                return open;
+            }
+        });
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var attempts = IntStream.range(0, 2)
+                    .mapToObj(_ -> executor.submit(() -> slow.invite(sender, language)))
+                    .toList();
+
+            assertThat(attempts.stream().map(InviteIT::get).toList())
+                    .filteredOn(result -> result instanceof Result.Ok<?, ?>)
+                    .hasSize(1);
+        }
+        assertThat(invites.openLinks(language, sender.id(), Instant.now())).isEqualTo(5);
+    }
+
     private int backend() {
         return db.jdbc().queryForObject("select pg_backend_pid()", Integer.class);
     }

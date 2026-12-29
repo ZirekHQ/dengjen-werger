@@ -141,7 +141,10 @@ it's enforced by convention and PR review only.
  /languages/{code}/invites` gives a speaker of the language, and no one else, a
  link `<base>/?invite=<token>` below `WERGER_BASE_URL`, never below the
  request's `Host`. The token has 256 random bits; the link works once and for 14
- days. `POST /invites/{token}/accept` makes the signed-in user a speaker. Its
+ days. A speaker holds at most 5 open links (unused and unexpired) per
+ language, maintainers included; one more gets 409. A lock on the speaker's
+ `language_speakers` row keeps two requests from passing the limit together.
+ `POST /invites/{token}/accept` makes the signed-in user a speaker. Its
  sender, and anyone holding a used, expired or unknown link, gets a problem that
  says why; the link of an account that is no longer active counts as unknown. A
  user who already speaks the language leaves the link unused, and gets the

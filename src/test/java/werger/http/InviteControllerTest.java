@@ -84,6 +84,17 @@ class InviteControllerTest {
     void a_refused_invitation_says_why() throws Exception {
         expectNoInvitation(new InviteError.NotSpeaker(), 403, "not-a-speaker");
         expectNoInvitation(new InviteError.NoSuchLanguage(), 404, "not-found");
+        expectNoInvitation(new InviteError.TooManyLinks(), 409, "too-many-invites");
+    }
+
+    @Test
+    void the_limit_answer_says_how_a_place_comes_free() throws Exception {
+        when(service.invite(ACTIVE, "kmr")).thenReturn(Result.err(new InviteError.TooManyLinks()));
+
+        mvc.perform(signedIn(INVITES))
+                .andExpect(jsonPath("$.detail")
+                        .value("you have 5 open invitation links for this language, which is the limit: "
+                                + "a link frees its place when it is used or expires"));
     }
 
     private void expectNoInvitation(InviteError error, int status, String code) throws Exception {

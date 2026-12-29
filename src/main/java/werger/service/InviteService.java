@@ -5,6 +5,7 @@ import java.net.URISyntaxException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.Objects;
 import java.util.Optional;
@@ -21,6 +22,9 @@ import werger.ports.Result;
  * users.
  */
 public class InviteService {
+    /** The most links of one speaker to one language that can be unused and unexpired at once. */
+    public static final int MAX_OPEN_LINKS = 5;
+
     private static final Duration VALIDITY = Duration.ofDays(14);
     private static final int TOKEN_BYTES = 32;
     // The refused value is left out: it can hold a password.
@@ -49,7 +53,7 @@ public class InviteService {
         this.siteRoot = siteRoot(baseUrl);
     }
 
-    /** A new link that works once, for 14 days. Only a speaker of the language gets one. */
+    /** A new link that works once, for 14 days. Only a speaker with a place free for another open link gets one. */
     public Result<InviteError, URI> invite(User inviter, String language) {
         if (!invites.languageExists(language)) {
             return Result.err(new InviteError.NoSuchLanguage());
@@ -57,8 +61,18 @@ public class InviteService {
         if (!speakers.isSpeaker(language, inviter.id())) {
             return Result.err(new InviteError.NotSpeaker());
         }
+        return Objects.requireNonNull(transactions.execute(_ -> newLink(inviter.id(), language)));
+    }
+
+    // Nothing else locks a speaker's row, so no transaction that waits here can hold what the holder waits for.
+    private Result<InviteError, URI> newLink(UUID inviter, String language) {
+        invites.lockSpeaker(language, inviter);
+        Instant now = clock.instant();
+        if (invites.openLinks(language, inviter, now) >= MAX_OPEN_LINKS) {
+            return Result.err(new InviteError.TooManyLinks());
+        }
         String token = newToken();
-        invites.create(token, language, inviter.id(), clock.instant().plus(VALIDITY));
+        invites.create(token, language, inviter, now.plus(VALIDITY));
         return Result.ok(URI.create(siteRoot + "/?invite=" + token));
     }
 
