@@ -48,7 +48,7 @@ final class TypedText {
         return listed(texts) && texts.stream().allMatch(text -> spoken(text, MAX_EXAMPLE));
     }
 
-    // The site plays these as phonemes, and dengjen refuses a tab.
+    // The site plays a symbol, a sound and a spoken example as phonemes, and dengjen refuses a tab in phonemes.
     private static boolean spoken(String text, int max) {
         return filled(text, max) && text.codePoints().noneMatch(Character::isISOControl);
     }
