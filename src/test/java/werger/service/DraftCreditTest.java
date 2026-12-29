@@ -85,6 +85,34 @@ class DraftCreditTest {
     }
 
     @Test
+    void textsAtTheNormalizationCapAreStillNormalized() {
+        String proposed = padded("e\u0301", 10_000);
+        assertThat(DraftCredit.pointsReasonFor(proposed, Optional.of("\u00e9"), 1.0))
+                .isEqualTo(PointsReason.DRAFT_CONFIRMED);
+        assertThat(DraftCredit.pointsReasonFor("\u00e9", Optional.of(proposed), 1.0))
+                .isEqualTo(PointsReason.DRAFT_CONFIRMED);
+    }
+
+    @Test
+    void textsLongerThanTheNormalizationCapAreNotNormalized() {
+        String overlong = padded("e\u0301", 10_001);
+        assertThat(DraftCredit.pointsReasonFor(overlong, Optional.of("\u00e9"), 0.0))
+                .isEqualTo(PointsReason.SUBMISSION_APPROVED);
+        assertThat(DraftCredit.pointsReasonFor("\u00e9", Optional.of(overlong), 0.0))
+                .isEqualTo(PointsReason.SUBMISSION_APPROVED);
+    }
+
+    @Test
+    void anUnchangedDraftLongerThanTheNormalizationCapIsConfirmed() {
+        String draft = "a" + "\u0301\u0323".repeat(5_000);
+        assertThat(DraftCredit.pointsReasonFor(draft, Optional.of(draft), 1.0)).isEqualTo(PointsReason.DRAFT_CONFIRMED);
+    }
+
+    private static String padded(String text, int length) {
+        return text + " ".repeat(length - text.length());
+    }
+
+    @Test
     void boundedDistanceDecidesExactlyLikeFullLevenshtein() {
         Random random = new Random(42);
         for (int n = 0; n < 5_000; n++) {

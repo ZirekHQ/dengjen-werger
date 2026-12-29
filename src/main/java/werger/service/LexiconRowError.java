@@ -16,4 +16,14 @@ public sealed interface LexiconRowError {
 
     /** The characters a respelling or phonemes may not hold, each listed once in order of first use. */
     record ForbiddenCharacters(String characters) implements LexiconRowError {}
+
+    /** A column's input is longer than {@code limit} characters. */
+    record TooLong(Column column, int limit) implements LexiconRowError {}
+
+    /** The columns of a lexicon row that a volunteer types. */
+    enum Column {
+        WRITTEN,
+        SAY,
+        NOTE
+    }
 }

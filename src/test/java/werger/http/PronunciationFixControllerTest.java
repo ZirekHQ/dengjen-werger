@@ -144,6 +144,17 @@ class PronunciationFixControllerTest {
     }
 
     @Test
+    void anOverlongSuggestionIsToldTheLimit() throws Exception {
+        when(service.submit("", "", "", Optional.empty(), ACTIVE.id()))
+                .thenReturn(Result.err(new LexiconRowError.TooLong(LexiconRowError.Column.SAY, 300)));
+
+        mvc.perform(signedIn(post("/pronunciation-fixes"), "{}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.error").value("too-long"))
+                .andExpect(jsonPath("$.detail").value("the pronunciation can have at most 300 characters"));
+    }
+
+    @Test
     void aSuggestionForAnUnknownLanguageIsRefused() throws Exception {
         when(service.submit(eq("xx"), anyString(), anyString(), any(), eq(ACTIVE.id())))
                 .thenThrow(new DataIntegrityViolationException("fk"));
@@ -229,7 +240,8 @@ class PronunciationFixControllerTest {
                 new LexiconRowError.EmptySay(),
                 new LexiconRowError.UnclosedPhonemes(),
                 new LexiconRowError.EmptyPhonemes(),
-                new LexiconRowError.ForbiddenCharacters("!"));
+                new LexiconRowError.ForbiddenCharacters("!"),
+                new LexiconRowError.TooLong(LexiconRowError.Column.NOTE, 1_000));
 
         org.assertj.core.api.Assertions.assertThat(errors.stream()
                         .map(PronunciationFixController::problem)
