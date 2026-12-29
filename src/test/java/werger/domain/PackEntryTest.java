@@ -19,8 +19,22 @@ class PackEntryTest {
     }
 
     private static PackEntry.Spelling spelling(List<String> sounds, List<String> exampleSaid) {
+        return spelling("a", sounds, exampleSaid);
+    }
+
+    private static PackEntry.Spelling spelling(String letters, List<String> sounds, List<String> exampleSaid) {
         return new PackEntry.Spelling(
-                UUID.randomUUID(), "kmr", UUID.randomUUID(), NOW, Optional.empty(), "a", sounds, "av", exampleSaid);
+                UUID.randomUUID(), "kmr", UUID.randomUUID(), NOW, Optional.empty(), letters, sounds, "av", exampleSaid);
+    }
+
+    @Test
+    void spelling_rejects_blank_letters() {
+        assertThatIllegalArgumentException().isThrownBy(() -> spelling(" ", List.of("a"), List.of("a")));
+    }
+
+    @Test
+    void spelling_rejects_a_blank_sound() {
+        assertThatIllegalArgumentException().isThrownBy(() -> spelling(List.of("a", " "), List.of("a")));
     }
 
     @Test

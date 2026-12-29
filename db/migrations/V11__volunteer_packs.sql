@@ -26,6 +26,11 @@ CREATE TABLE pack_entries (
   -- A landed entry no longer has status 'one_speaker', yet must still say that one speaker confirmed it.
   one_speaker BOOLEAN NOT NULL DEFAULT FALSE,
   submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT pack_entries_key_not_blank CHECK (btrim(key) <> ''),
+  CONSTRAINT pack_entries_one_speaker_status CHECK (status <> 'one_speaker' OR one_speaker),
+  -- A NULL element would be stored, then fail when the row is read into an immutable list.
+  CONSTRAINT pack_entries_no_null_sound CHECK (array_position(sounds, NULL) IS NULL),
+  CONSTRAINT pack_entries_no_null_example_said CHECK (array_position(example_said, NULL) IS NULL),
   CONSTRAINT pack_entries_payload_matches_kind CHECK (
     CASE kind
       WHEN 'sound' THEN num_nonnulls(sound_class, example_word) = 2

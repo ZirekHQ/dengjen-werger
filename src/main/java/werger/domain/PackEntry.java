@@ -48,10 +48,13 @@ public sealed interface PackEntry {
             List<String> exampleSaid)
             implements PackEntry {
         public Spelling {
-            if (sounds.isEmpty()) {
-                throw new IllegalArgumentException("a spelling needs at least one sound");
+            if (letters.isBlank()) {
+                throw new IllegalArgumentException("a spelling needs letters");
             }
             sounds = List.copyOf(sounds);
+            if (sounds.isEmpty() || sounds.stream().anyMatch(String::isBlank)) {
+                throw new IllegalArgumentException("a spelling needs at least one sound, none of them blank");
+            }
             exampleSaid = List.copyOf(exampleSaid);
         }
     }
