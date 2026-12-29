@@ -12,6 +12,8 @@ import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.IntStream;
@@ -424,18 +426,25 @@ class PackEntryReviewIT {
                 return read;
             }
         });
-        IntStream.range(0, ROUNDS).forEach(i -> {
-            UUID id = marked("a" + i, "one_speaker");
+        // The common pool has one worker on two CPUs, so the second verdict would never reach the barrier.
+        try (ExecutorService verdicts = Executors.newVirtualThreadPerTaskExecutor()) {
+            IntStream.range(0, ROUNDS).forEach(i -> {
+                UUID id = marked("a" + i, "one_speaker");
 
-            var approval = CompletableFuture.supplyAsync(() -> review(together, second, id, ReviewVerdict.APPROVED));
-            var rejection = CompletableFuture.supplyAsync(() -> review(together, third, id, ReviewVerdict.REJECTED));
-            List<Result<EntryError, PackEntryStatus>> results = List.of(approval.join(), rejection.join());
+                var approval = CompletableFuture.supplyAsync(
+                        () -> review(together, second, id, ReviewVerdict.APPROVED), verdicts);
+                var rejection = CompletableFuture.supplyAsync(
+                        () -> review(together, third, id, ReviewVerdict.REJECTED), verdicts);
+                List<Result<EntryError, PackEntryStatus>> results = List.of(approval.join(), rejection.join());
 
-            assertThat(results).filteredOn(r -> r instanceof Result.Ok<?, ?>).hasSize(1);
-            assertThat(results).contains(Result.err(new EntryError.Conflict()));
-            assertThat(row(id)).isIn("approved false 1", "pending_review false 2");
-            assertThat(reviews(id)).isEqualTo(1);
-        });
+                assertThat(results)
+                        .filteredOn(r -> r instanceof Result.Ok<?, ?>)
+                        .hasSize(1);
+                assertThat(results).contains(Result.err(new EntryError.Conflict()));
+                assertThat(row(id)).isIn("approved false 1", "pending_review false 2");
+                assertThat(reviews(id)).isEqualTo(1);
+            });
+        }
     }
 
     @Test
