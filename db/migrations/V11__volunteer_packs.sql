@@ -54,7 +54,9 @@ CREATE TABLE pack_entry_reviews (
 
 CREATE FUNCTION check_entry_reviewer_not_submitter() RETURNS TRIGGER AS $$
 BEGIN
-  IF NEW.reviewer_id = (SELECT submitter_id FROM pack_entries WHERE id = NEW.entry_id) THEN
+  -- FOR SHARE makes a concurrent submitter_id change and this review wait for each other. The foreign key's
+  -- KEY SHARE lock does not, so both could commit.
+  IF NEW.reviewer_id = (SELECT submitter_id FROM pack_entries WHERE id = NEW.entry_id FOR SHARE) THEN
     RAISE EXCEPTION 'reviewer cannot review their own pack entry';
   END IF;
   RETURN NEW;
@@ -62,8 +64,21 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER pack_entry_reviews_reviewer_not_submitter
-  BEFORE INSERT ON pack_entry_reviews
+  BEFORE INSERT OR UPDATE OF reviewer_id, entry_id ON pack_entry_reviews
   FOR EACH ROW EXECUTE FUNCTION check_entry_reviewer_not_submitter();
+
+CREATE FUNCTION check_entry_submitter_not_reviewer() RETURNS TRIGGER AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pack_entry_reviews WHERE entry_id = NEW.id AND reviewer_id = NEW.submitter_id) THEN
+    RAISE EXCEPTION 'reviewer cannot review their own pack entry';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER pack_entries_submitter_not_reviewer
+  BEFORE UPDATE OF submitter_id ON pack_entries
+  FOR EACH ROW EXECUTE FUNCTION check_entry_submitter_not_reviewer();
 
 CREATE TABLE language_speakers (
   language_code TEXT NOT NULL REFERENCES languages(code),
