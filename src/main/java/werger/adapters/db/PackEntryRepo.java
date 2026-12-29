@@ -230,11 +230,13 @@ public class PackEntryRepo {
                 """, Boolean.class, language, user));
     }
 
-    public void addSpeaker(String language, UUID user) {
-        jdbc.update(
-                "insert into language_speakers (language_code, user_id) values (?, ?) on conflict do nothing",
-                language,
-                user);
+    /** Returns whether the user was not a speaker of the language before. */
+    public boolean addSpeaker(String language, UUID user) {
+        return jdbc.update(
+                        "insert into language_speakers (language_code, user_id) values (?, ?) on conflict do nothing",
+                        language,
+                        user)
+                == 1;
     }
 
     public boolean hasTerms(UUID user) {

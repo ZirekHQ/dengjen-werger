@@ -15,11 +15,13 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import werger.adapters.db.Db;
 import werger.adapters.db.DbConfig;
+import werger.adapters.db.InviteRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.PronunciationFixRepo;
 import werger.adapters.db.UserRepo;
 import werger.adapters.dengjen.DengjenGrpcSynthesizer;
 import werger.ports.SpeechSynthesizer;
+import werger.service.InviteService;
 import werger.service.ListeningService;
 import werger.service.PackEntryService;
 import werger.service.PronunciationFixService;
@@ -128,6 +130,37 @@ public class AppWiring {
     @Bean
     PackEntryService packEntryService(PackEntryRepo entries, TransactionTemplate transactions, Clock clock) {
         return new PackEntryService(entries, transactions, clock);
+    }
+
+    /**
+     * Invitation links.
+     *
+     * @param jdbc JDBC access
+     * @return the repository
+     */
+    @Bean
+    InviteRepo inviteRepo(JdbcTemplate jdbc) {
+        return new InviteRepo(jdbc);
+    }
+
+    /**
+     * Making and accepting invitation links.
+     *
+     * @param invites the invite repository
+     * @param entries holds the speakers of each language
+     * @param transactions transactions over the pool
+     * @param clock the wall clock
+     * @param baseUrl the address of the site, which starts every link
+     * @return the service
+     */
+    @Bean
+    InviteService inviteService(
+            InviteRepo invites,
+            PackEntryRepo entries,
+            TransactionTemplate transactions,
+            Clock clock,
+            @Value("${werger.site.base-url}") String baseUrl) {
+        return new InviteService(invites, entries, transactions, clock, baseUrl);
     }
 
     /**

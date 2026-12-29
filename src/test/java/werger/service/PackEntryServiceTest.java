@@ -85,8 +85,8 @@ class PackEntryServiceTest {
         }
 
         @Override
-        public void addSpeaker(String language, UUID user) {
-            speakers.add(user);
+        public boolean addSpeaker(String language, UUID user) {
+            return speakers.add(user);
         }
 
         @Override
