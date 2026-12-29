@@ -13,16 +13,18 @@ import werger.ports.Result;
  * Turns a volunteer's input into a row of dengjen's lexicon file ({@code crates/text/kurmanji-phonemizer/lexicon/kmr.tsv},
  * format in {@code docs/modules/ROOT/pages/pronunciation-lexicon.adoc}). The checks here mirror the parser there so a
  * volunteer hears about a problem in the form, not on a failed pull request. The phoneme symbol set is left to that
- * parser, which the lexicon pull request's CI runs: copying it here would drift whenever the voice's set changes.
+ * parser, which the lexicon pull request's CI runs: copying it here would drift whenever the voice's set changes. The
+ * length limits are Werger's own, not the parser's.
  */
 public final class LexiconRow {
     private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}\\p{Cc}]+");
     private static final String RESPELLING_LETTERS = "abcdefghijklmnopqrstuvwxyzîêûçşöü";
 
+    private static final int MAX_NOTE_LENGTH = 1_000;
+
     // Checked on the input as typed: NFC takes more than linear time on a long run of combining marks.
     private static final int MAX_WRITTEN_LENGTH = 100;
     private static final int MAX_SAY_LENGTH = 300;
-    private static final int MAX_NOTE_LENGTH = 1_000;
 
     private LexiconRow() {}
 
