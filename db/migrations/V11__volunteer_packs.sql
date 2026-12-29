@@ -14,10 +14,12 @@ CREATE FUNCTION is_blank(value TEXT) RETURNS BOOLEAN AS $$
   SELECT value !~ '\S'
 $$ LANGUAGE sql IMMUTABLE STRICT;
 
--- A CHECK constraint cannot hold a subquery.
-CREATE FUNCTION has_blank(items TEXT[]) RETURNS BOOLEAN AS $$
-  SELECT EXISTS (SELECT 1 FROM unnest(items) AS item WHERE is_blank(item))
-$$ LANGUAGE sql IMMUTABLE;
+-- A CHECK constraint cannot hold a subquery. BEGIN ATOMIC binds is_blank now; a string body resolves it at run time
+-- and fails while a dump is restored, because search_path is empty then.
+CREATE FUNCTION has_blank(items TEXT[]) RETURNS BOOLEAN LANGUAGE sql IMMUTABLE
+BEGIN ATOMIC
+  SELECT EXISTS (SELECT 1 FROM unnest(items) AS item WHERE is_blank(item));
+END;
 
 -- `key` is the symbol of a sound and the letters of a spelling.
 CREATE TABLE pack_entries (

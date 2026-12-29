@@ -65,6 +65,24 @@ class PackValueChecksIT {
                 .doesNotThrowAnyException();
     }
 
+    // pg_dump output empties search_path before it copies the rows back, and the CHECKs run during that copy.
+    @Test
+    void aDumpedSpellingEntryCanBeRestoredWithAnEmptySearchPath() {
+        UUID submitter = newUser();
+
+        assertThatCode(() -> db.transactions().executeWithoutResult(status -> {
+                    db.jdbc().execute("set local search_path = ''");
+                    db.jdbc()
+                            .update(
+                                    "insert into public.pack_entries (language_code, kind, key, sounds, "
+                                            + "example_written, example_said, submitter_id) "
+                                            + "values (?, 'spelling', 'av', array['a'], 'av', array['a'], ?)",
+                                    language,
+                                    submitter);
+                }))
+                .doesNotThrowAnyException();
+    }
+
     private void insertSound(String key) {
         db.jdbc()
                 .update(
