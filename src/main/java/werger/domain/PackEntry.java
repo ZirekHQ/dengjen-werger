@@ -1,0 +1,58 @@
+package werger.domain;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+/** One Sound or Spelling of a language, as a native speaker enters it for review. */
+public sealed interface PackEntry {
+    UUID id();
+
+    String language();
+
+    UUID submitter();
+
+    Instant submittedAt();
+
+    Optional<String> note();
+
+    /** A phoneme of the language, with a word that contains it. */
+    record Sound(
+            UUID id,
+            String language,
+            UUID submitter,
+            Instant submittedAt,
+            Optional<String> note,
+            String symbol,
+            SoundClass soundClass,
+            String exampleWord)
+            implements PackEntry {
+        public Sound {
+            if (symbol.isBlank()) {
+                throw new IllegalArgumentException("a sound needs a symbol");
+            }
+        }
+    }
+
+    /** How a group of letters is said, as a list of sound symbols, with a word that shows it. */
+    record Spelling(
+            UUID id,
+            String language,
+            UUID submitter,
+            Instant submittedAt,
+            Optional<String> note,
+            String letters,
+            List<String> sounds,
+            String exampleWritten,
+            List<String> exampleSaid)
+            implements PackEntry {
+        public Spelling {
+            if (sounds.isEmpty()) {
+                throw new IllegalArgumentException("a spelling needs at least one sound");
+            }
+            sounds = List.copyOf(sounds);
+            exampleSaid = List.copyOf(exampleSaid);
+        }
+    }
+}

@@ -1,0 +1,84 @@
+-- Volunteer pack entries (#164): the Sounds and Spelling of a language, each reviewed by a second speaker.
+CREATE TYPE pack_entry_kind AS ENUM ('sound', 'spelling');
+CREATE TYPE sound_class AS ENUM ('vowel', 'consonant');
+CREATE TYPE pack_entry_status AS ENUM
+  ('pending_review', 'approved', 'one_speaker', 'rejected', 'landed', 'superseded');
+CREATE TYPE credit_kind AS ENUM ('named', 'alias', 'none');
+
+ALTER TABLE languages
+  ADD COLUMN base_voice TEXT,
+  ADD COLUMN created_by UUID REFERENCES users(id);
+
+-- `key` is the symbol of a sound and the letters of a spelling.
+CREATE TABLE pack_entries (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  language_code TEXT NOT NULL REFERENCES languages(code),
+  kind pack_entry_kind NOT NULL,
+  key TEXT NOT NULL,
+  sound_class sound_class,
+  example_word TEXT,
+  sounds TEXT[],
+  example_written TEXT,
+  example_said TEXT[],
+  note TEXT,
+  submitter_id UUID NOT NULL REFERENCES users(id),
+  status pack_entry_status NOT NULL DEFAULT 'pending_review',
+  -- A landed entry no longer has status 'one_speaker', yet must still say that one speaker confirmed it.
+  one_speaker BOOLEAN NOT NULL DEFAULT FALSE,
+  submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT pack_entries_payload_matches_kind CHECK (
+    CASE kind
+      WHEN 'sound' THEN num_nonnulls(sound_class, example_word) = 2
+        AND num_nulls(sounds, example_written, example_said) = 3
+      WHEN 'spelling' THEN num_nonnulls(sounds, example_written, example_said) = 3
+        AND num_nulls(sound_class, example_word) = 2
+        AND cardinality(sounds) > 0
+    END)
+);
+
+CREATE UNIQUE INDEX pack_entries_live_key ON pack_entries (language_code, kind, key)
+  WHERE status NOT IN ('rejected', 'superseded');
+
+CREATE TABLE pack_entry_reviews (
+  entry_id UUID PRIMARY KEY REFERENCES pack_entries(id),
+  reviewer_id UUID NOT NULL REFERENCES users(id),
+  verdict review_verdict NOT NULL,
+  comment TEXT,
+  reviewed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE FUNCTION check_entry_reviewer_not_submitter() RETURNS TRIGGER AS $$
+BEGIN
+  IF NEW.reviewer_id = (SELECT submitter_id FROM pack_entries WHERE id = NEW.entry_id) THEN
+    RAISE EXCEPTION 'reviewer cannot review their own pack entry';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER pack_entry_reviews_reviewer_not_submitter
+  BEFORE INSERT ON pack_entry_reviews
+  FOR EACH ROW EXECUTE FUNCTION check_entry_reviewer_not_submitter();
+
+CREATE TABLE language_speakers (
+  language_code TEXT NOT NULL REFERENCES languages(code),
+  user_id UUID NOT NULL REFERENCES users(id),
+  PRIMARY KEY (language_code, user_id)
+);
+
+CREATE TABLE language_invites (
+  token TEXT PRIMARY KEY,
+  language_code TEXT NOT NULL REFERENCES languages(code),
+  inviter_id UUID NOT NULL REFERENCES users(id),
+  expires_at TIMESTAMPTZ NOT NULL,
+  accepted_by UUID REFERENCES users(id)
+);
+
+CREATE TABLE volunteer_terms (
+  user_id UUID PRIMARY KEY REFERENCES users(id),
+  accepted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sources TEXT NOT NULL,
+  credit_kind credit_kind NOT NULL,
+  credit_text TEXT,
+  CONSTRAINT volunteer_terms_credit_text_unless_none CHECK ((credit_kind = 'none') = (credit_text IS NULL))
+);

@@ -103,6 +103,11 @@ it's enforced by convention and PR review only.
  branch after the read survives the merge. Edits pushed to that branch by hand
  do not survive the next change. Nothing calls the publisher yet; the jobs
  endpoint (task 18) will.
+* *Volunteer pack entries have types and tables, but no behaviour yet* (#164).
+ A `PackEntry` is a Sound or a Spelling of one language, stored in
+ `pack_entries` (`V11`). The database allows one live entry per language, kind
+ and key (the symbol of a Sound, the letters of a Spelling), and forbids a
+ review of one's own entry.
 * *GraalVM native-image on Cloud Run* remains the target, chosen for
  cold-start latency given request-driven (not always-on) traffic. The
  build ships a JVM image today (see `Dockerfile`); a native build via
