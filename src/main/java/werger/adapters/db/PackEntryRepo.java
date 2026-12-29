@@ -17,6 +17,8 @@ import werger.domain.EntryView;
 import werger.domain.Language;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
+import werger.domain.ReviewState;
+import werger.domain.ReviewVerdict;
 import werger.domain.SoundClass;
 
 /** The pack entries of each language, with the languages, speakers and volunteer terms they depend on. */
@@ -122,6 +124,69 @@ public class PackEntryRepo {
         }
         jdbc.update("update pack_entries set replaces_landed = null where id = ?", standIn);
         return true;
+    }
+
+    public Optional<ReviewState> reviewState(UUID id) {
+        return jdbc
+                .query(
+                        "select status, one_speaker, review_round from pack_entries where id = ?",
+                        PackEntryRepo::toReviewState,
+                        id)
+                .stream()
+                .findFirst();
+    }
+
+    /**
+     * Records a verdict on one round of an entry. Returns false when the round already has a verdict or the reviewer has
+     * reviewed the entry before. Throws if the reviewer submitted the entry: a trigger is the backstop.
+     */
+    public boolean addReview(UUID id, int round, UUID reviewer, ReviewVerdict verdict, Optional<String> comment) {
+        return jdbc.update("""
+                        insert into pack_entry_reviews (entry_id, review_round, reviewer_id, verdict, comment)
+                        values (?, ?, ?, ?::review_verdict, ?)
+                        on conflict do nothing
+                        """, id, round, reviewer, sqlName(verdict), comment.orElse(null)) == 1;
+    }
+
+    /** True only while the entry still stands at {@code from}, so a concurrent change is never overwritten. */
+    public boolean move(UUID id, ReviewState from, ReviewState to) {
+        return jdbc.update(
+                        """
+                        update pack_entries set status = ?::pack_entry_status, one_speaker = ?, review_round = ?
+                        where id = ? and status = ?::pack_entry_status and one_speaker = ? and review_round = ?
+                        """,
+                        sqlName(to.status()),
+                        to.oneSpeaker(),
+                        to.round(),
+                        id,
+                        sqlName(from.status()),
+                        from.oneSpeaker(),
+                        from.round())
+                == 1;
+    }
+
+    /** The oldest waiting entry of the language that {@code reviewer} neither submitted nor reviewed. */
+    public Optional<EntryView> oldestPendingFor(String language, UUID reviewer) {
+        return jdbc.query("""
+                        select * from pack_entries e
+                        where language_code = ? and status = 'pending_review' and submitter_id <> ?
+                          and not exists
+                            (select 1 from pack_entry_reviews r where r.entry_id = e.id and r.reviewer_id = ?)
+                        order by submitted_at, id
+                        limit 1
+                        """, PackEntryRepo::toView, language, reviewer, reviewer).stream()
+                .findFirst();
+    }
+
+    /** The entry that keeps {@link #restoreLanded} from restoring what {@code standIn} stands in for. */
+    public Optional<UUID> holderOfLandedKey(UUID standIn) {
+        return jdbc.queryForList("""
+                        select h.id from pack_entries s
+                        join pack_entries l on l.id = s.replaces_landed
+                        join pack_entries h
+                          on h.language_code = l.language_code and h.kind = l.kind and h.key = l.key
+                        where s.id = ? and h.id not in (s.id, l.id) and h.status not in ('rejected', 'superseded')
+                        """, UUID.class, standIn).stream().findFirst();
     }
 
     public boolean createLanguage(Language language, UUID creator) {
@@ -239,10 +304,21 @@ public class PackEntryRepo {
         }
     }
 
+    private static String sqlName(Enum<?> value) {
+        return value.name().toLowerCase(Locale.ROOT);
+    }
+
+    private static PackEntryStatus status(ResultSet row) throws SQLException {
+        return PackEntryStatus.valueOf(row.getString("status").toUpperCase(Locale.ROOT));
+    }
+
+    private static ReviewState toReviewState(ResultSet row, int rowNum) throws SQLException {
+        return new ReviewState(status(row), row.getBoolean("one_speaker"), row.getInt("review_round"));
+    }
+
     private static EntryView toView(ResultSet row, int rowNum) throws SQLException {
         PackEntry entry = "sound".equals(row.getString("kind")) ? toSound(row) : toSpelling(row);
-        return new EntryView(
-                entry, PackEntryStatus.valueOf(row.getString("status").toUpperCase(Locale.ROOT)));
+        return new EntryView(entry, status(row));
     }
 
     private static PackEntry toSound(ResultSet row) throws SQLException {

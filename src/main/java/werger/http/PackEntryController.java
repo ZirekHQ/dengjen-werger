@@ -6,6 +6,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -21,6 +22,7 @@ import werger.domain.EntryView;
 import werger.domain.Language;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
+import werger.domain.ReviewVerdict;
 import werger.domain.SoundClass;
 import werger.domain.User;
 import werger.http.PronunciationFixController.Problem;
@@ -149,6 +151,21 @@ public class PackEntryController {
         }
     }
 
+    /** A reviewer's decision. A blank {@code comment} counts as none. */
+    public record EntryVerdict(ReviewVerdict verdict, String comment) {
+        boolean usable() {
+            return verdict != null
+                    && (comment == null
+                            || TypedText.storable(comment) && TypedText.fits(comment, TypedText.MAX_LONG_TEXT));
+        }
+
+        Optional<String> typedComment() {
+            return Optional.ofNullable(comment)
+                    .filter(text -> !TypedText.blank(text))
+                    .map(String::strip);
+        }
+    }
+
     /** A language to add. */
     public record NewLanguage(String code, String name) {}
 
@@ -271,6 +288,56 @@ public class PackEntryController {
      */
     @DeleteMapping("/languages/{code}/entries/{id}")
     public ResponseEntity<Object> withdraw(User user, @PathVariable String code, @PathVariable UUID id) {
+        return inLanguage(code, id, () -> service.withdraw(user, id));
+    }
+
+    /**
+     * The oldest entry waiting for this speaker's review.
+     *
+     * @param user the signed-in reviewer
+     * @param code the language
+     * @return 200 with the entry, or 204 when nothing is waiting for them
+     */
+    @GetMapping("/languages/{code}/entries/next")
+    public ResponseEntity<EntryResponse> next(User user, @PathVariable String code) {
+        return service.nextForReview(user, code)
+                .map(view -> ResponseEntity.ok(EntryResponse.of(view.entry(), view.status())))
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    /**
+     * Records a second speaker's verdict on an entry.
+     *
+     * @param user the signed-in reviewer
+     * @param code the language
+     * @param id the entry
+     * @param form the verdict and an optional comment
+     * @return 204, or 403, 404, 409 or 422
+     */
+    @PostMapping("/languages/{code}/entries/{id}/review")
+    public ResponseEntity<Object> review(
+            User user, @PathVariable String code, @PathVariable UUID id, @RequestBody EntryVerdict form) {
+        if (!form.usable()) {
+            return unprocessable("invalid-review", "say APPROVED or REJECTED, with a comment within its length limit");
+        }
+        return inLanguage(code, id, () -> service.review(user, id, form.verdict(), form.typedComment()));
+    }
+
+    /**
+     * Lets a maintainer confirm a waiting entry without a second speaker.
+     *
+     * @param user the signed-in maintainer
+     * @param code the language
+     * @param id the entry
+     * @return 204, or 403, 404 or 409
+     */
+    @PostMapping("/languages/{code}/entries/{id}/override")
+    public ResponseEntity<Object> override(User user, @PathVariable String code, @PathVariable UUID id) {
+        return inLanguage(code, id, () -> service.override(user, id));
+    }
+
+    /** Runs {@code call} only for an entry of the language in the path, and answers 204 when it succeeds. */
+    private <T> ResponseEntity<Object> inLanguage(String code, UUID id, Supplier<Result<EntryError, T>> call) {
         boolean here = entries.find(id)
                 .map(EntryView::entry)
                 .filter(entry -> entry.language().equals(code))
@@ -278,7 +345,7 @@ public class PackEntryController {
         if (!here) {
             return refused(new EntryError.NotFound());
         }
-        return service.withdraw(user, id)
+        return call.get()
                 .fold(
                         PackEntryController::refused,
                         done -> ResponseEntity.noContent().build());
@@ -297,12 +364,20 @@ public class PackEntryController {
                 problem(
                         HttpStatus.CONFLICT,
                         "conflict",
-                        "another entry holds this, or the entry has landed or changed");
+                        "another entry holds this, or the entry has landed, changed or been reviewed");
+            case EntryError.KeyTaken(UUID holder) ->
+                problem(
+                        HttpStatus.CONFLICT,
+                        "key-taken",
+                        "entry " + holder + " holds the key of the landed entry this one changes");
+            case EntryError.OwnEntry _ -> problem(HttpStatus.FORBIDDEN, "own-entry", "nobody reviews their own entry");
+            case EntryError.NotMaintainer _ ->
+                problem(HttpStatus.FORBIDDEN, "not-a-maintainer", "only a maintainer may do this");
             case EntryError.NotFound _ -> problem(HttpStatus.NOT_FOUND, "not-found", "no such language or entry");
             case EntryError.NotYours _ ->
                 problem(HttpStatus.FORBIDDEN, "not-yours", "only the submitter or a maintainer may do this");
             case EntryError.NotASpeaker _ ->
-                problem(HttpStatus.FORBIDDEN, "not-a-speaker", "only a speaker of this language adds entries to it");
+                problem(HttpStatus.FORBIDDEN, "not-a-speaker", "only a speaker of this language may do this");
             case EntryError.NotActive _ -> problem(HttpStatus.FORBIDDEN, "not-active", "account is no longer active");
             case EntryError.TermsMissing _ ->
                 problem(HttpStatus.FORBIDDEN, "terms-missing", "accept the volunteer terms first");

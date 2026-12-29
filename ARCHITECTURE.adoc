@@ -118,7 +118,22 @@ it's enforced by convention and PR review only.
  entry becomes one; after that only its speakers and maintainers add entries,
  decided under a lock on the language row. Purging an account keeps its speaker
  rows, but a deleted account no longer counts as a speaker. Purging also sets its
- credit to none and keeps its sources. Nothing reviews entries yet.
+ credit to none and keeps its sources.
+* *A second speaker reviews each volunteer entry* (#166). `GET
+ /languages/{code}/entries/next` gives a speaker the oldest waiting entry that
+ is not theirs and that they have not reviewed; `POST .../{id}/review` records
+ the verdict. Only active speakers review, maintainers included, and nobody
+ reviews their own entry. `POST .../{id}/override` lets a maintainer confirm a
+ waiting entry alone, which sets `one_speaker`. A later verdict approves a
+ marked entry (a landed one stays `landed`) and removes the mark, or reopens it
+ as `pending_review`. Reviews are keyed by entry and round
+ (`pack_entries.review_round`), and unique per entry and reviewer: a reopening
+ starts a new round, which only a speaker new to the entry can decide. The
+ status changes only while the entry still has the status, mark and round the
+ request read, in the transaction that stores the review. Rejecting a change of
+ a landed entry lands the old one again, or is refused while another entry
+ holds its key. A reopened landed entry is an ordinary waiting entry: it can be
+ withdrawn, and rejecting it restores nothing.
 * *GraalVM native-image on Cloud Run* remains the target, chosen for
  cold-start latency given request-driven (not always-on) traffic. The
  build ships a JVM image today (see `Dockerfile`); a native build via

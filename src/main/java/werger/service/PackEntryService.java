@@ -13,13 +13,16 @@ import werger.domain.Credit;
 import werger.domain.EntryView;
 import werger.domain.Language;
 import werger.domain.PackEntry;
+import werger.domain.PackEntryStatus;
+import werger.domain.ReviewState;
+import werger.domain.ReviewVerdict;
 import werger.domain.Role;
 import werger.domain.User;
 import werger.ports.Result;
 
 /**
- * Takes a speaker's Sounds and Spelling entries. A change never edits an entry in place: the old one is superseded and
- * the new one waits for review. Callers must already have checked that the user is active.
+ * Takes a speaker's Sounds and Spelling entries and their review. A change never edits an entry in place: the old one
+ * is superseded and the new one waits for review. Callers must already have checked that the user is active.
  */
 public class PackEntryService {
     private final PackEntryRepo entries;
@@ -87,6 +90,97 @@ public class PackEntryService {
             case Result.Err<EntryError, EntryView>(EntryError error) -> Result.err(error);
             case Result.Ok<EntryError, EntryView> _ -> atomically(() -> takeBack(id));
         };
+    }
+
+    /** The oldest entry waiting for {@code reviewer}; empty also when they do not speak the language. */
+    public Optional<EntryView> nextForReview(User reviewer, String language) {
+        return entries.isSpeaker(language, reviewer.id())
+                ? entries.oldestPendingFor(language, reviewer.id())
+                : Optional.empty();
+    }
+
+    /**
+     * Records a second speaker's verdict and answers the status it leaves. Rejecting a change of a landed entry lands
+     * the old one again; if another entry holds its key by then, nothing changes and the answer is
+     * {@link EntryError.KeyTaken}.
+     */
+    public Result<EntryError, PackEntryStatus> review(
+            User reviewer, UUID id, ReviewVerdict verdict, Optional<String> comment) {
+        Optional<PackEntry> entry = entries.find(id).map(EntryView::entry);
+        Optional<ReviewState> read = entries.reviewState(id);
+        if (entry.isEmpty() || read.isEmpty()) {
+            return Result.err(new EntryError.NotFound());
+        }
+        if (entry.get().submitter().equals(reviewer.id())) {
+            return Result.err(new EntryError.OwnEntry());
+        }
+        if (!entries.isSpeaker(entry.get().language(), reviewer.id())) {
+            return Result.err(new EntryError.NotASpeaker());
+        }
+        return decide(id, read.get(), new Judgement(reviewer.id(), verdict, comment));
+    }
+
+    /** Lets a maintainer confirm a waiting entry without a second speaker, which marks it. */
+    public Result<EntryError, PackEntryStatus> override(User maintainer, UUID id) {
+        if (maintainer.role() != Role.MAINTAINER) {
+            return Result.err(new EntryError.NotMaintainer());
+        }
+        return entries.reviewState(id)
+                .map(from -> atomically(() -> confirmAlone(id, from)))
+                .orElseGet(() -> Result.err(new EntryError.NotFound()));
+    }
+
+    private Result<EntryError, PackEntryStatus> confirmAlone(UUID id, ReviewState from) {
+        ReviewState to = new ReviewState(PackEntryStatus.ONE_SPEAKER, true, from.round());
+        return from.status() == PackEntryStatus.PENDING_REVIEW && entries.move(id, from, to)
+                ? Result.ok(to.status())
+                : Result.err(new EntryError.Conflict());
+    }
+
+    private record Judgement(UUID reviewer, ReviewVerdict verdict, Optional<String> comment) {}
+
+    private Result<EntryError, PackEntryStatus> decide(UUID id, ReviewState from, Judgement judgement) {
+        return after(from, judgement.verdict())
+                .map(to -> atomically(() -> settle(id, from, to, judgement)))
+                .orElseGet(() -> Result.err(new EntryError.Conflict()));
+    }
+
+    /** Where a verdict takes an entry; empty when the entry takes no verdict. */
+    private static Optional<ReviewState> after(ReviewState from, ReviewVerdict verdict) {
+        boolean approved = verdict == ReviewVerdict.APPROVED;
+        ReviewState reopened = new ReviewState(PackEntryStatus.PENDING_REVIEW, false, from.round() + 1);
+        return switch (from.status()) {
+            case PENDING_REVIEW ->
+                Optional.of(decided(from, approved ? PackEntryStatus.APPROVED : PackEntryStatus.REJECTED));
+            case ONE_SPEAKER -> Optional.of(approved ? decided(from, PackEntryStatus.APPROVED) : reopened);
+            case LANDED ->
+                Optional.of(approved ? decided(from, PackEntryStatus.LANDED) : reopened)
+                        .filter(to -> from.oneSpeaker());
+            case APPROVED, REJECTED, SUPERSEDED -> Optional.empty();
+        };
+    }
+
+    private static ReviewState decided(ReviewState from, PackEntryStatus status) {
+        return new ReviewState(status, false, from.round());
+    }
+
+    // The review goes first: its trigger locks the entry, so a second verdict waits and then finds the round taken.
+    private Result<EntryError, PackEntryStatus> settle(UUID id, ReviewState from, ReviewState to, Judgement judgement) {
+        boolean recorded =
+                entries.addReview(id, from.round(), judgement.reviewer(), judgement.verdict(), judgement.comment());
+        if (!recorded || !entries.move(id, from, to)) {
+            return Result.err(new EntryError.Conflict());
+        }
+        return to.status() == PackEntryStatus.REJECTED ? restored(id) : Result.ok(to.status());
+    }
+
+    // The holder is looked up first, because a failed restore aborts the transaction.
+    private Result<EntryError, PackEntryStatus> restored(UUID id) {
+        Optional<UUID> holder = entries.holderOfLandedKey(id);
+        if (holder.isPresent()) {
+            return Result.err(new EntryError.KeyTaken(holder.get()));
+        }
+        return entries.restoreLanded(id) ? Result.ok(PackEntryStatus.REJECTED) : Result.err(new EntryError.Conflict());
     }
 
     /** Runs {@code work} in one transaction, which an error or a lost lock rolls back. */

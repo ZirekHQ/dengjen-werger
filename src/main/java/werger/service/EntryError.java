@@ -1,11 +1,21 @@
 package werger.service;
 
+import java.util.UUID;
+
 /** Why a change to a volunteer's pack was refused. */
 public sealed interface EntryError {
-    /** Another entry or language holds the key, the entry has landed or changed meanwhile, or is of another kind. */
+    /**
+     * Another entry or language holds the key, the entry has landed, changed or been reviewed meanwhile, or is of
+     * another kind.
+     */
     record Conflict() implements EntryError {}
 
-    /** The language has speakers, and the user is neither one of them nor a maintainer. */
+    /**
+     * A rejection would give a landed entry its status back, but the entry {@code holder} holds that landed entry's key.
+     */
+    record KeyTaken(UUID holder) implements EntryError {}
+
+    /** The user is not a speaker of the language, and the call needs one. A maintainer may still add entries. */
     record NotASpeaker() implements EntryError {}
 
     /** The account stopped being active after the request signed in. */
@@ -13,7 +23,12 @@ public sealed interface EntryError {
 
     record NotFound() implements EntryError {}
 
+    record NotMaintainer() implements EntryError {}
+
     record NotYours() implements EntryError {}
+
+    /** Nobody reviews their own entry. */
+    record OwnEntry() implements EntryError {}
 
     record TermsMissing() implements EntryError {}
 }

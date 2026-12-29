@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiFunction;
@@ -38,6 +39,7 @@ import werger.domain.EntryView;
 import werger.domain.Language;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
+import werger.domain.ReviewVerdict;
 import werger.domain.Role;
 import werger.domain.SoundClass;
 import werger.domain.User;
@@ -293,6 +295,98 @@ class PackEntryControllerTest {
         mvc.perform(signedIn(post(ENTRIES), SOUND_JSON))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error").value("not-a-speaker"));
+    }
+
+    @Test
+    void theNextEntryToReviewIsShown() throws Exception {
+        when(service.nextForReview(ACTIVE, "kmr"))
+                .thenReturn(Optional.of(new EntryView(SOUND, PackEntryStatus.PENDING_REVIEW)));
+
+        mvc.perform(signedIn(get(ENTRIES + "/next"), ""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(SOUND.id().toString()))
+                .andExpect(jsonPath("$.submitter").doesNotExist());
+    }
+
+    @Test
+    void nothingLeftToReviewAnswersNoContent() throws Exception {
+        when(service.nextForReview(ACTIVE, "kmr")).thenReturn(Optional.empty());
+
+        mvc.perform(signedIn(get(ENTRIES + "/next"), "")).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void aVerdictAnswersNoContentAndCarriesTheComment() throws Exception {
+        when(service.review(ACTIVE, SOUND.id(), ReviewVerdict.REJECTED, Optional.of("no")))
+                .thenReturn(Result.ok(PackEntryStatus.REJECTED));
+
+        mvc.perform(signedIn(post(ENTRY + "/review"), "{\"verdict\":\"REJECTED\",\"comment\":\" no \"}"))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void aBlankCommentCountsAsNone() throws Exception {
+        when(service.review(ACTIVE, SOUND.id(), ReviewVerdict.APPROVED, Optional.empty()))
+                .thenReturn(Result.ok(PackEntryStatus.APPROVED));
+
+        mvc.perform(signedIn(post(ENTRY + "/review"), "{\"verdict\":\"APPROVED\",\"comment\":\" \"}"))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void anUnusableVerdictIsUnprocessable() throws Exception {
+        for (String body : List.of(
+                "{}",
+                "{\"verdict\":\"APPROVED\",\"comment\":\"" + "a".repeat(2001) + "\"}",
+                "{\"verdict\":\"APPROVED\",\"comment\":\"a\\u0000\"}")) {
+            mvc.perform(signedIn(post(ENTRY + "/review"), body))
+                    .andExpect(status().isUnprocessableContent())
+                    .andExpect(jsonPath("$.error").value("invalid-review"));
+        }
+    }
+
+    @Test
+    void refusedReviewsSayWhy() throws Exception {
+        UUID holder = UUID.randomUUID();
+        Map<EntryError, String> errors = Map.of(
+                new EntryError.OwnEntry(), "own-entry",
+                new EntryError.NotASpeaker(), "not-a-speaker",
+                new EntryError.Conflict(), "conflict",
+                new EntryError.KeyTaken(holder), "key-taken");
+        for (var refusal : errors.entrySet()) {
+            when(service.review(eq(ACTIVE), eq(SOUND.id()), any(), any())).thenReturn(Result.err(refusal.getKey()));
+
+            mvc.perform(signedIn(post(ENTRY + "/review"), "{\"verdict\":\"APPROVED\"}"))
+                    .andExpect(jsonPath("$.error").value(refusal.getValue()));
+        }
+    }
+
+    @Test
+    void anOverrideAnswersNoContent() throws Exception {
+        when(service.override(ACTIVE, SOUND.id())).thenReturn(Result.ok(PackEntryStatus.ONE_SPEAKER));
+
+        mvc.perform(signedIn(post(ENTRY + "/override"), "")).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void anOverrideByOthersIsForbidden() throws Exception {
+        when(service.override(ACTIVE, SOUND.id())).thenReturn(Result.err(new EntryError.NotMaintainer()));
+
+        mvc.perform(signedIn(post(ENTRY + "/override"), ""))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("not-a-maintainer"));
+    }
+
+    @Test
+    void reviewingThroughAnotherLanguageIsNotFound() throws Exception {
+        String elsewhere = "/languages/abc/entries/" + SOUND.id();
+        for (var request : List.of(
+                signedIn(post(elsewhere + "/review"), "{\"verdict\":\"APPROVED\"}"),
+                signedIn(post(elsewhere + "/override"), ""))) {
+            mvc.perform(request)
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.error").value("not-found"));
+        }
     }
 
     private static String json(String text) {

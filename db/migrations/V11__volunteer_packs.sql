@@ -37,8 +37,10 @@ CREATE TABLE pack_entries (
   status pack_entry_status NOT NULL DEFAULT 'pending_review',
   -- A landed entry leaves status 'one_speaker', so this flag records that one speaker confirmed it.
   one_speaker BOOLEAN NOT NULL DEFAULT FALSE,
-  -- The landed entry this row stands in for. Withdrawing the row gives that entry its status back.
+  -- The landed entry this row stands in for. Withdrawing or rejecting the row gives that entry its status back.
   replaces_landed UUID REFERENCES pack_entries(id),
+  -- A rejection that reopens a marked entry starts a new round.
+  review_round INTEGER NOT NULL DEFAULT 1,
   submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT pack_entries_key_not_blank CHECK (NOT is_blank(key)),
   CONSTRAINT pack_entries_no_blank_sound CHECK (NOT has_blank(sounds)),
@@ -60,11 +62,15 @@ CREATE UNIQUE INDEX pack_entries_live_key ON pack_entries (language_code, kind, 
   WHERE status NOT IN ('rejected', 'superseded');
 
 CREATE TABLE pack_entry_reviews (
-  entry_id UUID PRIMARY KEY REFERENCES pack_entries(id),
+  entry_id UUID NOT NULL REFERENCES pack_entries(id),
   reviewer_id UUID NOT NULL REFERENCES users(id),
   verdict review_verdict NOT NULL,
   comment TEXT,
-  reviewed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  reviewed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  review_round INTEGER NOT NULL DEFAULT 1,
+  -- One verdict settles a round, and nobody reviews an entry twice.
+  PRIMARY KEY (entry_id, review_round),
+  UNIQUE (entry_id, reviewer_id)
 );
 
 CREATE FUNCTION check_entry_reviewer_not_submitter() RETURNS TRIGGER AS $$
