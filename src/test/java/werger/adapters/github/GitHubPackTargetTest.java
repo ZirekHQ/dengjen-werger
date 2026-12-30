@@ -131,6 +131,26 @@ class GitHubPackTargetTest {
     }
 
     @Test
+    void after_a_pull_request_was_closed_unmerged_its_branch_is_moved_and_a_new_one_opened() {
+        expectOpenPulls("[]");
+        expectCommit(DRAFT, "pack");
+        server.expect(requestTo(REPO + "git/refs")).andRespond(withStatus(HttpStatusCode.valueOf(422)));
+        server.expect(requestTo(REPO + "git/refs/heads/" + BRANCH))
+                .andExpect(method(HttpMethod.PATCH))
+                .andExpect(jsonPath("$.force").value(true))
+                .andRespond(withSuccess());
+        server.expect(requestTo(REPO + "pulls"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess(
+                        "{\"number\":9,\"html_url\":\"https://github.com/ZirekHQ/eDeng/pull/9\"}",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(propose(Optional.empty(), DRAFT, () -> true))
+                .isEqualTo(Result.ok(URI.create("https://github.com/ZirekHQ/eDeng/pull/9")));
+        server.verify();
+    }
+
+    @Test
     void an_open_pull_request_without_the_file_is_replaced() {
         expectOpenPulls(PULL);
         server.expect(requestTo(REPO + "git/commits/old-proposal"))

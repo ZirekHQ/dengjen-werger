@@ -24,6 +24,7 @@ import werger.ports.SourceError;
  */
 public class PackPublishing implements Consumer<String>, AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(PackPublishing.class);
+    private static final Duration SWEEP_EVERY = Duration.ofHours(1);
     private final Function<String, Result<SourceError, PackPublication>> publish;
     private final BiConsumer<Duration, Runnable> later;
     private final ExecutorService worker =
@@ -42,7 +43,10 @@ public class PackPublishing implements Consumer<String>, AutoCloseable {
         this.later = later;
     }
 
-    /** Asks for a run for each language of {@code languages}, on a thread of its own, until they can be read. */
+    /**
+     * Asks for a run for each language of {@code languages}, on a thread of its own, and again every hour until closed.
+     * A failed read is tried again sooner.
+     */
     public Thread catchUp(Supplier<List<String>> languages) {
         return Thread.ofVirtual().start(() -> sweep(languages, 1));
     }
@@ -53,6 +57,7 @@ public class PackPublishing implements Consumer<String>, AutoCloseable {
         }
         try {
             languages.get().forEach(this);
+            later.accept(SWEEP_EVERY, () -> sweep(languages, 1));
         } catch (RuntimeException e) {
             LOG.warn(
                     "Languages waiting for a pack could not be read: {}",

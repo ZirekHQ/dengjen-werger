@@ -190,7 +190,10 @@ it's enforced by convention and PR review only.
  cancels the retry that waits. A new request runs at once. An answer that would
  not change, such as a refused request or a file
  Werger did not write, is not retried. On start, every language with an entry
- gets a run, and reading that list is retried the same way. The file is
+ gets a run, and reading that list is retried the same way. The same happens
+ every hour after that, so a merge is recorded without a change in Werger, and a
+ pull request that was closed without a merge while entries wait is opened
+ again. The file is
  `crates/edeng-<code>/pack/language.toml` when eDeng has it, otherwise
  `drafts/<code>/language.toml`. It holds confirmed entries, and landed ones
  until a confirmed change or a rejection takes them out. An entry eDeng's

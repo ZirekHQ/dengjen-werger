@@ -362,6 +362,61 @@ class PackPublishingTest {
     }
 
     @Test
+    void the_languages_are_swept_again_every_hour_until_shutdown() throws InterruptedException {
+        Later later = new Later();
+        BlockingQueue<String> ran = new LinkedBlockingQueue<>();
+        AtomicInteger reads = new AtomicInteger();
+        PackPublishing publishing = new PackPublishing(
+                language -> {
+                    ran.add(language);
+                    return Result.ok(new PackPublication.UpToDate());
+                },
+                later);
+        Thread catchUp = publishing.catchUp(() -> {
+            reads.incrementAndGet();
+            return List.of("zxx");
+        });
+        assertThat(catchUp.join(Duration.ofSeconds(10))).isTrue();
+        assertThat(ran.poll(10, TimeUnit.SECONDS)).isEqualTo("zxx");
+
+        Later.Delayed first = later.next();
+        first.task().run();
+        assertThat(ran.poll(10, TimeUnit.SECONDS)).isEqualTo("zxx");
+        Later.Delayed second = later.next();
+        publishing.close();
+        second.task().run();
+
+        assertThat(List.of(first.delay(), second.delay())).containsOnly(Duration.ofHours(1));
+        assertThat(reads).hasValue(2);
+        assertThat(later.asked).isEmpty();
+    }
+
+    @Test
+    void an_hourly_sweep_that_cannot_read_the_languages_retries_and_then_waits_an_hour_again()
+            throws InterruptedException {
+        Later later = new Later();
+        AtomicInteger reads = new AtomicInteger();
+        try (PackPublishing publishing =
+                new PackPublishing(language -> Result.ok(new PackPublication.UpToDate()), later)) {
+            Thread catchUp = publishing.catchUp(() -> {
+                if (reads.incrementAndGet() == 2) {
+                    throw new IllegalStateException("no database");
+                }
+                return List.of();
+            });
+            assertThat(catchUp.join(Duration.ofSeconds(10))).isTrue();
+
+            later.next().task().run();
+            Later.Delayed retry = later.next();
+            retry.task().run();
+
+            assertThat(retry.delay()).isEqualTo(Duration.ofSeconds(30));
+            assertThat(later.next().delay()).isEqualTo(Duration.ofHours(1));
+            assertThat(later.asked).isEmpty();
+        }
+    }
+
+    @Test
     void a_catch_up_that_cannot_read_the_languages_ends_quietly() throws InterruptedException {
         AtomicReference<Throwable> escaped = new AtomicReference<>();
         CountDownLatch registered = new CountDownLatch(1);
