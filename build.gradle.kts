@@ -61,6 +61,7 @@ dependencies {
     runtimeOnly(libs.grpc.netty.shaded)
     implementation(libs.spring.jdbc)
     implementation(libs.hikaricp)
+    implementation(libs.jackson.dataformat.toml)
     runtimeOnly(libs.postgresql)
     constraints {
         implementation(libs.tomcat.embed.core)
