@@ -4,12 +4,10 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -26,11 +24,6 @@ import werger.ports.SourceError;
  */
 public class PackPublishing implements Consumer<String>, AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(PackPublishing.class);
-    private static final Duration FIRST_DELAY = Duration.ofSeconds(30);
-    private static final Duration LONGEST_DELAY = Duration.ofHours(1);
-    // Enough doublings to pass the longest delay, and few enough not to overflow.
-    private static final int DOUBLINGS = 7;
-
     private final Function<String, Result<SourceError, PackPublication>> publish;
     private final BiConsumer<Duration, Runnable> later;
     private final ExecutorService worker =
@@ -40,18 +33,13 @@ public class PackPublishing implements Consumer<String>, AutoCloseable {
     private final Map<String, Integer> failures = new ConcurrentHashMap<>();
 
     public PackPublishing(Function<String, Result<SourceError, PackPublication>> publish) {
-        this(publish, PackPublishing::afterDelay);
+        this(publish, Backoff::afterDelay);
     }
 
     PackPublishing(
             Function<String, Result<SourceError, PackPublication>> publish, BiConsumer<Duration, Runnable> later) {
         this.publish = publish;
         this.later = later;
-    }
-
-    private static void afterDelay(Duration delay, Runnable task) {
-        CompletableFuture.delayedExecutor(delay.toMillis(), TimeUnit.MILLISECONDS, Thread::startVirtualThread)
-                .execute(task);
     }
 
     /** Asks for a run for each language of {@code languages}, on a thread of its own, until they can be read. */
@@ -69,7 +57,7 @@ public class PackPublishing implements Consumer<String>, AutoCloseable {
             LOG.warn(
                     "Languages waiting for a pack could not be read: {}",
                     e.getClass().getName());
-            later.accept(delay(attempt), () -> sweep(languages, attempt + 1));
+            later.accept(Backoff.delay(attempt), () -> sweep(languages, attempt + 1));
         }
     }
 
@@ -125,18 +113,13 @@ public class PackPublishing implements Consumer<String>, AutoCloseable {
         int failed = failures.merge(language, 1, Integer::sum);
         Object retry = new Object();
         if (retrying.putIfAbsent(language, retry) == null) {
-            later.accept(delay(failed), () -> {
+            later.accept(Backoff.delay(failed), () -> {
                 // A success since this one was scheduled has cancelled it.
                 if (retrying.remove(language, retry)) {
                     accept(language);
                 }
             });
         }
-    }
-
-    private static Duration delay(int failed) {
-        Duration doubled = FIRST_DELAY.multipliedBy(1L << Math.min(failed - 1, DOUBLINGS));
-        return doubled.compareTo(LONGEST_DELAY) < 0 ? doubled : LONGEST_DELAY;
     }
 
     private static void log(String language, Result<SourceError, PackPublication> result) {
