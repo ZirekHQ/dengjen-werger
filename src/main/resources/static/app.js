@@ -268,8 +268,9 @@ function sayUnsaved(error, notSent, unclear, advice) {
 }
 
 function showSignIn() {
-  const losesFocus = SIGNED_IN.some((id) => $(id).contains(document.activeElement));
-  for (const id of SIGNED_IN) {
+  const shown = [...SIGNED_IN, "hand-rules"];
+  const losesFocus = shown.some((id) => $(id).contains(document.activeElement));
+  for (const id of shown) {
     $(id).hidden = true;
   }
   $("sign-in").hidden = false;
@@ -323,7 +324,12 @@ async function showAccount(me) {
     $(id).hidden = false;
   }
   $("sign-in").hidden = true;
-  await loadSentences();
+  const loads = [loadSentences()];
+  if (me.role === "maintainer") {
+    $("hand-rules").hidden = false;
+    loads.push(loadHandRules());
+  }
+  await Promise.all(loads);
 }
 
 async function fetchAudio(path, init) {
@@ -526,6 +532,92 @@ $("suggest-form").addEventListener("submit", (event) => {
   event.preventDefault();
   return sendSuggestion(event.target);
 });
+
+let ruleButtons = [];
+
+function ruleText({ language, kind, letters, sounds, symbol, soundClass, exampleWord, exampleWritten }) {
+  const isSound = kind === "sound";
+  const rule = isSound ? `${soundClass.toLowerCase()} ${symbol}` : `${letters} -> ${sounds.join(" ")}`;
+  const example = isSound ? exampleWord : exampleWritten;
+  return example ? `${language}: ${rule} (${example})` : `${language}: ${rule}`;
+}
+
+function dropRule(item, button) {
+  const at = ruleButtons.indexOf(button);
+  if (at < 0) {
+    return;
+  }
+  ruleButtons.splice(at, 1);
+  item.remove();
+  $("hand-rules-empty").hidden = ruleButtons.length > 0;
+  (ruleButtons[at] ?? ruleButtons[at - 1] ?? $("hand-rules-heading")).focus();
+}
+
+async function confirmRule(id, text, item, button) {
+  const answer = await post(`/hand-rules/${id}/confirm`, undefined, 204).catch(unanswered);
+  // Signing out hides the section, and a late answer must not change the page.
+  if ($("hand-rules").hidden) {
+    return;
+  }
+  if (answer.done) {
+    say(`Confirmed: ${text}.`);
+    dropRule(item, button);
+  } else {
+    sayUnconfirmed(answer);
+  }
+}
+
+function sayUnconfirmed({ rejected, unclear, error }) {
+  const unsure = "It is not clear if the confirmation was saved";
+  if (rejected) {
+    say(`Not confirmed: ${rejected}.`);
+  } else if (unclear) {
+    say(`${unsure}: ${unclear}. You can try again.`);
+  } else {
+    sayUnsaved(error, "Not confirmed", unsure, " You can try again.");
+  }
+}
+
+function ruleLine(rule) {
+  const item = document.createElement("li");
+  const line = document.createElement("span");
+  const button = document.createElement("button");
+  const text = ruleText(rule);
+  line.textContent = `${text} `;
+  button.type = "button";
+  button.textContent = "Added by hand";
+  button.setAttribute("aria-label", `Added by hand: ${text}`);
+  button.addEventListener("click", () => confirmRule(rule.id, text, item, button));
+  item.append(line, button);
+  return { item, button };
+}
+
+function showHandRules(rules) {
+  const lines = rules.map(ruleLine);
+  ruleButtons = lines.map(({ button }) => button);
+  $("hand-rules-list").append(...lines.map(({ item }) => item));
+  $("hand-rules-empty").hidden = lines.length > 0;
+}
+
+async function fetchHandRules() {
+  const response = await api("/hand-rules");
+  if (!response.ok) {
+    return { message: `Rules not loaded: ${await problem(response)}.` };
+  }
+  return { rules: await response.json() };
+}
+
+async function loadHandRules() {
+  const answer = await fetchHandRules().catch(unanswered);
+  if ($("hand-rules").hidden) {
+    return;
+  }
+  if (answer.rules) {
+    showHandRules(answer.rules);
+  } else {
+    sayProblem("Rules not loaded", answer);
+  }
+}
 
 async function fetchSuggestion() {
   const response = await api("/pronunciation-fixes/next");

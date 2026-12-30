@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,6 +36,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Credit;
 import werger.domain.EntryView;
+import werger.domain.HandRule;
 import werger.domain.Language;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
@@ -45,6 +47,7 @@ import werger.domain.User;
 import werger.domain.UserStatus;
 import werger.ports.Result;
 import werger.service.EntryError;
+import werger.service.HandRuleService;
 import werger.service.PackEntryService;
 import werger.service.SignInService;
 
@@ -87,6 +90,9 @@ class PackEntryControllerTest {
     @MockitoBean
     private PackEntryService service;
 
+    @MockitoBean
+    private HandRuleService handRules;
+
     @BeforeEach
     void signIn() {
         when(signIns.signIn(SUBJECT)).thenReturn(Result.ok(ACTIVE));
@@ -119,6 +125,34 @@ class PackEntryControllerTest {
                 .andExpect(jsonPath("$[0].status").value("one_speaker"))
                 .andExpect(jsonPath("$[0].symbol").value("ʃ"))
                 .andExpect(jsonPath("$[0].submitter").doesNotExist());
+    }
+
+    @Test
+    void anEntryWhoseRuleWaitsForAMaintainerIsMarked() throws Exception {
+        PackEntry.Sound other = new PackEntry.Sound(
+                UUID.randomUUID(),
+                "kmr",
+                ACTIVE.id(),
+                SOUND.submittedAt(),
+                Optional.empty(),
+                "ʒ",
+                SoundClass.CONSONANT,
+                "jin");
+        when(handRules.waitingFor("kmr")).thenReturn(Set.of(HandRule.of(SOUND)));
+        when(service.list("kmr"))
+                .thenReturn(List.of(
+                        new EntryView(SOUND, PackEntryStatus.LANDED), new EntryView(other, PackEntryStatus.LANDED)));
+        when(service.nextForReview(ACTIVE, "kmr"))
+                .thenReturn(Optional.of(new EntryView(SOUND, PackEntryStatus.PENDING_REVIEW)));
+        when(service.save(eq(ACTIVE), any())).thenReturn(Result.ok(SOUND));
+
+        mvc.perform(signedIn(get(ENTRIES), ""))
+                .andExpect(jsonPath("$[0].waitingForMaintainer").value(true))
+                .andExpect(jsonPath("$[1].waitingForMaintainer").value(false));
+        mvc.perform(signedIn(get(ENTRIES + "/next"), ""))
+                .andExpect(jsonPath("$.waitingForMaintainer").value(true));
+        mvc.perform(signedIn(post(ENTRIES), SOUND_JSON))
+                .andExpect(jsonPath("$.waitingForMaintainer").value(true));
     }
 
     @Test

@@ -23,6 +23,7 @@ import werger.adapters.HttpTimeouts;
 import werger.adapters.db.AdvisoryPackLock;
 import werger.adapters.db.Db;
 import werger.adapters.db.DbConfig;
+import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.InviteRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.PronunciationFixRepo;
@@ -39,6 +40,7 @@ import werger.ports.SignInRecords;
 import werger.ports.SpeechSynthesizer;
 import werger.service.AccountDeletionService;
 import werger.service.AccountGuard;
+import werger.service.HandRuleService;
 import werger.service.InviteService;
 import werger.service.ListeningService;
 import werger.service.PackEntryService;
@@ -240,6 +242,30 @@ public class AppWiring {
     }
 
     /**
+     * The rules a maintainer adds to eDeng by hand.
+     *
+     * @param jdbc the pooled database access
+     * @return the repository
+     */
+    @Bean
+    HandRuleRepo handRuleRepo(JdbcTemplate jdbc) {
+        return new HandRuleRepo(jdbc);
+    }
+
+    /**
+     * Listing and confirming the rules to add by hand.
+     *
+     * @param rules the rule repository
+     * @param entries the entry repository
+     * @param accounts keeps confirmations and account deletions apart
+     * @return the service
+     */
+    @Bean
+    HandRuleService handRuleService(HandRuleRepo rules, PackEntryRepo entries, AccountGuard accounts) {
+        return new HandRuleService(rules, entries, accounts);
+    }
+
+    /**
      * Saving, changing and withdrawing pack entries.
      *
      * @param entries the entry repository
@@ -259,6 +285,7 @@ public class AppWiring {
      * the App's settings nothing is published.
      *
      * @param entries the entry repository
+     * @param handRules the rules a run lists for a maintainer
      * @param transactions transactions over the pool
      * @param pool the database pool, which gives the publish lock its connection
      * @param clock the wall clock
@@ -270,6 +297,7 @@ public class AppWiring {
     @Bean
     Consumer<String> packPublishing(
             PackEntryRepo entries,
+            HandRuleRepo handRules,
             TransactionTemplate transactions,
             HikariDataSource pool,
             Clock clock,
@@ -284,7 +312,7 @@ public class AppWiring {
         GitHubAppToken token = new GitHubAppToken(http, appId, Long.parseLong(installationId), privateKey, clock);
         GitHubPackTarget target = new GitHubPackTarget(new GitHubClient(http, token, "ZirekHQ", "eDeng"), "main");
         AdvisoryPackLock lock = new AdvisoryPackLock(pool, Duration.ofSeconds(30));
-        return new PackPublishing(new PackPublisher(entries, target, transactions, lock)::publish);
+        return new PackPublishing(new PackPublisher(entries, handRules, target, transactions, lock)::publish);
     }
 
     /**

@@ -39,6 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import werger.adapters.db.AdvisoryPackLock;
 import werger.adapters.db.Db;
 import werger.adapters.db.DbConfig;
+import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.ItFixture;
 import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.UserRepo;
@@ -136,7 +137,12 @@ class PackPublisherIT {
     }
 
     private PackPublisher publisher(StubTarget to, Duration wait) {
-        return new PackPublisher(entries, to, fixture.transactions(), new AdvisoryPackLock(fixture.pool(), wait));
+        return new PackPublisher(
+                entries,
+                new HandRuleRepo(fixture.jdbc()),
+                to,
+                fixture.transactions(),
+                new AdvisoryPackLock(fixture.pool(), wait));
     }
 
     private String newCode() {
@@ -661,6 +667,7 @@ class PackPublisherIT {
             small.setConnectionTimeout(5000);
             var onSmall = new PackPublisher(
                     new PackEntryRepo(new JdbcTemplate(small)),
+                    new HandRuleRepo(new JdbcTemplate(small)),
                     target,
                     new TransactionTemplate(new DataSourceTransactionManager(small)),
                     new AdvisoryPackLock(small, Duration.ofSeconds(1)));
@@ -1199,6 +1206,7 @@ class PackPublisherIT {
 
         new PackPublisher(
                         reading,
+                        new HandRuleRepo(fixture.jdbc()),
                         target,
                         fixture.transactions(),
                         new AdvisoryPackLock(fixture.pool(), Duration.ofSeconds(10)))

@@ -30,7 +30,7 @@ export const FRESH = [200, { access_token: "a2", refresh_token: "r2", expires_in
 export const suggestion = (id, written, say) => [200, { id, written, say, sayKind: "respelling", note: null }];
 export const FIRST = suggestion("1", "av", "aw");
 
-const HIDDEN_AT_START = ["sign-in", "fix", "who", "review"];
+const HIDDEN_AT_START = ["sign-in", "fix", "who", "review", "hand-rules", "hand-rules-empty"];
 
 // The page catches a failed fetch, so only a hook can fail the test that made an unstubbed request.
 const unstubbed = [];
@@ -58,13 +58,20 @@ function hiddenProperty(id, log) {
   };
 }
 
-function fakeElement(id, log, find) {
+function fakeElement(id, log, find, focus) {
   const element = {
     listeners: {},
     value: "",
+    attributes: {},
+    children: [],
     addEventListener(type, listener) { this.listeners[type] = listener; },
-    setAttribute() {},
-    focus() {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+    append(...added) {
+      for (const child of added) child.parent = this;
+      this.children.push(...added);
+    },
+    remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); },
+    focus() { focus.last = this; },
     contains: () => false,
     closest: () => find(`${id}-parent`),
     play: async () => {},
@@ -72,17 +79,18 @@ function fakeElement(id, log, find) {
   return Object.defineProperties(element, { textContent: textProperty(id, log), hidden: hiddenProperty(id, log) });
 }
 
-function fakeElements(log) {
+function fakeElements(log, focus) {
   const elements = new Map();
   const find = (id) => {
-    if (!elements.has(id)) elements.set(id, fakeElement(id, log, find));
+    if (!elements.has(id)) elements.set(id, fakeElement(id, log, find, focus));
     return elements.get(id);
   };
   return find;
 }
 
-const fakeDocument = (element, routes) => ({
+const fakeDocument = (element, routes, create) => ({
   getElementById: element,
+  createElement: create,
   querySelector: (selector) => {
     const name = /^meta\[name="(.+)"\]$/.exec(selector)?.[1];
     const meta = routes.meta ?? { "supabase-url": SUPABASE, "supabase-publishable-key": "k" };
@@ -147,9 +155,9 @@ const fakeFetch = (routes, calls, context) => async (url, init) => {
   return reply(context, ...result);
 };
 
-const pageGlobals = (element, routes, storage, errors) => ({
+const pageGlobals = (element, create, routes, storage, errors) => ({
   console: { error: (error) => errors.push(error) },
-  document: fakeDocument(element, routes),
+  document: fakeDocument(element, routes, create),
   localStorage: storage,
   location: { hash: "", pathname: "/", origin: "http://x" },
   history: { replaceState() {} },
@@ -161,11 +169,13 @@ function browser(routes, stored) {
   const log = [];
   const errors = [];
   const calls = [];
-  const element = fakeElements(log);
+  const focus = {};
+  const element = fakeElements(log, focus);
+  const create = (tag) => fakeElement(tag, log, element, focus);
   const storage = fakeStorage(stored);
-  const context = vm.createContext(pageGlobals(element, routes, storage, errors));
+  const context = vm.createContext(pageGlobals(element, create, routes, storage, errors));
   context.fetch = fakeFetch(routes, calls, context);
-  return { routes, log, errors, calls, element, storage, context };
+  return { routes, log, errors, calls, element, storage, context, focused: () => focus.last };
 }
 
 const savedSession = (storage) => ({

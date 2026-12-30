@@ -83,7 +83,7 @@ approved entries reach the eDeng pack through an automated pull request. Built i
 |3. Review (#166) |Second-speaker review and maintainer override with the "one speaker" mark, review rounds, race-tested |Done
 |4. Invitations (#167) |A speaker invites a second speaker by a single-use link, valid 14 days, race-tested |Done
 |5. eDeng pull request (#169) |Approved entries become one pull request per language with its pack; `POST /packs/render` |Done; publishing needs the GitHub App on `ZirekHQ/eDeng`
-|6. Word file for hand-written packs (#172) |Beside a `language.toml` with hand-written parts, approved spellings become words in `volunteers.tsv`; letter rules and sounds are listed in the pull request |Done; a maintainer creates `volunteers.tsv` once per pack
+|6. Word file for hand-written packs (#172) |Beside a `language.toml` with hand-written parts, approved spellings become words in `volunteers.tsv`; letter rules and sounds are listed in the pull request and, for a maintainer, on the page until confirmed |Done; a maintainer creates `volunteers.tsv` once per pack
 |===
 
 == Then: Milestone 3 — Contributor-Facing Surface

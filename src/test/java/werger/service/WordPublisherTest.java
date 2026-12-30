@@ -114,7 +114,7 @@ class WordPublisherTest {
     private final StubEntries entries = new StubEntries();
     private final StubTarget target = new StubTarget();
     private final PackPublisher publisher =
-            new PackPublisher(entries, target, NoTransactions.template(), new StubLock());
+            new PackPublisher(entries, new NoHandRules(), target, NoTransactions.template(), new StubLock());
     private int minute;
 
     private PackEntry.Spelling word(String letters, String written, String... sounds) {

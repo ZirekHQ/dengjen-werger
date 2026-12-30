@@ -1,6 +1,7 @@
 package werger.service;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -10,6 +11,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.transaction.support.TransactionTemplate;
+import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Contributor;
 import werger.domain.Credit;
@@ -31,12 +33,19 @@ public class PackPublisher {
     private static final Pattern LANGUAGE = Pattern.compile("[a-z]{3}");
 
     private final PackEntryRepo entries;
+    private final HandRuleRepo handRules;
     private final PackTarget target;
     private final TransactionTemplate transactions;
     private final PackLock lock;
 
-    public PackPublisher(PackEntryRepo entries, PackTarget target, TransactionTemplate transactions, PackLock lock) {
+    public PackPublisher(
+            PackEntryRepo entries,
+            HandRuleRepo handRules,
+            PackTarget target,
+            TransactionTemplate transactions,
+            PackLock lock) {
         this.entries = entries;
+        this.handRules = handRules;
         this.target = target;
         this.transactions = transactions;
         this.lock = lock;
@@ -71,6 +80,7 @@ public class PackPublisher {
         Predicate<PackEntry> holds =
                 entry -> existing.map(pack -> pack.holds(entry)).orElse(false);
         settle(language, () -> PackSettlement.changes(rows, entries.lockRows(language), holds));
+        handRules.clear(language);
         return proposeChanges(language, snapshot, existing, held);
     }
 
@@ -107,13 +117,23 @@ public class PackPublisher {
 
     private Result<SourceError, PackPublication> proposeWords(
             String language, PackTarget.Snapshot words, WordRules rules, BooleanSupplier held) {
-        WordList list = WordList.of(entries.packRows(language), rules);
+        WordList list = listHandRules(language, rules);
         if (words.content().equals(Optional.of(list.content()))) {
             return nothingToPropose(language, new PackPublication.UpToDate(), held);
         }
         String description = PackDescription.ofWords(
                 list.rows(), list.leftOut(), contributorsOf(language, list.rows()), borrowedVoice(language, words));
         return send(language, words, list.content(), description, list.waiting(), held);
+    }
+
+    /** The word list of the stored entries, with the rules it cannot hold brought up to date from the same read. */
+    private WordList listHandRules(String language, WordRules rules) {
+        return Objects.requireNonNull(transactions.execute(status -> {
+            List<PackRow> stored = entries.packRows(language);
+            WordList list = WordList.of(stored, rules);
+            HandRules.of(stored, list.rows(), rules.inventory()).update(language, handRules);
+            return list;
+        }));
     }
 
     private Result<SourceError, PackPublication> proposeChanges(

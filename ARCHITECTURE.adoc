@@ -248,6 +248,26 @@ check stops on a word that is in both files and names both. A sound is never
 `landed` through this file, and a change of a letter rule or sound alone makes no
 pull request, since the file stays the same. A new source makes none either,
 because the file names none.
+* *Werger lists the rules a maintainer must add by hand* (#172). A rule is
+  content, not an entry: the letters and sounds of a spelling, or the symbol and
+  class of a sound, in one language. `pack_hand_rules` (`V15`) stores it. A run
+  that reads the word file updates the list in one transaction, under the
+  language's publish lock and also when there is nothing to propose. It adds
+  each rule of an entry in the pack, except a sound that the `inventory` already
+  holds in that class. It removes each rule, confirmed or not, that no such
+  entry has; an entry that reviewers rejected does not count. A confirmed rule
+  stays while an entry of the same content waits for review, so an edit of the
+  example, reading or note keeps the confirmation. The run of a fully generated
+  pack empties the language's list, and a run that ends before it reads the
+  files, or finds a file that is not Werger's, leaves it. A spelling with a
+  sound that the `inventory` lacks stays out of the word file, so its letter
+  rule is listed only after the maintainer adds the sound. Of two spellings that
+  give the same word, only the newer one's rule is listed, unless the older one
+  is landed with an open change. `GET /hand-rules` gives a maintainer the
+  waiting rules of all languages, `POST /hand-rules/{id}/confirm` records who
+  added one, and the page shows both. An entry's `waitingForMaintainer` is true
+  while its rule waits; the word lands without it. Werger does not list rules to
+  remove from eDeng by hand.
 * *A speaker invites another speaker by link* (#167). `POST
  /languages/{code}/invites` gives a speaker of the language, and no one else, a
  link `<base>/?invite=<token>` below `WERGER_BASE_URL`, never below the
