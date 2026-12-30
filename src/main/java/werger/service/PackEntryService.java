@@ -355,7 +355,7 @@ public class PackEntryService {
         return switch (stored) {
             case Result.Err<EntryError, Boolean>(EntryError error) -> Result.err(error);
             case Result.Ok<EntryError, Boolean>(Boolean differs) ->
-                differs ? announced(language, Result.ok(null)) : Result.ok(null);
+                Boolean.TRUE.equals(differs) ? announced(language, Result.ok(null)) : Result.ok(null);
         };
     }
 

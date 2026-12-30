@@ -114,28 +114,28 @@ class PackEntryServiceTest {
 
         @Override
         public boolean restoreLanded(UUID standIn) {
-            UUID landed = standIns.get(standIn);
-            if (landed == null) {
+            UUID landedId = standIns.get(standIn);
+            if (landedId == null) {
                 return true;
             }
-            String key = key(rows.get(landed).entry());
+            String key = key(rows.get(landedId).entry());
             if (rows.values().stream()
                     .anyMatch(row -> row.status() != PackEntryStatus.SUPERSEDED
                             && key(row.entry()).equals(key))) {
                 return false;
             }
-            set(landed, PackEntryStatus.LANDED);
+            set(landedId, PackEntryStatus.LANDED);
             standIns.remove(standIn);
             return true;
         }
 
         @Override
         public Optional<UUID> holderOfLandedKey(UUID standIn) {
-            UUID landed = standIns.get(standIn);
-            if (landed == null) {
+            UUID landedId = standIns.get(standIn);
+            if (landedId == null) {
                 return Optional.empty();
             }
-            String key = key(rows.get(landed).entry());
+            String key = key(rows.get(landedId).entry());
             return rows.values().stream()
                     .filter(row -> row.status() != PackEntryStatus.SUPERSEDED
                             && key(row.entry()).equals(key))
