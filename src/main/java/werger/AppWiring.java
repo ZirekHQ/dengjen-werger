@@ -21,6 +21,7 @@ import werger.adapters.dengjen.DengjenGrpcSynthesizer;
 import werger.ports.SpeechSynthesizer;
 import werger.service.ListeningService;
 import werger.service.PronunciationFixService;
+import werger.service.SignInService;
 
 /** The one place that picks concrete adapters for the services the HTTP layer calls. */
 @Configuration
@@ -77,6 +78,18 @@ public class AppWiring {
     @Bean
     UserRepo userRepo(JdbcTemplate jdbc) {
         return new UserRepo(jdbc);
+    }
+
+    /**
+     * Matching verified sign-ins to accounts.
+     *
+     * @param users the user repository
+     * @param transactions transactions over the pool
+     * @return the service
+     */
+    @Bean
+    SignInService signInService(UserRepo users, TransactionTemplate transactions) {
+        return new SignInService(users, transactions);
     }
 
     /**

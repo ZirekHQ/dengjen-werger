@@ -9,6 +9,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Future;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -21,6 +22,7 @@ public final class ItFixture implements AutoCloseable {
     private final JdbcTemplate jdbc;
     // A purged user loses the auth ref that cleanup matches on, so created users are also remembered by id.
     private final List<UUID> createdUsers = new ArrayList<>();
+    private final List<String> subjects = new ArrayList<>();
 
     private ItFixture(String adapter, HikariDataSource pool) {
         this.adapter = adapter;
@@ -58,10 +60,22 @@ public final class ItFixture implements AutoCloseable {
         jdbc.update(
                 "insert into users (id, auth_provider_ref, status) values (?, ?, ?::user_status)",
                 id,
-                adapter + "-" + id,
+                newSubject(),
                 status);
-        createdUsers.add(id);
+        remember(id);
         return id;
+    }
+
+    /** A sign-in subject whose account and recorded deletion the clean-up removes. */
+    public String newSubject() {
+        String subject = adapter + "-" + UUID.randomUUID();
+        subjects.add(subject);
+        return subject;
+    }
+
+    /** Lets the clean-up remove a user the code under test created, even after a purge. */
+    public void remember(UUID user) {
+        createdUsers.add(user);
     }
 
     /** A language only this fixture uses, so queries scoped to it see no rows another test or a person made. */
@@ -100,6 +114,19 @@ public final class ItFixture implements AutoCloseable {
         return new Submission(submission, item, submitter, "x", submittedAt);
     }
 
+    /** Returns once a statement waits for a lock the caller's transaction holds; fails if {@code waiter} ends first. */
+    public void awaitBlockedByThisTransaction(Future<?> waiter) {
+        Instant deadline = Instant.now().plusSeconds(10);
+        String blocked = "select exists (select 1 from pg_locks "
+                + "where not granted and pg_backend_pid() = any(pg_blocking_pids(pid)))";
+        while (!jdbc.queryForObject(blocked, Boolean.class)) {
+            if (waiter.isDone() || Instant.now().isAfter(deadline)) {
+                throw new AssertionError("nothing waited for this transaction");
+            }
+            Thread.onSpinWait();
+        }
+    }
+
     public String statusOf(UUID item) {
         return jdbc.queryForObject("select status::text from work_items where id = ?", String.class, item);
     }
@@ -126,6 +153,8 @@ public final class ItFixture implements AutoCloseable {
             jdbc.update("delete from users where auth_provider_ref like ?", adapter + "-%");
             jdbc.update("delete from languages where code like ?", "x-" + adapter + "-%");
             createdUsers.forEach(this::deleteWithTheirFixes);
+            subjects.forEach(subject -> jdbc.update(
+                    "delete from account_deletions where subject_hash = sha256(convert_to(?, 'UTF8'))", subject));
         } finally {
             pool.close();
         }

@@ -1,7 +1,9 @@
 package werger.http;
 
 import java.net.URI;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -16,6 +18,7 @@ import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.MappedJwtClaimSetConverter;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
 
@@ -27,6 +30,9 @@ import org.springframework.security.web.SecurityFilterChain;
 public class SupabaseAuth {
     /** The audience Supabase puts on a signed-in user's token; anonymous and service tokens carry other roles. */
     static final String AUDIENCE = "authenticated";
+
+    private static final MappedJwtClaimSetConverter DEFAULT_CLAIM_TYPES =
+            MappedJwtClaimSetConverter.withDefaults(Map.of());
 
     /** Paths served without a token. */
     private static final String[] PUBLIC_PATHS = {"/healthz", "/", "/index.html", "/app.js", "/app.css", "/page-config"
@@ -76,7 +82,23 @@ public class SupabaseAuth {
                 })
                 .build();
         decoder.setJwtValidator(validator(issuer));
+        decoder.setClaimSetConverter(SupabaseAuth::typedClaims);
         return decoder;
+    }
+
+    /**
+     * Spring's default claim types, without the {@code iat} Spring derives from {@code exp} when a token has none: that
+     * made-up time lies in the future and would pass for a recent sign-in.
+     *
+     * @param claims the claims as the token carries them
+     * @return the claims as {@link Jwt} expects them
+     */
+    private static Map<String, Object> typedClaims(Map<String, Object> claims) {
+        Map<String, Object> typed = new HashMap<>(DEFAULT_CLAIM_TYPES.convert(claims));
+        if (claims.get(JwtClaimNames.IAT) == null) {
+            typed.remove(JwtClaimNames.IAT);
+        }
+        return typed;
     }
 
     /**

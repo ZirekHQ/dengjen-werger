@@ -4,20 +4,20 @@ import java.util.List;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
-import werger.adapters.db.UserRepo;
+import werger.service.SignInService;
 
 /** Registers {@link SignedInUser} so controllers can take the signed-in user as a parameter. */
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
-    private final UserRepo users;
+    private final SignInService signIns;
 
     /**
-     * Resolves users through {@code users}.
+     * Resolves users through {@code signIns}.
      *
-     * @param users the user repository
+     * @param signIns decides which sign-ins have an account
      */
-    public WebConfig(UserRepo users) {
-        this.users = users;
+    public WebConfig(SignInService signIns) {
+        this.signIns = signIns;
     }
 
     /**
@@ -27,6 +27,6 @@ public class WebConfig implements WebMvcConfigurer {
      */
     @Override
     public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
-        resolvers.add(new SignedInUser(users));
+        resolvers.add(new SignedInUser(signIns));
     }
 }
