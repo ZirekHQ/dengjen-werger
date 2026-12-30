@@ -40,7 +40,8 @@ public final class PackFile {
             """;
 
     /**
-     * The values a new pack takes from eDeng's template and an existing one keeps, each as a TOML literal.
+     * The header values of a pack, each as a TOML literal. A new pack takes them from eDeng's template. An existing
+     * pack keeps its own, except that its source also gains the contributors' sources.
      *
      * @param minEngine the oldest engine that reads the pack
      * @param inventoryVersion the version of the sound set
@@ -162,7 +163,6 @@ public final class PackFile {
         return texts.stream().map(PackFile::quoted).collect(Collectors.joining(", ", "[", "]"));
     }
 
-    /** {@code text} as a TOML basic string. */
     static String quoted(String text) {
         return text.codePoints().mapToObj(PackFile::escaped).collect(Collectors.joining("", "\"", "\""));
     }

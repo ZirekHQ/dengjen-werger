@@ -4,6 +4,7 @@ import java.net.URI;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -19,7 +20,8 @@ import werger.ports.SourceError;
  * is replaced by the next proposal that changes the file.
  */
 record GitHubProposal(String branch, String path, String title) {
-    // 409 is a commit that lost a race with another write to the branch; the next run starts again from the base.
+    // Each of these can clear by itself: 408 a timeout, 409 a lost race with another write to the branch, after which
+    // the next run starts again from the base, and 429 too many requests.
     private static final Set<HttpStatusCode> RETRYABLE_4XX =
             Set.of(HttpStatus.REQUEST_TIMEOUT, HttpStatus.CONFLICT, HttpStatus.TOO_MANY_REQUESTS);
 
@@ -28,17 +30,42 @@ record GitHubProposal(String branch, String path, String title) {
      * the open one.
      */
     URI send(GitHubClient github, String base, String revision, String content, String description) {
+        return send(github, base, revision, content, description, () -> true);
+    }
+
+    /** {@link #send} under a lock: it asks {@code held} before each change. */
+    URI send(
+            GitHubClient github,
+            String base,
+            String revision,
+            String content,
+            String description,
+            BooleanSupplier held) {
         Optional<GitHubClient.Pull> open = github.openPull(branch);
         if (!open.map(pull -> holds(github, pull, revision, content)).orElse(false)) {
             // Never point the branch at the base itself: GitHub closes an open pull request that has no commits left.
-            github.pointBranch(branch, github.commitFile(revision, path, content, title));
+            String commit = github.commitFile(revision, path, content, title);
+            require(held);
+            github.pointBranch(branch, commit);
         }
+        require(held);
         return open.map(pull -> {
                     github.updatePull(pull.number(), base, description);
                     return pull.htmlUrl();
                 })
                 .orElseGet(() ->
                         github.createPull(title, branch, base, description).htmlUrl());
+    }
+
+    /** Stops the call under {@link #attempt} before its next change, once {@code held} answers false. */
+    static void require(BooleanSupplier held) {
+        if (!held.getAsBoolean()) {
+            throw new LockLost();
+        }
+    }
+
+    private static final class LockLost extends RuntimeException {
+        private static final long serialVersionUID = 1L;
     }
 
     // An unchanged file needs no commit, which would only start the repository's CI again. It counts as unchanged only
@@ -52,6 +79,8 @@ record GitHubProposal(String branch, String path, String title) {
     static <A> Result<SourceError, A> attempt(Supplier<A> call) {
         try {
             return Result.ok(call.get());
+        } catch (LockLost _) {
+            return Result.err(new SourceError.Transient("the publish lock was lost"));
         } catch (RestClientResponseException e) {
             return Result.err(toError(e));
         } catch (RestClientException e) {

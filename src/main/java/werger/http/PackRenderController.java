@@ -31,7 +31,8 @@ public class PackRenderController {
      *
      * @param user the signed-in volunteer
      * @param request a language and its entries
-     * @return 200 with the pack as plain text, or 422; the code is {@code no-spelling} when no spelling can be kept
+     * @return 200 with the pack as plain text, or 422 with the code {@code invalid-language}, {@code invalid-entry} or,
+     *     when no spelling can be kept, {@code no-spelling}
      */
     @PostMapping("/packs/render")
     public ResponseEntity<Object> render(User user, @RequestBody RenderRequest request) {
@@ -51,7 +52,7 @@ public class PackRenderController {
                         "no-spelling", "a pack needs at least one spelling that can be kept"));
     }
 
-    /** Empty when there are too many entries or one of them could not be saved. */
+    /** Empty when there are too many entries or one of them is incomplete or too long. */
     private static Optional<List<EntryView>> views(String code, List<PackEntryController.EntryForm> forms) {
         if (forms == null || forms.size() > MAX_ENTRIES) {
             return Optional.empty();

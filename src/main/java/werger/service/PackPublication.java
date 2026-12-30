@@ -21,7 +21,8 @@ public sealed interface PackPublication {
     record Proposed(URI pullRequest, List<UUID> entries) implements PackPublication {}
 
     /**
-     * The file holds something Werger did not write, so nothing was changed.
+     * The file holds something Werger did not write. The file was not changed, and Werger's open pull request, if any,
+     * was closed.
      *
      * @param file its path
      */

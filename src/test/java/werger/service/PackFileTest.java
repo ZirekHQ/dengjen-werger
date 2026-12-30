@@ -179,6 +179,14 @@ class PackFileTest {
     }
 
     @Test
+    void an_at_sign_used_as_a_letter_is_published() {
+        String file =
+                render(vowel("a"), consonant("@"), spelling("a@a", List.of("a", "@", "a"), "tod@s.", List.of("a")));
+
+        assertThat(file).contains("a@a", "tod@s.");
+    }
+
+    @Test
     void a_source_that_is_only_an_email_address_names_no_source() {
         assertThat(render(List.of("[email removed]", " - [email removed]"), vowel("a"), spelling("a", "a")))
                 .contains("source = \"Knowledge of volunteers on Werger\"");

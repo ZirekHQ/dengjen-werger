@@ -370,8 +370,7 @@ public class PackEntryController {
                         HttpStatus.CONFLICT,
                         "conflict",
                         "another entry holds this, or the entry has landed, changed or been reviewed");
-            case EntryError.EmailAddress _ ->
-                unprocessable("email-address", "letters and examples must not hold an email address");
+            case EntryError.EmailAddress _ -> unprocessable("email-address", "an entry must not hold an email address");
             case EntryError.KeyTaken(UUID holder) ->
                 problem(
                         HttpStatus.CONFLICT,

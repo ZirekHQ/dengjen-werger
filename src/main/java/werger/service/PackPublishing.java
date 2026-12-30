@@ -1,11 +1,16 @@
 package werger.service;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -16,34 +21,58 @@ import werger.ports.SourceError;
 
 /**
  * Publishes a language's pack in the background, so that the caller never waits and never sees a failure. Runs do not
- * overlap, and a request made during a run leads to a later one.
+ * overlap, and a request made during a run leads to a later one. A run that fails for a passing reason is asked for
+ * again, after a delay that doubles with each further failure of the language up to an hour.
  */
 public class PackPublishing implements Consumer<String>, AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(PackPublishing.class);
+    private static final Duration FIRST_DELAY = Duration.ofSeconds(30);
+    private static final Duration LONGEST_DELAY = Duration.ofHours(1);
+    // Enough doublings to pass the longest delay, and few enough not to overflow.
+    private static final int DOUBLINGS = 7;
 
     private final Function<String, Result<SourceError, PackPublication>> publish;
+    private final BiConsumer<Duration, Runnable> later;
     private final ExecutorService worker =
             Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
     private final Set<String> waiting = ConcurrentHashMap.newKeySet();
+    private final Set<String> retrying = ConcurrentHashMap.newKeySet();
+    private final Map<String, Integer> failures = new ConcurrentHashMap<>();
 
     public PackPublishing(Function<String, Result<SourceError, PackPublication>> publish) {
+        this(publish, PackPublishing::afterDelay);
+    }
+
+    PackPublishing(
+            Function<String, Result<SourceError, PackPublication>> publish, BiConsumer<Duration, Runnable> later) {
         this.publish = publish;
+        this.later = later;
     }
 
-    /** Asks {@code publishing} for a run for each language of {@code waiting}, on a thread of its own. */
-    public static Thread catchUp(Supplier<List<String>> waiting, Consumer<String> publishing) {
-        return Thread.ofVirtual().start(() -> {
-            try {
-                waiting.get().forEach(publishing);
-            } catch (RuntimeException e) {
-                LOG.warn(
-                        "Languages waiting for a pack could not be read: {}",
-                        e.getClass().getName());
-            }
-        });
+    private static void afterDelay(Duration delay, Runnable task) {
+        CompletableFuture.delayedExecutor(delay.toMillis(), TimeUnit.MILLISECONDS, Thread::startVirtualThread)
+                .execute(task);
     }
 
-    /** Asks for a run for {@code language}. */
+    /** Asks for a run for each language of {@code languages}, on a thread of its own, until they can be read. */
+    public Thread catchUp(Supplier<List<String>> languages) {
+        return Thread.ofVirtual().start(() -> sweep(languages, 1));
+    }
+
+    private void sweep(Supplier<List<String>> languages, int attempt) {
+        if (worker.isShutdown()) {
+            return;
+        }
+        try {
+            languages.get().forEach(this);
+        } catch (RuntimeException e) {
+            LOG.warn(
+                    "Languages waiting for a pack could not be read: {}",
+                    e.getClass().getName());
+            later.accept(delay(attempt), () -> sweep(languages, attempt + 1));
+        }
+    }
+
     @Override
     public void accept(String language) {
         if (waiting.add(language)) {
@@ -61,17 +90,40 @@ public class PackPublishing implements Consumer<String>, AutoCloseable {
         try {
             Result<SourceError, PackPublication> result = publish.apply(language);
             log(language, result);
-            // The other server may have read the entries before the one that asked for this run.
-            if (result.equals(Result.ok(new PackPublication.Busy()))) {
-                accept(language);
-            }
+            follow(language, result);
         } catch (RuntimeException e) {
             // The message can hold a row's values, so only the type is logged.
             LOG.warn(
                     "Publishing the pack of {} failed: {}",
                     language,
                     e.getClass().getName());
+            retry(language);
         }
+    }
+
+    private void follow(String language, Result<SourceError, PackPublication> result) {
+        switch (result) {
+            case Result.Err<SourceError, PackPublication>(SourceError.Transient _) -> retry(language);
+            // The other server may have read the entries before the one that asked for this run.
+            case Result.Ok<SourceError, PackPublication>(PackPublication.Busy _) -> accept(language);
+            default -> failures.remove(language);
+        }
+    }
+
+    /** One retry waits for a language at a time, however many of its runs fail. */
+    private void retry(String language) {
+        int failed = failures.merge(language, 1, Integer::sum);
+        if (retrying.add(language)) {
+            later.accept(delay(failed), () -> {
+                retrying.remove(language);
+                accept(language);
+            });
+        }
+    }
+
+    private static Duration delay(int failed) {
+        Duration doubled = FIRST_DELAY.multipliedBy(1L << Math.min(failed - 1, DOUBLINGS));
+        return doubled.compareTo(LONGEST_DELAY) < 0 ? doubled : LONGEST_DELAY;
     }
 
     private static void log(String language, Result<SourceError, PackPublication> result) {

@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -18,9 +19,9 @@ import werger.ports.Result;
 import werger.ports.SourceError;
 
 /**
- * Brings confirmed pack entries into eDeng through one pull request per language. Each run starts from the file on the
- * default branch, so a merged pull request settles its entries and the next run proposes only what has changed. A file
- * that holds anything Werger did not write is left alone.
+ * Brings confirmed pack entries into eDeng through one pull request per language. Each run first settles the entries
+ * against the file on the default branch, then proposes the pack if it differs from that file. A file that holds
+ * anything Werger did not write is not changed, and Werger closes its open pull request for it.
  */
 public class PackPublisher {
     // The code becomes part of a path and of a branch name.
@@ -46,60 +47,66 @@ public class PackPublisher {
         if (!LANGUAGE.matcher(language).matches()) {
             return Result.err(new SourceError.Rejected("a language code is three lowercase letters"));
         }
-        return lock.holding(language, () -> publishLocked(language))
+        return lock.holding(language, held -> publishLocked(language, held))
                 .orElseGet(() -> Result.ok(new PackPublication.Busy()));
     }
 
-    private Result<SourceError, PackPublication> publishLocked(String language) {
+    private Result<SourceError, PackPublication> publishLocked(String language, BooleanSupplier held) {
         return target.current(language)
-                .<Result<SourceError, PackPublication>>fold(Result::err, current -> publishOnto(language, current));
+                .<Result<SourceError, PackPublication>>fold(
+                        Result::err, current -> publishOnto(language, current, held));
     }
 
-    private Result<SourceError, PackPublication> publishOnto(String language, PackTarget.Snapshot snapshot) {
+    private Result<SourceError, PackPublication> publishOnto(
+            String language, PackTarget.Snapshot snapshot, BooleanSupplier held) {
         List<PackRow> rows = entries.packRows(language);
         Optional<ExistingPack> existing =
                 snapshot.content().flatMap(text -> ExistingPack.read(text, language, entriesOf(rows)));
         if (snapshot.content().isPresent() && existing.isEmpty()) {
-            return nothingToPropose(language, new PackPublication.Foreign(snapshot.path()));
+            return nothingToPropose(language, new PackPublication.Foreign(snapshot.path()), held);
         }
-        existing.ifPresent(pack -> settle(rows, pack));
-        return proposeChanges(language, snapshot, existing);
+        existing.ifPresent(pack -> settle(language, rows, pack));
+        return proposeChanges(language, snapshot, existing, held);
     }
 
-    private void settle(List<PackRow> rows, ExistingPack pack) {
-        // Newest first: an entry has not landed when the change that replaced it has.
-        transactions.executeWithoutResult(status -> rows.reversed().stream()
-                .filter(row -> PackRows.mayHaveLanded(row) && pack.holds(row.entry()))
-                .forEach(entries::settle));
+    private void settle(String language, List<PackRow> read, ExistingPack pack) {
+        transactions.executeWithoutResult(
+                status -> PackSettlement.changes(read, entries.lockRows(language), pack::holds)
+                        .forEach(entries::store));
     }
 
     private Result<SourceError, PackPublication> proposeChanges(
-            String language, PackTarget.Snapshot snapshot, Optional<ExistingPack> existing) {
+            String language, PackTarget.Snapshot snapshot, Optional<ExistingPack> existing, BooleanSupplier held) {
         List<PackRow> inPack = PackRows.inPack(entries.packRows(language));
         List<PackEntry> kept = PackFile.kept(entriesOf(inPack));
         if (!PackFile.hasRule(kept)) {
-            return nothingToPropose(language, new PackPublication.NoSpelling());
+            return nothingToPropose(language, new PackPublication.NoSpelling(), held);
         }
         boolean unchanged = existing.map(
                         pack -> PackFile.render(language, kept, pack.header()).equals(pack.text()))
                 .orElse(false);
         if (unchanged) {
-            return nothingToPropose(language, new PackPublication.UpToDate());
+            return nothingToPropose(language, new PackPublication.UpToDate(), held);
         }
-        Set<PackEntry> held = Set.copyOf(kept);
+        Set<PackEntry> rendered = Set.copyOf(kept);
         List<PackRow> rows =
-                inPack.stream().filter(row -> held.contains(row.entry())).toList();
-        return propose(language, snapshot, existing, rows);
+                inPack.stream().filter(row -> rendered.contains(row.entry())).toList();
+        return propose(language, snapshot, existing, rows, held);
     }
 
-    /** Closes an open pull request: its content is out of date, or would overwrite what Werger did not write. */
-    private Result<SourceError, PackPublication> nothingToPropose(String language, PackPublication outcome) {
-        return target.withdraw(language)
+    /** Closes the open pull request, if any: this run proposes nothing, so its content no longer stands. */
+    private Result<SourceError, PackPublication> nothingToPropose(
+            String language, PackPublication outcome, BooleanSupplier held) {
+        return target.withdraw(language, held)
                 .<Result<SourceError, PackPublication>>fold(Result::err, _ -> Result.ok(outcome));
     }
 
     private Result<SourceError, PackPublication> propose(
-            String language, PackTarget.Snapshot snapshot, Optional<ExistingPack> existing, List<PackRow> rows) {
+            String language,
+            PackTarget.Snapshot snapshot,
+            Optional<ExistingPack> existing,
+            List<PackRow> rows,
+            BooleanSupplier held) {
         List<Contributor> people = contributorsOf(language, rows);
         String content = PackFile.render(language, entriesOf(rows), header(existing, people));
         String description = PackDescription.of(rows, people, borrowedVoice(language, snapshot));
@@ -107,7 +114,7 @@ public class PackPublisher {
                 .filter(row -> !row.state().landed())
                 .map(row -> row.entry().id())
                 .toList();
-        return target.propose(language, snapshot, content, description)
+        return target.propose(language, snapshot, content, description, held)
                 .<Result<SourceError, PackPublication>>fold(
                         Result::err, pullRequest -> Result.ok(new PackPublication.Proposed(pullRequest, waiting)));
     }

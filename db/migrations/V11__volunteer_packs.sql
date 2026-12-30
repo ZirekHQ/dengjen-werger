@@ -45,7 +45,7 @@ CREATE TABLE pack_entries (
   superseded_from pack_entry_status,
   -- The landed entry this row stands in for.
   replaces_landed UUID REFERENCES pack_entries(id),
-  -- The entry this row replaced. It leads to the successors of an entry that a merge landed before a run saw it.
+  -- The entry this row was saved to replace. Settling follows these links through every change of an entry.
   supersedes UUID REFERENCES pack_entries(id),
   -- A rejection that reopens a marked entry starts a new round.
   review_round INTEGER NOT NULL DEFAULT 1,
@@ -76,8 +76,6 @@ CREATE TABLE pack_entries (
 
 CREATE UNIQUE INDEX pack_entries_live_key ON pack_entries (language_code, kind, key)
   WHERE status NOT IN ('rejected', 'superseded');
-
-CREATE INDEX pack_entries_supersedes ON pack_entries (supersedes);
 
 CREATE TABLE pack_entry_reviews (
   entry_id UUID NOT NULL REFERENCES pack_entries(id),

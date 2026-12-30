@@ -355,10 +355,38 @@ class PackEntryServiceTest {
                 List.of("a"));
     }
 
+    private static PackEntry said(List<String> sounds, List<String> exampleSaid) {
+        return new PackEntry.Spelling(
+                UUID.randomUUID(),
+                "kmr",
+                UUID.randomUUID(),
+                Instant.EPOCH,
+                Optional.empty(),
+                "a",
+                sounds,
+                "word",
+                exampleSaid);
+    }
+
+    private static PackEntry symbol(String symbol) {
+        return new PackEntry.Sound(
+                UUID.randomUUID(),
+                "kmr",
+                UUID.randomUUID(),
+                Instant.EPOCH,
+                Optional.empty(),
+                symbol,
+                SoundClass.VOWEL,
+                "word");
+    }
+
     private static final List<PackEntry> HOLDING_AN_ADDRESS = List.of(
             spellingWith("me@example.org", "word"),
             spellingWith("a", "ask me@example.org now"),
-            soundWith("(me@example.org)"));
+            soundWith("(me@example.org)"),
+            symbol("me@example.org"),
+            said(List.of("me", "@", "example.org"), List.of("a")),
+            said(List.of("a"), List.of("me@example.org")));
 
     @Test
     void a_new_entry_with_an_email_address_is_refused() {
@@ -382,6 +410,11 @@ class PackEntryServiceTest {
     void an_at_sign_that_makes_no_address_is_accepted() {
         assertThat(service.save(SPEAKER, spellingWith("@", "look @ this@"))).isInstanceOf(Result.Ok.class);
         assertThat(service.save(SPEAKER, soundWith("@name"))).isInstanceOf(Result.Ok.class);
+    }
+
+    @Test
+    void an_at_sign_used_as_a_letter_is_accepted() {
+        assertThat(service.save(SPEAKER, spellingWith("tod@s", "a@b."))).isInstanceOf(Result.Ok.class);
     }
 
     private PackEntry replaced(PackEntry old, String letters) {

@@ -13,7 +13,7 @@ final class PackSource {
     private static final String FALLBACK = "Knowledge of volunteers on Werger";
     private static final Pattern SEPARATOR = Pattern.compile("; ");
     private static final Pattern ESCAPE = Pattern.compile("\\\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|(.))");
-    // eDeng's audit refuses a source that starts as a placeholder, and any file that holds the second form.
+    // eDeng's audit refuses a source that starts with "replace", and any file that holds PLACEHOLDER.
     private static final Pattern BEFORE_FIRST_WORD = Pattern.compile("^[^\\p{IsAlphabetic}\\p{N}]+");
     private static final Pattern PLACEHOLDER_START =
             Pattern.compile("^(REPLACE|(?i:replace)(?![\\p{IsAlphabetic}\\p{N}]))");

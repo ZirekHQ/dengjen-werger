@@ -47,7 +47,6 @@ record ExistingPack(String text, PackFile.Header header) {
                 .equals(text);
     }
 
-    /** Whether the file names this entry. */
     boolean holds(PackEntry entry) {
         return switch (entry) {
             case PackEntry.Sound sound -> listed(sound.soundClass(), PackFile.quoted(sound.symbol()));

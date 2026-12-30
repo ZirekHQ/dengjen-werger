@@ -2,6 +2,7 @@ package werger.adapters.github;
 
 import java.net.URI;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import werger.ports.PackTarget;
 import werger.ports.Result;
 import werger.ports.SourceError;
@@ -38,9 +39,12 @@ public class GitHubPackTarget implements PackTarget {
     }
 
     @Override
-    public Result<SourceError, Void> withdraw(String language) {
+    public Result<SourceError, Void> withdraw(String language, BooleanSupplier held) {
         return GitHubProposal.attempt(() -> {
-            github.openPull(branch(language)).ifPresent(pull -> github.closePull(pull.number()));
+            github.openPull(branch(language)).ifPresent(pull -> {
+                GitHubProposal.require(held);
+                github.closePull(pull.number());
+            });
             return null;
         });
     }
@@ -50,11 +54,13 @@ public class GitHubPackTarget implements PackTarget {
     }
 
     @Override
-    public Result<SourceError, URI> propose(String language, Snapshot snapshot, String content, String description) {
+    public Result<SourceError, URI> propose(
+            String language, Snapshot snapshot, String content, String description, BooleanSupplier held) {
         GitHubProposal proposal = new GitHubProposal(
                 branch(language),
                 snapshot.path(),
                 "feat(pack): update the " + language + " pack from Werger volunteers");
-        return GitHubProposal.attempt(() -> proposal.send(github, base, snapshot.revision(), content, description));
+        return GitHubProposal.attempt(
+                () -> proposal.send(github, base, snapshot.revision(), content, description, held));
     }
 }

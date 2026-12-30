@@ -1,0 +1,251 @@
+package werger.service;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import werger.domain.PackEntry;
+import werger.domain.PackEntryStatus;
+import werger.domain.PackRow;
+import werger.domain.ReviewState;
+
+/**
+ * Decides from the file on the default branch which entries are in the pack. For each key the file holds, the entry it
+ * names is the only landed one. That entry stands in the pack until a later change of it is confirmed, and is live
+ * again when every later change is rejected or withdrawn.
+ */
+final class PackSettlement {
+    private final Map<UUID, PackRow> read;
+    private final Map<UUID, PackRow> now;
+    private final Map<UUID, PackRow> next;
+    private final Set<UUID> replaced;
+    private final Predicate<PackEntry> held;
+
+    private PackSettlement(List<PackRow> read, List<PackRow> now, Predicate<PackEntry> held) {
+        this.read = byId(read);
+        this.now = byId(now);
+        this.next = byId(now);
+        this.replaced = now.stream().flatMap(row -> row.supersedes().stream()).collect(Collectors.toSet());
+        this.held = held;
+    }
+
+    /**
+     * The rows to store, those that stop being live first. {@code read} are the rows as they were when the run began,
+     * {@code now} the same rows locked for this change, and {@code held} says whether the file names an entry. An entry
+     * whose status, mark or round differs between the two is left for a later run, with all that hangs on it.
+     */
+    static List<PackRow> changes(List<PackRow> read, List<PackRow> now, Predicate<PackEntry> held) {
+        PackSettlement settlement = new PackSettlement(read, now, held);
+        List<PackRow> winners = settlement.winners();
+        Set<UUID> ids = winners.stream().map(PackSettlement::id).collect(Collectors.toSet());
+        winners.forEach(winner -> settlement.land(winner, ids));
+        settlement.dropDead();
+        return settlement.changed();
+    }
+
+    private static Map<UUID, PackRow> byId(List<PackRow> rows) {
+        Map<UUID, PackRow> map = new LinkedHashMap<>();
+        rows.forEach(row -> map.put(id(row), row));
+        return map;
+    }
+
+    private static UUID id(PackRow row) {
+        return row.entry().id();
+    }
+
+    /** One entry for each key the file holds: a live one first, then the one submitted last. */
+    private List<PackRow> winners() {
+        Comparator<PackRow> preference = Comparator.<PackRow, Boolean>comparing(PackSettlement::live)
+                .thenComparing(row -> row.entry().submittedAt())
+                .thenComparing(PackSettlement::id);
+        return List.copyOf(now.values().stream()
+                .filter(row -> mayBeInFile(row) && held.test(row.entry()))
+                .collect(Collectors.toMap(
+                        row -> PackRows.Key.of(row.entry()),
+                        row -> row,
+                        (a, b) -> preference.compare(a, b) >= 0 ? a : b,
+                        LinkedHashMap::new))
+                .values());
+    }
+
+    /**
+     * Whether Werger can have written this entry into a file that has merged: it has landed, or was confirmed at some
+     * time. An entry withdrawn before it was seen to land stays out.
+     */
+    private boolean mayBeInFile(PackRow row) {
+        if (row.state().landed()) {
+            return true;
+        }
+        boolean withdrawn = row.state().status() == PackEntryStatus.SUPERSEDED && !replaced.contains(id(row));
+        PackEntryStatus status = row.supersededFrom().orElse(row.state().status());
+        boolean reopened = row.state().round() > 1
+                && (status == PackEntryStatus.PENDING_REVIEW || status == PackEntryStatus.REJECTED);
+        return !withdrawn && (PackRows.confirmed(status) || reopened);
+    }
+
+    private void land(PackRow winner, Set<UUID> winners) {
+        Set<UUID> ancestors = ancestors(winner);
+        List<PackRow> gone = now.values().stream()
+                .filter(row -> !winners.contains(id(row)))
+                .filter(row -> displaced(row, winner, ancestors.contains(id(row))))
+                .toList();
+        if (stale(winner) || gone.stream().anyMatch(this::stale)) {
+            return;
+        }
+        next.put(id(winner), landed(next.get(id(winner))));
+        gone.forEach(row -> next.put(id(row), outOfPack(next.get(id(row)), ancestors.contains(id(row)))));
+        gone.forEach(row -> repoint(row, ancestors.contains(id(row)) ? Optional.of(id(winner)) : Optional.empty()));
+        if (next.get(id(winner)).state().status() == PackEntryStatus.SUPERSEDED) {
+            standIn(winner, ancestors);
+        }
+    }
+
+    /** A landed entry of the winner's key, or one the winner replaced that is landed or was restored meanwhile. */
+    private static boolean displaced(PackRow row, PackRow winner, boolean ancestor) {
+        boolean sameKey = PackRows.Key.of(row.entry()).equals(PackRows.Key.of(winner.entry()));
+        return row.state().landed() ? sameKey || ancestor : ancestor && live(row);
+    }
+
+    private Set<UUID> ancestors(PackRow row) {
+        return Stream.iterate(
+                        row.supersedes(),
+                        Optional::isPresent,
+                        id -> Optional.ofNullable(now.get(id.orElseThrow())).flatMap(PackRow::supersedes))
+                .map(Optional::orElseThrow)
+                .collect(Collectors.toSet());
+    }
+
+    private UUID root(PackRow row) {
+        return row.supersedes()
+                .map(now::get)
+                .filter(Objects::nonNull)
+                .map(this::root)
+                .orElseGet(() -> id(row));
+    }
+
+    /** The newest open change stands in for a superseded winner; without one the winner is live again. */
+    private void standIn(PackRow winner, Set<UUID> ancestors) {
+        UUID root = root(winner);
+        Optional<PackRow> open = next.values().stream()
+                .filter(row -> live(row) && !id(row).equals(id(winner)) && !ancestors.contains(id(row)))
+                .filter(row -> root(row).equals(root))
+                .max(Comparator.comparing((PackRow row) -> row.entry().submittedAt()));
+        if (open.isPresent()) {
+            pointAt(open.get(), Optional.of(id(winner)));
+        } else if (next.values().stream().noneMatch(row -> live(row) && sameStoredKey(row, winner))) {
+            next.put(id(winner), restored(next.get(id(winner))));
+        }
+    }
+
+    // The database allows one live entry per kind and key, and it compares the key as typed.
+    private static boolean sameStoredKey(PackRow one, PackRow other) {
+        return switch (one.entry()) {
+            case PackEntry.Sound s ->
+                other.entry() instanceof PackEntry.Sound o && s.symbol().equals(o.symbol());
+            case PackEntry.Spelling s ->
+                other.entry() instanceof PackEntry.Spelling o && s.letters().equals(o.letters());
+        };
+    }
+
+    /** A dead entry the file no longer holds has left the pack. */
+    private void dropDead() {
+        next.values().stream()
+                .filter(row -> row.state().landed() && dead(row) && !held.test(row.entry()) && !stale(now.get(id(row))))
+                .toList()
+                .forEach(row -> next.put(id(row), with(row, row.state(), false, row.supersededFrom())));
+    }
+
+    private boolean stale(PackRow row) {
+        PackRow before = read.get(id(row));
+        return before != null
+                && (before.state().status() != row.state().status()
+                        || before.state().oneSpeaker() != row.state().oneSpeaker()
+                        || before.state().round() != row.state().round());
+    }
+
+    private void repoint(PackRow gone, Optional<UUID> to) {
+        next.values().stream()
+                .filter(row -> row.replaces().equals(Optional.of(id(gone))))
+                .toList()
+                .forEach(row -> pointAt(row, to.filter(winner -> !winner.equals(id(row)))));
+    }
+
+    private void pointAt(PackRow row, Optional<UUID> landed) {
+        PackRow current = next.get(id(row));
+        next.put(
+                id(row),
+                new PackRow(current.entry(), current.state(), landed, current.supersedes(), current.supersededFrom()));
+    }
+
+    private static PackRow landed(PackRow row) {
+        PackEntryStatus status = row.state().status();
+        PackRow in = new PackRow(row.entry(), row.state(), Optional.empty(), row.supersedes(), row.supersededFrom());
+        return status == PackEntryStatus.SUPERSEDED
+                ? with(in, row.state(), true, row.supersededFrom().map(PackSettlement::asLanded))
+                : with(in, at(row.state(), asLanded(status)), true, Optional.empty());
+    }
+
+    private static PackRow outOfPack(PackRow row, boolean ancestor) {
+        ReviewState state = row.state();
+        if (state.status() == PackEntryStatus.SUPERSEDED) {
+            return with(row, state, false, row.supersededFrom().map(status -> asUnlanded(status, state)));
+        }
+        PackEntryStatus kept = asUnlanded(state.status(), state);
+        return ancestor && live(row)
+                ? with(row, at(state, PackEntryStatus.SUPERSEDED), false, Optional.of(kept))
+                : with(row, at(state, kept), false, Optional.empty());
+    }
+
+    private static PackRow restored(PackRow row) {
+        PackEntryStatus status = row.supersededFrom().orElseThrow();
+        return with(row, at(row.state(), status), true, Optional.empty());
+    }
+
+    private static PackEntryStatus asLanded(PackEntryStatus status) {
+        return PackRows.confirmed(status) ? PackEntryStatus.LANDED : status;
+    }
+
+    private static PackEntryStatus asUnlanded(PackEntryStatus status, ReviewState state) {
+        if (status != PackEntryStatus.LANDED) {
+            return status;
+        }
+        return state.oneSpeaker() ? PackEntryStatus.ONE_SPEAKER : PackEntryStatus.APPROVED;
+    }
+
+    private static ReviewState at(ReviewState state, PackEntryStatus status) {
+        return new ReviewState(status, state.overriddenBy(), state.round(), state.landed());
+    }
+
+    private static PackRow with(
+            PackRow row, ReviewState state, boolean landed, Optional<PackEntryStatus> supersededFrom) {
+        ReviewState next = new ReviewState(state.status(), state.overriddenBy(), state.round(), landed);
+        return new PackRow(row.entry(), next, row.replaces(), row.supersedes(), supersededFrom);
+    }
+
+    private static boolean live(PackRow row) {
+        return switch (row.state().status()) {
+            case PENDING_REVIEW, APPROVED, ONE_SPEAKER, LANDED -> true;
+            case REJECTED, SUPERSEDED -> false;
+        };
+    }
+
+    private static boolean dead(PackRow row) {
+        return row.supersededFrom().orElse(row.state().status()) == PackEntryStatus.REJECTED;
+    }
+
+    private List<PackRow> changed() {
+        List<PackRow> changed = new ArrayList<>(next.values().stream()
+                .filter(row -> !row.equals(now.get(id(row))))
+                .toList());
+        changed.sort(Comparator.comparing(PackSettlement::live));
+        return List.copyOf(changed);
+    }
+}

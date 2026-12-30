@@ -140,7 +140,7 @@ public class AppWiring {
      * @param entries the entry repository
      * @param transactions transactions over the pool
      * @param clock the wall clock
-     * @param packPublishing hears the language of each confirmed entry
+     * @param packPublishing hears the language of each change to an entry that can alter its pack
      * @return the service
      */
     @Bean
@@ -183,7 +183,7 @@ public class AppWiring {
     }
 
     /**
-     * Asks on start for the runs that an error or a shutdown lost.
+     * Asks on start for a run of each language with entries, because a shutdown drops the runs that were waiting.
      *
      * @param entries the stored entries
      * @param packPublishing what takes the language to publish
@@ -191,7 +191,11 @@ public class AppWiring {
      */
     @Bean
     ApplicationRunner packCatchUp(PackEntryRepo entries, Consumer<String> packPublishing) {
-        return _ -> PackPublishing.catchUp(entries::languagesWithEntries, packPublishing);
+        return _ -> {
+            if (packPublishing instanceof PackPublishing publishing) {
+                publishing.catchUp(entries::languagesWithEntries);
+            }
+        };
     }
 
     /**

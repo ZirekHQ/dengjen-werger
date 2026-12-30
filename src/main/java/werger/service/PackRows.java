@@ -16,7 +16,7 @@ import werger.domain.PackRow;
 /** Which stored entries belong in a language's pack, and which of them a file settles. */
 final class PackRows {
     /** What two entries of a pack cannot share. eDeng lowercases the letters of a rule. */
-    private record Key(boolean sound, String text) {
+    record Key(boolean sound, String text) {
         static Key of(PackEntry entry) {
             return switch (entry) {
                 case PackEntry.Sound s -> new Key(true, s.symbol());
@@ -59,21 +59,10 @@ final class PackRows {
         return confirmed(row.state().status());
     }
 
-    private static boolean confirmed(PackEntryStatus status) {
+    static boolean confirmed(PackEntryStatus status) {
         return switch (status) {
             case APPROVED, ONE_SPEAKER, LANDED -> true;
             case PENDING_REVIEW, REJECTED, SUPERSEDED -> false;
         };
-    }
-
-    /**
-     * Not landed, yet confirmed at some time, so a file that names it shows that it has landed. A replaced entry counts
-     * by the status it had then.
-     */
-    static boolean mayHaveLanded(PackRow row) {
-        PackEntryStatus status = row.supersededFrom().orElse(row.state().status());
-        boolean reopened =
-                status == PackEntryStatus.PENDING_REVIEW && row.state().round() > 1;
-        return !row.state().landed() && (confirmed(status) || reopened);
     }
 }

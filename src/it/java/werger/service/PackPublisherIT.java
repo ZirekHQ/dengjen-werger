@@ -25,6 +25,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,6 +49,7 @@ import werger.domain.Role;
 import werger.domain.SoundClass;
 import werger.domain.User;
 import werger.domain.UserStatus;
+import werger.ports.PackLock;
 import werger.ports.PackTarget;
 import werger.ports.Result;
 import werger.ports.SourceError;
@@ -69,14 +71,18 @@ class PackPublisherIT {
         }
 
         @Override
-        public Result<SourceError, URI> propose(String language, Snapshot base, String file, String description) {
+        public Result<SourceError, URI> propose(
+                String language, Snapshot base, String file, String description, BooleanSupplier held) {
             onPropose.run();
+            if (!held.getAsBoolean()) {
+                return Result.err(new SourceError.Transient("the lock is gone"));
+            }
             proposed.add(file);
             return Result.ok(PULL);
         }
 
         @Override
-        public Result<SourceError, Void> withdraw(String language) {
+        public Result<SourceError, Void> withdraw(String language, BooleanSupplier held) {
             return Result.ok(null);
         }
 
@@ -203,8 +209,16 @@ class PackPublisherIT {
                 .orElseThrow();
     }
 
-    private boolean settle(PackRow row) {
-        return Boolean.TRUE.equals(fixture.transactions().execute(status -> entries.settle(row)));
+    /** Settles as a run does that read {@code read} and then finds a file naming that entry alone. */
+    private boolean settle(PackRow read) {
+        return Boolean.TRUE.equals(fixture.transactions().execute(status -> {
+            List<PackRow> changes = PackSettlement.changes(
+                    List.of(read),
+                    entries.lockRows(language),
+                    entry -> entry.id().equals(read.entry().id()));
+            changes.forEach(entries::store);
+            return !changes.isEmpty();
+        }));
     }
 
     private Result<SourceError, PackPublication> publish() {
@@ -446,6 +460,72 @@ class PackPublisherIT {
         }
     }
 
+    private void terminateTheLockHolder() {
+        Integer ended = fixture.jdbc().queryForObject("""
+                        select count(*) from (
+                            select pg_terminate_backend(pid, 5000) from pg_locks
+                            where locktype = 'advisory' and granted
+                              and database = (select oid from pg_database where datname = current_database())
+                        ) ended
+                        """, Integer.class);
+        assertThat(ended).isEqualTo(1);
+    }
+
+    private PackLock lock() {
+        return new AdvisoryPackLock(fixture.pool(), Duration.ofSeconds(10));
+    }
+
+    @Test
+    void a_run_that_lost_its_lock_to_another_writes_nothing_more() {
+        approvedVowel("a");
+        StubTarget other = new StubTarget();
+        AtomicReference<Object> second = new AtomicReference<>();
+        target.onCurrent = () -> {
+            terminateTheLockHolder();
+            second.set(publisher(other, Duration.ofSeconds(10)).publish(language));
+        };
+
+        Result<SourceError, PackPublication> first = publisher.publish(language);
+
+        assertThat(first).isInstanceOf(Result.Err.class);
+        assertThat(target.proposed).isEmpty();
+        assertThat(other.proposed).hasSize(1);
+        assertThat(second.get()).isInstanceOf(Result.Ok.class);
+    }
+
+    @Test
+    void a_lost_lock_does_not_hide_what_the_work_answered() {
+        assertThat(lock().holding(language, held -> {
+                    terminateTheLockHolder();
+                    return held.getAsBoolean();
+                }))
+                .contains(false);
+    }
+
+    @Test
+    void a_lost_lock_does_not_hide_why_the_work_failed() {
+        assertThatThrownBy(() -> lock().holding(language, held -> {
+                    terminateTheLockHolder();
+                    throw new IllegalStateException("the work failed");
+                }))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("the work failed");
+    }
+
+    @Test
+    void the_lock_is_kept_on_a_server_that_ends_idle_transactions() {
+        try (HikariDataSource strict =
+                Db.lazyPooled(DbConfig.fromEnv(name -> Optional.ofNullable(System.getenv(name))))) {
+            strict.setConnectionInitSql("set idle_in_transaction_session_timeout = '200ms'");
+
+            assertThat(new AdvisoryPackLock(strict, Duration.ofSeconds(1)).holding(language, held -> {
+                        fixture.jdbc().execute("select pg_sleep(0.6)");
+                        return held.getAsBoolean();
+                    }))
+                    .contains(true);
+        }
+    }
+
     @Test
     void a_row_that_changed_since_it_was_read_is_not_settled() {
         PackEntry a = approvedVowel("a");
@@ -510,6 +590,7 @@ class PackPublisherIT {
         assertThat(settle(row(old))).isTrue();
         assertThat(entries.supersede(old.id())).isTrue();
         PackEntry standIn = approvedVowel("e");
+        entries.recordReplacement(standIn.id(), old.id());
         entries.standFor(standIn.id(), old.id());
 
         assertThat(settle(row(standIn))).isTrue();
@@ -525,10 +606,11 @@ class PackPublisherIT {
         assertThat(settle(row(old))).isTrue();
         assertThat(entries.supersede(old.id())).isTrue();
         PackEntry standIn = approvedVowel("e");
+        entries.recordReplacement(standIn.id(), old.id());
         entries.standFor(standIn.id(), old.id());
 
         fixture.transactions().executeWithoutResult(status -> {
-            entries.settle(row(standIn));
+            settle(row(standIn));
             status.setRollbackOnly();
         });
 
@@ -582,6 +664,198 @@ class PackPublisherIT {
             assertThat(won.second()).isInstanceOf(Result.Ok.class);
             assertLandedAgain(a);
         }
+    }
+
+    private PackEntry spellingDraft(String letters, String sound) {
+        return new PackEntry.Spelling(
+                UUID.randomUUID(),
+                language,
+                submitter,
+                Instant.now(),
+                Optional.empty(),
+                letters,
+                List.of(sound),
+                "o" + letters,
+                List.of(sound));
+    }
+
+    private PackEntry replaced(User by, PackEntry old, PackEntry draft) {
+        return service.replace(by, old.id(), draft).fold(error -> null, entry -> entry);
+    }
+
+    private PackEntry confirmed(PackEntry entry) {
+        User maintainer = account(fixture.newUser(), Role.MAINTAINER);
+        assertThat(service.override(maintainer, entry.id())).isInstanceOf(Result.Ok.class);
+        return entry;
+    }
+
+    private void reject(PackEntry entry) {
+        UUID reviewer = fixture.newUser();
+        entries.addSpeaker(language, reviewer);
+        assertThat(service.review(
+                        account(reviewer, Role.CONTRIBUTOR), entry.id(), ReviewVerdict.REJECTED, Optional.empty()))
+                .isInstanceOf(Result.Ok.class);
+    }
+
+    private void mergePack() {
+        publish();
+        target.merge();
+    }
+
+    /** The vowels a and e, and the spelling "x" for m, in the pack and settled. */
+    private PackEntry landedSpelling(User author) {
+        confirmed(vowel("a"));
+        confirmed(vowel("e"));
+        PackEntry x = confirmed(service.save(author, spellingDraft("x", "m")).fold(error -> null, entry -> entry));
+        mergePack();
+        publish();
+        assertThat(state(x).landed()).isTrue();
+        return x;
+    }
+
+    private void assertOnlyLanded(PackEntry inPack, PackEntry... gone) {
+        assertThat(state(inPack).landed()).isTrue();
+        for (PackEntry entry : gone) {
+            assertThat(state(entry).landed()).isFalse();
+        }
+    }
+
+    private void assertNothingOld() {
+        assertThat(publish()).isEqualTo(Result.ok(new PackPublication.UpToDate()));
+    }
+
+    @Test
+    void a_merged_change_that_was_changed_again_is_the_landed_entry() {
+        User author = author();
+        PackEntry a = landedSpelling(author);
+        PackEntry b = confirmed(replaced(author, a, spellingDraft("x", "a")));
+        mergePack();
+        PackEntry c = replaced(author, b, spellingDraft("x", "e"));
+
+        assertNothingOld();
+
+        assertOnlyLanded(b, a, c);
+        assertThat(row(c).replaces()).contains(b.id());
+        assertThat(service.withdraw(author, c.id())).isInstanceOf(Result.Ok.class);
+        assertLandedAgain(b);
+        assertNothingOld();
+    }
+
+    @Test
+    void a_merged_change_whose_change_was_rejected_before_a_run_replaces_the_restored_entry() {
+        User author = author();
+        PackEntry a = landedSpelling(author);
+        PackEntry b = confirmed(replaced(author, a, spellingDraft("x", "a")));
+        mergePack();
+        PackEntry c = replaced(author, b, spellingDraft("x", "e"));
+        reject(c);
+
+        assertNothingOld();
+
+        assertOnlyLanded(b, a, c);
+        assertLandedAgain(b);
+        assertThat(state(a).status()).isEqualTo(PackEntryStatus.SUPERSEDED);
+    }
+
+    @Test
+    void a_merged_change_of_the_letters_takes_the_restored_entry_out() {
+        User author = author();
+        PackEntry a = landedSpelling(author);
+        PackEntry b = confirmed(replaced(author, a, spellingDraft("y", "a")));
+        mergePack();
+        PackEntry c = replaced(author, b, spellingDraft("z", "e"));
+        reject(c);
+
+        assertNothingOld();
+
+        assertOnlyLanded(b, a, c);
+        assertLandedAgain(b);
+        assertThat(state(a).status()).isEqualTo(PackEntryStatus.SUPERSEDED);
+    }
+
+    @Test
+    void in_a_chain_the_merged_change_stays_until_a_later_one_is_confirmed() {
+        User author = author();
+        PackEntry a = landedSpelling(author);
+        PackEntry b = confirmed(replaced(author, a, spellingDraft("x", "a")));
+        mergePack();
+        PackEntry c = confirmed(replaced(author, b, spellingDraft("x", "e")));
+        PackEntry d = replaced(author, c, spellingDraft("x", "m"));
+
+        assertNothingOld();
+
+        assertOnlyLanded(b, a, c, d);
+        assertThat(row(d).replaces()).contains(b.id());
+        reject(d);
+        assertLandedAgain(b);
+        assertNothingOld();
+    }
+
+    @Test
+    void a_merged_change_of_the_class_of_a_sound_is_the_landed_entry() {
+        User author = author();
+        PackEntry a = confirmed(vowel("i"));
+        mergePack();
+        publish();
+        PackEntry b = confirmed(replaced(
+                author,
+                a,
+                new PackEntry.Sound(
+                        UUID.randomUUID(),
+                        language,
+                        submitter,
+                        Instant.now(),
+                        Optional.empty(),
+                        "i",
+                        SoundClass.CONSONANT,
+                        "word")));
+        mergePack();
+        PackEntry c = replaced(author, b, draft("i"));
+        reject(c);
+
+        assertNothingOld();
+
+        assertOnlyLanded(b, a, c);
+    }
+
+    @Test
+    void an_entry_stays_out_once_its_successor_has_landed() {
+        User author = author();
+        PackEntry a = landedSpelling(author);
+        PackEntry b = confirmed(replaced(author, a, spellingDraft("y", "a")));
+        mergePack();
+        publish();
+
+        assertNothingOld();
+
+        assertOnlyLanded(b, a);
+    }
+
+    @Test
+    void a_rejection_after_the_rows_were_read_is_not_settled_in_that_run() {
+        User author = author();
+        landedSpelling(author);
+        PackEntry b = confirmed(service.save(author, spellingDraft("y", "a")).fold(error -> null, entry -> entry));
+        mergePack();
+        AtomicReference<Runnable> afterRead = new AtomicReference<>(() -> reject(b));
+        var reading = new PackEntryRepo(fixture.jdbc()) {
+            @Override
+            public List<PackRow> packRows(String code) {
+                List<PackRow> rows = super.packRows(code);
+                afterRead.getAndSet(() -> {}).run();
+                return rows;
+            }
+        };
+
+        new PackPublisher(
+                        reading,
+                        target,
+                        fixture.transactions(),
+                        new AdvisoryPackLock(fixture.pool(), Duration.ofSeconds(10)))
+                .publish(language);
+
+        assertThat(state(b).status()).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+        assertThat(state(b).landed()).isFalse();
     }
 
     private record Outcome<A, B>(A first, B second) {}

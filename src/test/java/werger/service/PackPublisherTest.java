@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -58,10 +59,16 @@ class PackPublisherTest {
         }
 
         @Override
-        public boolean settle(PackRow row) {
+        public List<PackRow> lockRows(String language) {
+            events.add("lock");
+            return List.copyOf(rows);
+        }
+
+        @Override
+        public void store(PackRow row) {
             settled.add(row.entry().id());
-            events.add("settle");
-            return true;
+            events.add("store");
+            rows.replaceAll(old -> old.entry().id().equals(row.entry().id()) ? row : old);
         }
     }
 
@@ -74,7 +81,7 @@ class PackPublisherTest {
         final List<String> withdrawn = new ArrayList<>();
 
         @Override
-        public Result<SourceError, Void> withdraw(String language) {
+        public Result<SourceError, Void> withdraw(String language, BooleanSupplier held) {
             withdrawn.add(language);
             return failure.<Result<SourceError, Void>>map(Result::err).orElseGet(() -> Result.ok(null));
         }
@@ -85,14 +92,15 @@ class PackPublisherTest {
         }
 
         @Override
-        public Result<SourceError, URI> propose(String language, Snapshot base, String file, String description) {
+        public Result<SourceError, URI> propose(
+                String language, Snapshot base, String file, String description, BooleanSupplier held) {
             proposed.add(file);
             descriptions.add(description);
             return failure.<Result<SourceError, URI>>map(Result::err).orElseGet(() -> Result.ok(PULL));
         }
     }
 
-    // The spelling without which a language has no pack. Its sound is a consonant no test uses.
+    // A sound and spelling that keep a pack renderable. packOf always adds them, so its packs name "m".
     private static final PackEntry BASE_SOUND = PackEntries.consonant("m");
     private static final PackEntry BASE_SPELLING = spelling("m", "m");
 
@@ -108,8 +116,10 @@ class PackPublisherTest {
     private PackEntry row(PackEntry entry, PackEntryStatus status, boolean landed, int round, Optional<UUID> replaces) {
         Optional<UUID> overrider =
                 status == PackEntryStatus.ONE_SPEAKER ? Optional.of(UUID.randomUUID()) : Optional.empty();
+        Optional<PackEntryStatus> from =
+                status == PackEntryStatus.SUPERSEDED ? Optional.of(PackEntryStatus.LANDED) : Optional.empty();
         entries.rows.add(
-                new PackRow(entry, new ReviewState(status, overrider, round, landed), replaces, Optional.empty()));
+                new PackRow(entry, new ReviewState(status, overrider, round, landed), replaces, replaces, from));
         return entry;
     }
 
@@ -117,6 +127,7 @@ class PackPublisherTest {
         entries.rows.add(new PackRow(
                 entry,
                 new ReviewState(PackEntryStatus.SUPERSEDED, Optional.empty(), 1, landed),
+                Optional.empty(),
                 Optional.empty(),
                 Optional.of(from)));
         return entry;
@@ -155,6 +166,7 @@ class PackPublisherTest {
                     entry,
                     new ReviewState(PackEntryStatus.APPROVED, Optional.empty(), 1, false),
                     Optional.empty(),
+                    Optional.empty(),
                     Optional.empty()));
         }
         new PackPublisher(held, written, NoTransactions.template(), new StubLock()).publish("zxx");
@@ -188,20 +200,6 @@ class PackPublisherTest {
     }
 
     @Test
-    void a_merged_entry_that_was_superseded_is_settled_newest_first() {
-        PackEntry a = vowel("a");
-        target.content = Optional.of(packOf(a));
-        base();
-        superseded(a, PackEntryStatus.APPROVED, false);
-        PackEntry b = superseded(vowel("a"), PackEntryStatus.APPROVED, false);
-        superseded(vowel("a"), PackEntryStatus.PENDING_REVIEW, false);
-
-        publish();
-
-        assertThat(entries.settled).containsExactly(b.id(), a.id());
-    }
-
-    @Test
     void settling_runs_in_one_transaction() {
         PackEntry a = vowel("a");
         target.content = Optional.of(packOf(a));
@@ -210,7 +208,7 @@ class PackPublisherTest {
 
         new PackPublisher(entries, target, NoTransactions.recording(entries.events), lock).publish("zxx");
 
-        assertThat(entries.events).containsExactly("begin", "settle", "commit");
+        assertThat(entries.events).containsExactly("begin", "lock", "store", "commit");
     }
 
     @Test

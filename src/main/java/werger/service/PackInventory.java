@@ -48,13 +48,17 @@ record PackInventory(List<String> vowels, List<String> consonants) {
                 && soundCount(spelling.exampleSaid(), all).isPresent();
     }
 
-    private static boolean holdsAddress(PackEntry.Spelling spelling) {
-        return Stream.of(
+    static boolean holdsAddress(PackEntry entry) {
+        Stream<String> texts = switch (entry) {
+            case PackEntry.Sound sound -> Stream.of(sound.symbol(), sound.exampleWord());
+            case PackEntry.Spelling spelling ->
+                Stream.of(
                         spelling.letters(),
                         String.join("", spelling.sounds()),
                         spelling.exampleWritten(),
-                        String.join("", spelling.exampleSaid()))
-                .anyMatch(Emails::in);
+                        String.join("", spelling.exampleSaid()));
+        };
+        return texts.anyMatch(Emails::in);
     }
 
     /**

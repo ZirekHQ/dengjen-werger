@@ -6,7 +6,8 @@ import java.util.regex.Pattern;
 final class Emails {
     static final String MASK = "[email removed]";
 
-    private static final Pattern ADDRESS = Pattern.compile("(?<![^\\s@])[^\\s@]++@[^\\s@]++");
+    // The domain needs a dot, since spellings also use @ as a letter.
+    private static final Pattern ADDRESS = Pattern.compile("(?<![^\\s@])[^\\s@]++@[^\\s@.]*+\\.[^\\s@]++");
 
     private Emails() {}
 

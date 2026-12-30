@@ -11,6 +11,8 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -53,6 +55,13 @@ class GitHubPackTargetTest {
     }
 
     private void expectProposal(String path, String content) {
+        expectCommit(path, content);
+        server.expect(requestTo(REPO + "git/refs"))
+                .andExpect(jsonPath("$.ref").value("refs/heads/" + BRANCH))
+                .andRespond(withStatus(HttpStatus.CREATED));
+    }
+
+    private void expectCommit(String path, String content) {
         server.expect(requestTo(REPO + "git/commits/main-sha"))
                 .andRespond(withSuccess(
                         "{\"sha\":\"main-sha\",\"tree\":{\"sha\":\"main-tree\"}}", MediaType.APPLICATION_JSON));
@@ -63,9 +72,6 @@ class GitHubPackTargetTest {
         server.expect(requestTo(REPO + "git/commits"))
                 .andExpect(jsonPath("$.message").value("feat(pack): update the zxx pack from Werger volunteers"))
                 .andRespond(withSuccess("{\"sha\":\"proposal-sha\"}", MediaType.APPLICATION_JSON));
-        server.expect(requestTo(REPO + "git/refs"))
-                .andExpect(jsonPath("$.ref").value("refs/heads/" + BRANCH))
-                .andRespond(withStatus(HttpStatus.CREATED));
     }
 
     private void expectOpenPulls(String json) {
@@ -118,8 +124,7 @@ class GitHubPackTargetTest {
                         "{\"number\":8,\"html_url\":\"https://github.com/ZirekHQ/eDeng/pull/8\"}",
                         MediaType.APPLICATION_JSON));
 
-        assertThat(target.propose(
-                        "zxx", new PackTarget.Snapshot(Optional.empty(), "main-sha", DRAFT), "pack", "the body"))
+        assertThat(propose(Optional.empty(), DRAFT, () -> true))
                 .isEqualTo(Result.ok(URI.create("https://github.com/ZirekHQ/eDeng/pull/8")));
         server.verify();
     }
@@ -137,8 +142,7 @@ class GitHubPackTargetTest {
                 .andExpect(method(HttpMethod.PATCH))
                 .andRespond(withSuccess());
 
-        assertThat(target.propose(
-                        "zxx", new PackTarget.Snapshot(Optional.of("old"), "main-sha", CRATE), "pack", "the body"))
+        assertThat(propose(Optional.of("old"), CRATE, () -> true))
                 .isEqualTo(Result.ok(URI.create("https://github.com/ZirekHQ/eDeng/pull/7")));
         server.verify();
     }
@@ -151,7 +155,7 @@ class GitHubPackTargetTest {
                 .andExpect(jsonPath("$.state").value("closed"))
                 .andRespond(withSuccess());
 
-        assertThat(target.withdraw("zxx")).isEqualTo(Result.ok(null));
+        assertThat(target.withdraw("zxx", () -> true)).isEqualTo(Result.ok(null));
         server.verify();
     }
 
@@ -159,7 +163,56 @@ class GitHubPackTargetTest {
     void withdrawing_without_an_open_pull_request_changes_nothing() {
         expectOpenPulls("[]");
 
-        assertThat(target.withdraw("zxx")).isEqualTo(Result.ok(null));
+        assertThat(target.withdraw("zxx", () -> true)).isEqualTo(Result.ok(null));
+        server.verify();
+    }
+
+    private Result<SourceError, URI> propose(Optional<String> current, String path, BooleanSupplier held) {
+        return target.propose("zxx", new PackTarget.Snapshot(current, "main-sha", path), "pack", "the body", held);
+    }
+
+    private static final Result<SourceError, URI> LOST =
+            Result.err(new SourceError.Transient("the publish lock was lost"));
+
+    @Test
+    void without_the_lock_the_branch_is_not_moved() {
+        expectOpenPulls("[]");
+        expectCommit(DRAFT, "pack");
+
+        assertThat(propose(Optional.empty(), DRAFT, () -> false)).isEqualTo(LOST);
+        server.verify();
+    }
+
+    @Test
+    void a_lock_lost_after_the_commit_opens_no_pull_request() {
+        expectOpenPulls("[]");
+        expectProposal(DRAFT, "pack");
+        AtomicInteger asked = new AtomicInteger();
+
+        assertThat(propose(Optional.empty(), DRAFT, () -> asked.incrementAndGet() == 1))
+                .isEqualTo(LOST);
+        server.verify();
+    }
+
+    @Test
+    void without_the_lock_the_open_pull_request_is_not_updated() {
+        expectOpenPulls(PULL);
+        server.expect(requestTo(REPO + "git/commits/old-proposal"))
+                .andRespond(withSuccess(
+                        "{\"sha\":\"old-proposal\",\"tree\":{\"sha\":\"t\"},\"parents\":[{\"sha\":\"main-sha\"}]}",
+                        MediaType.APPLICATION_JSON));
+        expectFile(CRATE, BRANCH, "pack");
+
+        assertThat(propose(Optional.of("old"), CRATE, () -> false)).isEqualTo(LOST);
+        server.verify();
+    }
+
+    @Test
+    void without_the_lock_the_open_pull_request_is_not_closed() {
+        expectOpenPulls(PULL);
+
+        assertThat(target.withdraw("zxx", () -> false))
+                .isEqualTo(Result.err(new SourceError.Transient("the publish lock was lost")));
         server.verify();
     }
 
