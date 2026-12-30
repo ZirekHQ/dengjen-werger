@@ -82,8 +82,8 @@ public class InviteService {
         return accounts.save(user.id(), new InviteError.AccountDeleted(), () -> redeem(user.id(), token));
     }
 
-    // An accept shares both account locks, its own and the sender's, so two accepts never wait on each other for an
-    // account. Only the link's own lock, taken after the caller's account, makes a second accept wait.
+    // The account locks are shared, the caller's and the sender's, so two accepts never wait on each other for an
+    // account. A second accept of the same link waits on the link's lock.
     private Result<InviteError, String> redeem(UUID user, String token) {
         if (!invites.lockActiveAccount(user)) {
             return Result.err(new InviteError.NotActive());

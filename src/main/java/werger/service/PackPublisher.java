@@ -102,7 +102,7 @@ public class PackPublisher {
                 && namesEverySource(pack.header(), contributorsOf(language, rows));
     }
 
-    /** Compares the parts of the source, so a hand-formatted line alone makes no pull request. */
+    /** True when the header's source already names every source of {@code people}, whatever its formatting. */
     private static boolean namesEverySource(PackFile.Header filed, List<Contributor> people) {
         return filed.withSource(sourcesOf(people)).equals(filed.withSource(List.of()));
     }
