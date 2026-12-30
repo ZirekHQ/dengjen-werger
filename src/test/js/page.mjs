@@ -1,8 +1,11 @@
 // Runs the page script in a node:vm context with a stubbed document, storage and fetch.
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { afterEach } from "node:test";
 import vm from "node:vm";
 
 const SOURCE = readFileSync(new URL("../../main/resources/static/app.js", import.meta.url), "utf8");
+const STORE = "werger.session";
 
 export const SUPABASE = "https://s.supabase.co";
 export const A = "11111111-1111-4111-8111-111111111111";
@@ -29,22 +32,36 @@ export const FIRST = suggestion("1", "av", "aw");
 
 const HIDDEN_AT_START = ["sign-in", "fix", "who", "review"];
 
-function fakeElement(id, log, find) {
+// The page catches a failed fetch, so only a hook can fail the test that made an unstubbed request.
+const unstubbed = [];
+afterEach(() => assert.deepEqual(unstubbed.splice(0), [], "requests without a route"));
+
+function textProperty(id, log) {
   let text = "";
-  let hidden = HIDDEN_AT_START.includes(id);
   return {
-    listeners: {},
-    value: "",
-    get textContent() { return text; },
-    set textContent(value) {
+    get: () => text,
+    set: (value) => {
       text = String(value);
       if (id === "status") log.push(`say:${text}`);
     },
-    get hidden() { return hidden; },
-    set hidden(value) {
+  };
+}
+
+function hiddenProperty(id, log) {
+  let hidden = HIDDEN_AT_START.includes(id);
+  return {
+    get: () => hidden,
+    set: (value) => {
       hidden = value;
       if (id === "sign-in" && !value) log.push("sign-in");
     },
+  };
+}
+
+function fakeElement(id, log, find) {
+  const element = {
+    listeners: {},
+    value: "",
     addEventListener(type, listener) { this.listeners[type] = listener; },
     setAttribute() {},
     focus() {},
@@ -52,6 +69,7 @@ function fakeElement(id, log, find) {
     closest: () => find(`${id}-parent`),
     play: async () => {},
   };
+  return Object.defineProperties(element, { textContent: textProperty(id, log), hidden: hiddenProperty(id, log) });
 }
 
 function fakeElements(log) {
@@ -73,32 +91,71 @@ const fakeDocument = (element, routes) => ({
 });
 
 function fakeStorage(initial) {
-  let saved = initial === null ? null : JSON.stringify(initial);
+  const items = new Map(initial === null ? [] : [[STORE, JSON.stringify(initial)]]);
   return {
-    getItem: () => saved,
-    setItem: (_, value) => { saved = value; },
-    removeItem: () => { saved = null; },
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => { items.set(key, value); },
+    removeItem: (key) => { items.delete(key); },
   };
 }
 
 // Errors come from the page's realm, so that instanceof works in the page as in a browser.
-function answer(context, result) {
-  const PageTypeError = vm.runInContext("TypeError", context);
-  if (result === "offline") throw new PageTypeError("fetch failed");
-  const [status, body] = result;
+const pageTypeError = (context, message) => new (vm.runInContext("TypeError", context))(message);
+
+// As in a browser, a body is read at most once.
+function bodyOf(context, body) {
+  let used = false;
+  const assertUnread = () => {
+    if (used) throw pageTypeError(context, "body already read");
+  };
   const read = async (value) => {
-    if (body === "cut") throw new PageTypeError("network error");
+    assertUnread();
+    used = true;
+    if (body === "cut") throw pageTypeError(context, "network error");
     return value();
   };
-  const reply = {
+  return { assertUnread, read };
+}
+
+const parsed = (context, body) => (typeof body === "string" ? vm.runInContext("JSON.parse", context)(body) : body);
+
+function reply(context, status, body) {
+  const { assertUnread, read } = bodyOf(context, body);
+  return {
     status,
     ok: status >= 200 && status < 300,
-    json: () => read(() => (typeof body === "string" ? vm.runInContext("JSON.parse", context)(body) : body)),
+    json: () => read(() => parsed(context, body)),
     blob: () => read(() => ({})),
-    clone: () => reply,
+    clone: () => {
+      assertUnread();
+      return reply(context, status, body);
+    },
   };
-  return reply;
 }
+
+function routeFor(routes, url) {
+  const key = url.startsWith(`${SUPABASE}/`) ? "supabase" : url;
+  if (!Object.hasOwn(routes, key)) unstubbed.push(url);
+  return routes[key];
+}
+
+const fakeFetch = (routes, calls, context) => async (url, init) => {
+  calls.push([url, init]);
+  let result = routeFor(routes, url);
+  if (typeof result === "function") result = await result();
+  if (result === "offline") throw pageTypeError(context, "fetch failed");
+  return reply(context, ...result);
+};
+
+const pageGlobals = (element, routes, storage, errors) => ({
+  console: { error: (error) => errors.push(error) },
+  document: fakeDocument(element, routes),
+  localStorage: storage,
+  location: { hash: "", pathname: "/", origin: "http://x" },
+  history: { replaceState() {} },
+  URLSearchParams,
+  URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} },
+});
 
 function browser(routes, stored) {
   const log = [];
@@ -106,27 +163,32 @@ function browser(routes, stored) {
   const calls = [];
   const element = fakeElements(log);
   const storage = fakeStorage(stored);
-  const context = vm.createContext({
-    console: { error: (error) => errors.push(error) },
-    document: fakeDocument(element, routes),
-    localStorage: storage,
-    location: { hash: "", pathname: "/", origin: "http://x" },
-    history: { replaceState() {} },
-    URLSearchParams,
-    URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} },
-    fetch: async (url, init) => {
-      calls.push([url, init]);
-      let result = routes[url.startsWith(`${SUPABASE}/`) ? "supabase" : url];
-      if (typeof result === "function") result = await result();
-      return answer(context, result);
-    },
-  });
+  const context = vm.createContext(pageGlobals(element, routes, storage, errors));
+  context.fetch = fakeFetch(routes, calls, context);
   return { routes, log, errors, calls, element, storage, context };
 }
+
+const savedSession = (storage) => ({
+  store: (value) => (value === null ? storage.removeItem(STORE) : storage.setItem(STORE, JSON.stringify(value))),
+  stored: () => JSON.parse(storage.getItem(STORE)),
+});
 
 const submitSuggestion = (form) => form.listeners.submit({
   preventDefault() {},
   target: { reset: () => { form.wasReset = true; } },
+});
+
+const controls = (element) => ({
+  status: () => element("status").textContent,
+  signInShown: () => !element("sign-in").hidden,
+  press: (id) => element(id).listeners.click(),
+  submit: () => submitSuggestion(element("suggest-form")),
+  wasReset: () => element("suggest-form").wasReset ?? false,
+});
+
+const requests = (calls) => ({
+  sent: (path) => calls.filter(([url]) => url === path).length,
+  ownRequests: () => calls.filter(([url]) => !url.startsWith(`${SUPABASE}/`)).map(([url]) => url),
 });
 
 /**
@@ -135,19 +197,12 @@ const submitSuggestion = (form) => form.listeners.submit({
  */
 export function page(routes, stored = session()) {
   const { storage, ...parts } = browser(routes, stored);
-  const { element, calls, context } = parts;
   return {
     ...parts,
-    run: () => vm.runInContext(`(async () => {${SOURCE}\n})()`, context),
-    store: (value) => (value === null ? storage.removeItem() : storage.setItem("", JSON.stringify(value))),
-    stored: () => JSON.parse(storage.getItem()),
-    status: () => element("status").textContent,
-    signInShown: () => !element("sign-in").hidden,
-    press: (id) => element(id).listeners.click(),
-    submit: () => submitSuggestion(element("suggest-form")),
-    wasReset: () => element("suggest-form").wasReset ?? false,
-    sent: (path) => calls.filter(([url]) => url === path).length,
-    ownRequests: () => calls.filter(([url]) => !url.startsWith(`${SUPABASE}/`)).map(([url]) => url),
+    run: () => vm.runInContext(`(async () => {${SOURCE}\n})()`, parts.context),
+    ...savedSession(storage),
+    ...controls(parts.element),
+    ...requests(parts.calls),
   };
 }
 

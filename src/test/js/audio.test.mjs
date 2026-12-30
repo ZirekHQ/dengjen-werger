@@ -19,7 +19,7 @@ for (const [button, path] of [
       p.routes[path] = [200, ""];
       await p.press(button);
       await tick();
-      assert.equal(p.calls.at(-1)[0], path);
+      assert.equal(p.sent(path), 2);
       assert.equal(p.status(), "");
     });
   }

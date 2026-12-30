@@ -26,6 +26,7 @@ for (const [name, answer, message] of [
 
 test("signs out when the next suggestion answers 401", async () => {
   const p = await reviewing();
+  assert.equal(p.element("fix").hidden, false);
   p.routes[NEXT] = [401, ""];
   await p.press("next");
   assert.equal(p.status(), "Werger no longer accepts your sign-in. Sign in again.");
