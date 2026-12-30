@@ -53,8 +53,14 @@ test("shows a suspended person only sign-out and the account deletion", async ()
   assert.equal(p.ownRequests().length, 1);
 });
 
+/** `press` also reaches a hidden control, so a test names the control and every parent that can be hidden. */
+const assertVisible = (p, ...ids) => {
+  for (const id of ids) assert.equal(p.element(id).hidden, false, `${id} is hidden`);
+};
+
 test("lets a suspended person sign out", async () => {
   const p = await load({ "/me": SUSPENDED });
+  assertVisible(p, "sign-out", "account");
   p.press("sign-out");
   assert.equal(p.status(), "Signed out.");
   assert.equal(p.signInShown(), true);
@@ -65,8 +71,9 @@ test("lets a suspended person sign out", async () => {
 test("lets a suspended person delete the account", async () => {
   const p = await load({ "/me": SUSPENDED });
   p.routes["/me"] = [204, ""];
+  assertVisible(p, "delete-start", "account");
   p.press("delete-start");
-  assert.equal(p.element("delete-confirm").hidden, false);
+  assertVisible(p, "delete-yes", "delete-confirm", "account");
   await p.press("delete-yes");
   assert.equal(p.status(), "Your account and your sign-in record are deleted.");
   assert.equal(p.signInShown(), true);
