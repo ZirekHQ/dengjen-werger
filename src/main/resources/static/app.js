@@ -87,15 +87,18 @@ async function accessToken() {
     return saved().accessToken;
   } catch {
     localStorage.removeItem(STORE);
+    say("Your session could not be renewed. Sign in again.");
     return null;
   }
 }
+
+class SignedOut extends Error {}
 
 async function api(path, init = {}) {
   const token = await accessToken();
   if (!token) {
     showSignIn();
-    throw new Error("signed out");
+    throw new SignedOut();
   }
   const headers = { ...init.headers, Authorization: `Bearer ${token}` };
   if (init.body) {
@@ -105,11 +108,21 @@ async function api(path, init = {}) {
 }
 
 async function problem(response) {
+  const fallback = `the server answered ${response.status}`;
   try {
-    return (await response.json()).detail;
+    return (await response.json()).detail ?? fallback;
   } catch {
-    return `the server answered ${response.status}`;
+    return fallback;
   }
+}
+
+// For a request that got no usable answer. A signed-out volunteer has already been told why.
+function sayFailure(what, error) {
+  if (error instanceof SignedOut) {
+    return;
+  }
+  const why = error instanceof SyntaxError ? "the page could not read the answer" : "the server could not be reached";
+  say(`${what}: ${why}.`);
 }
 
 function showSignIn() {
@@ -119,17 +132,32 @@ function showSignIn() {
   $("sign-in").hidden = false;
 }
 
-async function showSignedIn() {
+async function fetchAccount() {
   const response = await api("/me");
   if (response.status === 403) {
     say("This account is suspended.");
-    return;
+    return null;
   }
   if (!response.ok) {
+    say(`Sign-in check failed: ${await problem(response)}.`);
+    showSignIn();
+    return null;
+  }
+  return response.json();
+}
+
+async function showSignedIn() {
+  let me;
+  try {
+    me = await fetchAccount();
+  } catch (error) {
+    sayFailure("Sign-in check failed", error);
     showSignIn();
     return;
   }
-  const me = await response.json();
+  if (!me) {
+    return;
+  }
   $("who").textContent = `Signed in as a ${me.role}.`;
   for (const id of SIGNED_IN) {
     $(id).hidden = false;
@@ -288,14 +316,21 @@ $("suggest-form").addEventListener("submit", async (event) => {
   }
 });
 
-$("next").addEventListener("click", async () => {
+async function fetchSuggestion() {
   const response = await api("/pronunciation-fixes/next");
   if (response.status === 204) {
-    $("fix").hidden = true;
     say("Nothing is waiting for review right now.");
-    return;
+    return null;
   }
-  fix = await response.json();
+  if (!response.ok) {
+    say(`No suggestion: ${await problem(response)}.`);
+    return null;
+  }
+  return response.json();
+}
+
+function showSuggestion(suggestion) {
+  fix = suggestion;
   $("fix-written").textContent = fix.written;
   $("fix-say").textContent = fix.sayKind === "phonemes" ? `/${fix.say}/ (IPA)` : fix.say;
   $("fix-note").textContent = fix.note ?? "None";
@@ -305,6 +340,18 @@ $("next").addEventListener("click", async () => {
   say(`Suggestion for ${fix.written}.`);
   $("fix-written").closest("dl").setAttribute("tabindex", "-1");
   $("fix-written").closest("dl").focus();
+}
+
+$("next").addEventListener("click", async () => {
+  $("fix").hidden = true;
+  try {
+    const suggestion = await fetchSuggestion();
+    if (suggestion) {
+      showSuggestion(suggestion);
+    }
+  } catch (error) {
+    sayFailure("No suggestion", error);
+  }
 });
 
 async function decide(verdict) {
