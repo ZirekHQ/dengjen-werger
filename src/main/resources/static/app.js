@@ -109,7 +109,10 @@ let account;
 function currentToken() {
   const session = saved();
   if (!session) {
-    say("You are signed out. Sign in again.");
+    // The visible sign-in form means this tab has already said why.
+    if ($("sign-in").hidden) {
+      say("You are signed out. Sign in again.");
+    }
     return null;
   }
   if (session.account !== account) {
@@ -267,8 +270,13 @@ function sayUnsaved(error, notSent, unclear, advice) {
   }
 }
 
-// loadSentences drops the answer to a request made before the sign-in form came back.
 let signOuts = 0;
+
+// Returns a check that is true once the sign-in form has come back. A late answer must not change the page then.
+function signOutCheck() {
+  const before = signOuts;
+  return () => signOuts !== before;
+}
 
 function showSignIn() {
   signOuts += 1;
@@ -372,8 +380,9 @@ let playRequests = 0;
 // isStale says whether the page moved on while the audio loaded, so old audio is never played over a new sentence.
 async function play(path, init, isStale = () => false) {
   const request = ++playRequests;
+  const signedOut = signOutCheck();
   const answer = await fetchAudio(path, init).catch(unanswered);
-  if (request !== playRequests || isStale()) {
+  if (request !== playRequests || signedOut() || isStale()) {
     return false;
   }
   if (!answer.audio) {
@@ -386,7 +395,9 @@ async function play(path, init, isStale = () => false) {
   try {
     await player.play();
   } catch {
-    say("The audio could not start; use the player's play button.");
+    if (!signedOut()) {
+      say("The audio could not start; use the player's play button.");
+    }
     return false;
   }
   return true;
@@ -411,9 +422,9 @@ function showNoSentences() {
 }
 
 async function loadSentences() {
-  const signOutsBefore = signOuts;
+  const signedOut = signOutCheck();
   const answer = await fetchSentences().catch(unanswered);
-  if (signOuts !== signOutsBefore) {
+  if (signedOut()) {
     return false;
   }
   if ("loaded" in answer) {
@@ -568,7 +579,11 @@ const typedSuggestion = () => ({
 
 async function sendSuggestion(form) {
   const suggestion = typedSuggestion();
+  const signedOut = signOutCheck();
   const answer = await post("/pronunciation-fixes", suggestion, 201).catch(unanswered);
+  if (signedOut()) {
+    return;
+  }
   if (answer.done) {
     say("Thank you. Another speaker will review your suggestion.");
     // Text typed while the request ran must stay.
@@ -729,8 +744,9 @@ function showSuggestion(suggestion) {
 async function nextSuggestion(isStale) {
   suggestionsLeft += 1;
   $("fix").hidden = true;
+  const signedOut = signOutCheck();
   const answer = await fetchSuggestion().catch(unanswered);
-  if (isStale()) {
+  if (signedOut() || isStale()) {
     return;
   }
   if (answer.suggestion) {
@@ -781,7 +797,11 @@ async function decide(verdict) {
   suggestionsLeft += 1;
   const asked = fix;
   const review = { verdict, comment: $("comment").value || null };
+  const signedOut = signOutCheck();
   const answer = await post(`/pronunciation-fixes/${asked.id}/review`, review, 204).catch(unanswered);
+  if (signedOut()) {
+    return;
+  }
   const open = fix.id === asked.id && !$("fix").hidden;
   const word = open ? "" : asked.written;
   if (!(answer.done || answer.decided || answer.rejected)) {
