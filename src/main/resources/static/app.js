@@ -551,16 +551,23 @@ async function decide(verdict) {
 $("approve").addEventListener("click", () => decide("APPROVED"));
 $("reject").addEventListener("click", () => decide("REJECTED"));
 
+// The page sends tokens to this address, so only a Supabase project is accepted.
+const PROJECT_URL = /^https:\/\/([a-z0-9-]+)\.supabase\.co$/;
+
+function checkedSettings(settings) {
+  const project = PROJECT_URL.exec(settings?.supabaseUrl)?.[1];
+  if (!project || !settings.publishableKey) {
+    throw new SyntaxError("not the page settings");
+  }
+  return { supabaseUrl: `https://${project}.supabase.co`, publishableKey: settings.publishableKey };
+}
+
 async function fetchConfig() {
   const response = await fetch("/page-config");
   if (!response.ok) {
     return { message: `The page could not start: ${await problem(response)}. Reload the page.` };
   }
-  const settings = await response.json();
-  if (!settings?.supabaseUrl || !settings.publishableKey) {
-    throw new SyntaxError("not the page settings");
-  }
-  return { settings };
+  return { settings: checkedSettings(await response.json()) };
 }
 
 async function openSession() {

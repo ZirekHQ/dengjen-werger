@@ -1,9 +1,9 @@
 package werger.http;
 
-import java.net.URI;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -30,6 +30,9 @@ import org.springframework.security.web.SecurityFilterChain;
 public class SupabaseAuth {
     /** The audience Supabase puts on a signed-in user's token; anonymous and service tokens carry other roles. */
     static final String AUDIENCE = "authenticated";
+
+    // The page's script accepts the same addresses.
+    private static final Pattern PROJECT_URL = Pattern.compile("https://[a-z0-9-]+\\.supabase\\.co");
 
     private static final MappedJwtClaimSetConverter DEFAULT_CLAIM_TYPES =
             MappedJwtClaimSetConverter.withDefaults(Map.of());
@@ -106,13 +109,13 @@ public class SupabaseAuth {
      *
      * @param projectUrl the Supabase project URL, with or without a trailing slash
      * @return the project's Auth issuer
-     * @throws IllegalArgumentException if the URL is blank or not an absolute https URL
+     * @throws IllegalArgumentException if the URL is not {@code https://<project>.supabase.co}
      */
     static String issuer(String projectUrl) {
         String trimmed = projectUrl(projectUrl);
-        URI uri = URI.create(trimmed);
-        if (!"https".equals(uri.getScheme()) || uri.getHost() == null) {
-            throw new IllegalArgumentException("werger.auth.supabase-url must be an https URL, got: " + projectUrl);
+        if (!PROJECT_URL.matcher(trimmed).matches()) {
+            throw new IllegalArgumentException(
+                    "werger.auth.supabase-url must look like https://abcd.supabase.co, got: " + projectUrl);
         }
         return trimmed + "/auth/v1";
     }

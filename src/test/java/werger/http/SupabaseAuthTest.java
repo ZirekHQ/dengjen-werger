@@ -29,6 +29,8 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -98,6 +100,23 @@ class SupabaseAuthTest {
         assertThatThrownBy(() -> SupabaseAuth.issuer("http://abcd.supabase.co"))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> SupabaseAuth.issuer("")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "https://example.org",
+                "https://supabase.co",
+                "https://abcd.supabase.co.example.org",
+                "https://example.org/abcd.supabase.co",
+                "https://abcd.supabase.co@example.org",
+                "https://abcd.supabase.co/path",
+                "https://abcd.supabase.co:8443",
+                "https://a.b.supabase.co",
+                "https://ABCD.supabase.co"
+            })
+    void anAddressThatIsNotASupabaseProjectIsRefused(String address) {
+        assertThatThrownBy(() -> SupabaseAuth.issuer(address)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
