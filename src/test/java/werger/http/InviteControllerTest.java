@@ -127,6 +127,15 @@ class InviteControllerTest {
     }
 
     @Test
+    void an_account_deleted_during_the_request_is_told_to_sign_in_again() throws Exception {
+        when(service.invite(ACTIVE, "kmr")).thenReturn(Result.err(new InviteError.AccountDeleted()));
+        when(service.accept(ACTIVE, "abc")).thenReturn(Result.err(new InviteError.AccountDeleted()));
+
+        mvc.perform(signedIn(INVITES)).andExpect(status().isUnauthorized());
+        mvc.perform(signedIn(ACCEPT)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void a_signed_out_caller_gets_neither() throws Exception {
         // With a CSRF token, so that only the missing sign-in refuses the call.
         mvc.perform(post(INVITES).with(csrf())).andExpect(status().isUnauthorized());

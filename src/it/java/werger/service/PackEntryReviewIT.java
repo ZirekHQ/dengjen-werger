@@ -23,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import werger.adapters.db.ItFixture;
 import werger.adapters.db.PackEntryRepo;
+import werger.adapters.db.UserRepo;
 import werger.domain.Credit;
 import werger.domain.EntryView;
 import werger.domain.PackEntry;
@@ -71,7 +72,8 @@ class PackEntryReviewIT {
     }
 
     private PackEntryService serviceOn(PackEntryRepo repo) {
-        return new PackEntryService(repo, db.transactions(), Clock.systemUTC());
+        AccountGuard accounts = new AccountGuard(new UserRepo(db.jdbc()), db.transactions());
+        return new PackEntryService(repo, accounts, Clock.systemUTC());
     }
 
     private User user(Role role) {

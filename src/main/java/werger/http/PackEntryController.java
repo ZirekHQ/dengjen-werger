@@ -235,9 +235,9 @@ public class PackEntryController {
         }
         return service.addLanguage(user, new Language(code, name))
                 .fold(
-                        error -> error instanceof EntryError.EmailAddress
-                                ? refused(error)
-                                : problem(HttpStatus.CONFLICT, "language-exists", "this code is already in use"),
+                        error -> error instanceof EntryError.Conflict
+                                ? problem(HttpStatus.CONFLICT, "language-exists", "this code is already in use")
+                                : refused(error),
                         added -> ResponseEntity.status(HttpStatus.CREATED).body(added));
     }
 
@@ -388,6 +388,7 @@ public class PackEntryController {
             case EntryError.NotASpeaker _ ->
                 problem(HttpStatus.FORBIDDEN, "not-a-speaker", "only a speaker of this language may do this");
             case EntryError.NotActive _ -> problem(HttpStatus.FORBIDDEN, "not-active", "account is no longer active");
+            case EntryError.AccountDeleted _ -> throw SignedInUser.accountDeleted();
             case EntryError.TermsMissing _ ->
                 problem(HttpStatus.FORBIDDEN, "terms-missing", "accept the volunteer terms first");
         };

@@ -28,6 +28,9 @@ public sealed interface EntryError {
     /** The account stopped being active after the request signed in. */
     record NotActive() implements EntryError {}
 
+    /** The account was deleted after the request signed in. */
+    record AccountDeleted() implements EntryError {}
+
     record NotFound() implements EntryError {}
 
     record NotMaintainer() implements EntryError {}

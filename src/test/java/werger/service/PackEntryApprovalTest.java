@@ -34,7 +34,10 @@ class PackEntryApprovalTest {
     private final PackEntryRepo repo = mock(PackEntryRepo.class);
     private final List<String> events = new ArrayList<>();
     private final PackEntryService service = new PackEntryService(
-            repo, NoTransactions.recording(events), Clock.systemUTC(), language -> events.add("changed " + language));
+            repo,
+            NoTransactions.accounts(NoTransactions.recording(events)),
+            Clock.systemUTC(),
+            language -> events.add("changed " + language));
 
     private static User user(Role role) {
         return new User(

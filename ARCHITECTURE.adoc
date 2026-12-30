@@ -255,6 +255,14 @@ it's enforced by convention and PR review only.
  afterwards, in one transaction: if an uncommitted deletion has already cleared
  the subject from its row, the insert waits for it to end, and the later read
  then sees the deletion if it was committed.
+* *A save and a deletion of the same account cannot cross.* A request can sign
+ in before a deletion commits and save after it. Every save of a volunteer
+ therefore runs through `AccountGuard`: one transaction that first takes a
+ share lock on the account's row and refuses a deleted account. The deletion
+ waits for running saves and then clears what they stored; a later save is
+ answered like an old sign-in. A review locks the author's row too, in id order,
+ because it pays the author while holding the work item that the author's
+ deletion wants. The account locks come before every other row lock.
 * *GraalVM native-image on Cloud Run* remains the target, chosen for
  cold-start latency given request-driven (not always-on) traffic. The
  build ships a JVM image today (see `Dockerfile`); a native build via

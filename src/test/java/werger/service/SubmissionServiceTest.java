@@ -57,7 +57,7 @@ class SubmissionServiceTest {
     private final StubWorkItems workItems = new StubWorkItems();
     private final StubSubmissions submissions = new StubSubmissions();
     private final SubmissionService service =
-            new SubmissionService(workItems, submissions, NoTransactions.template(), Clock.fixed(NOW, ZoneOffset.UTC));
+            new SubmissionService(workItems, submissions, NoTransactions.accounts(), Clock.fixed(NOW, ZoneOffset.UTC));
 
     @Test
     void submitStoresTheTranslationStampedWithTheClock() {

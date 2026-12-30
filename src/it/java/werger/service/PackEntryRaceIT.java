@@ -27,6 +27,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import werger.adapters.db.ItFixture;
 import werger.adapters.db.PackEntryRepo;
+import werger.adapters.db.UserRepo;
 import werger.domain.Credit;
 import werger.domain.EntryView;
 import werger.domain.PackEntry;
@@ -46,8 +47,12 @@ class PackEntryRaceIT {
     @BeforeEach
     void connect() {
         db = ItFixture.open("pack-entry-race-it");
-        service = new PackEntryService(new PackEntryRepo(db.jdbc()), db.transactions(), Clock.systemUTC());
+        service = new PackEntryService(new PackEntryRepo(db.jdbc()), accounts(), Clock.systemUTC());
         language = db.newLanguage();
+    }
+
+    private AccountGuard accounts() {
+        return new AccountGuard(new UserRepo(db.jdbc()), db.transactions());
     }
 
     @AfterEach
@@ -157,7 +162,7 @@ class PackEntryRaceIT {
                         return found;
                     }
                 },
-                db.transactions(),
+                accounts(),
                 Clock.systemUTC());
 
         var results = race(i -> slow.save(users.get(i), spelling("a" + i)));
@@ -263,7 +268,7 @@ class PackEntryRaceIT {
                         return done;
                     }
                 },
-                db.transactions(),
+                accounts(),
                 Clock.systemUTC());
 
         var results = race(2, i -> crossing.replace(submitter, old.get(i).id(), spelling(i == 0 ? "y" : "x")));

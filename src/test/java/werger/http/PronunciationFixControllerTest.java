@@ -177,6 +177,19 @@ class PronunciationFixControllerTest {
     }
 
     @Test
+    void anAccountDeletedDuringTheRequestIsToldToSignInAgain() throws Exception {
+        when(service.submit("", "", "", Optional.empty(), ACTIVE.id()))
+                .thenReturn(Result.err(new LexiconRowError.AccountDeleted()));
+        when(fixes.find(FIX.id())).thenReturn(Optional.of(FIX));
+        when(service.review(FIX, ACTIVE.id(), ReviewVerdict.APPROVED, Optional.empty()))
+                .thenReturn(Result.err(new ReviewError.AccountDeleted()));
+
+        mvc.perform(signedIn(post("/pronunciation-fixes"), "{}")).andExpect(status().isUnauthorized());
+        mvc.perform(signedIn(post("/pronunciation-fixes/" + FIX.id() + "/review"), "{\"verdict\":\"APPROVED\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void anOverlongSuggestionIsToldTheLimit() throws Exception {
         when(service.submit("", "", "", Optional.empty(), ACTIVE.id()))
                 .thenReturn(Result.err(new LexiconRowError.TooLong(LexiconRowError.Column.SAY, 300)));

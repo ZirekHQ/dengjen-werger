@@ -436,6 +436,16 @@ class PackEntryControllerTest {
                 + json(exampleWritten) + ",\"exampleSaid\":" + exampleSaid + "}";
     }
 
+    @Test
+    void anAccountDeletedDuringTheRequestIsToldToSignInAgain() throws Exception {
+        when(service.save(eq(ACTIVE), any())).thenReturn(Result.err(new EntryError.AccountDeleted()));
+        when(service.addLanguage(eq(ACTIVE), any())).thenReturn(Result.err(new EntryError.AccountDeleted()));
+
+        mvc.perform(signedIn(post(ENTRIES), SOUND_JSON)).andExpect(status().isUnauthorized());
+        mvc.perform(signedIn(post("/languages"), "{\"code\":\"qaa\",\"name\":\"x\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
     private void expectEntry(String body, HttpStatus expected) throws Exception {
         when(service.save(eq(ACTIVE), any())).thenReturn(Result.ok(SOUND));
         mvc.perform(signedIn(post(ENTRIES), body)).andExpect(status().is(expected.value()));

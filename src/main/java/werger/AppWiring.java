@@ -32,6 +32,7 @@ import werger.adapters.github.GitHubAppToken;
 import werger.adapters.github.GitHubClient;
 import werger.adapters.github.GitHubPackTarget;
 import werger.ports.SpeechSynthesizer;
+import werger.service.AccountGuard;
 import werger.service.InviteService;
 import werger.service.ListeningService;
 import werger.service.PackEntryService;
@@ -112,6 +113,18 @@ public class AppWiring {
     }
 
     /**
+     * Keeps a volunteer's save and a deletion of their account apart.
+     *
+     * @param users the user repository
+     * @param transactions transactions over the pool
+     * @return the guard
+     */
+    @Bean
+    AccountGuard accountGuard(UserRepo users, TransactionTemplate transactions) {
+        return new AccountGuard(users, transactions);
+    }
+
+    /**
      * Pronunciation fixes and their reviews.
      *
      * @param jdbc JDBC access
@@ -126,14 +139,13 @@ public class AppWiring {
      * Submitting and reviewing pronunciation fixes.
      *
      * @param fixes the fix repository
-     * @param transactions transactions over the pool
+     * @param accounts keeps saves and account deletions apart
      * @param clock the wall clock
      * @return the service
      */
     @Bean
-    PronunciationFixService pronunciationFixService(
-            PronunciationFixRepo fixes, TransactionTemplate transactions, Clock clock) {
-        return new PronunciationFixService(fixes, transactions, clock);
+    PronunciationFixService pronunciationFixService(PronunciationFixRepo fixes, AccountGuard accounts, Clock clock) {
+        return new PronunciationFixService(fixes, accounts, clock);
     }
 
     /**
@@ -151,15 +163,15 @@ public class AppWiring {
      * Saving, changing and withdrawing pack entries.
      *
      * @param entries the entry repository
-     * @param transactions transactions over the pool
+     * @param accounts keeps saves and account deletions apart
      * @param clock the wall clock
      * @param packPublishing hears the language of each change to an entry that can alter its pack
      * @return the service
      */
     @Bean
     PackEntryService packEntryService(
-            PackEntryRepo entries, TransactionTemplate transactions, Clock clock, Consumer<String> packPublishing) {
-        return new PackEntryService(entries, transactions, clock, packPublishing);
+            PackEntryRepo entries, AccountGuard accounts, Clock clock, Consumer<String> packPublishing) {
+        return new PackEntryService(entries, accounts, clock, packPublishing);
     }
 
     /**
@@ -227,7 +239,7 @@ public class AppWiring {
      *
      * @param invites the invite repository
      * @param entries holds the speakers of each language
-     * @param transactions transactions over the pool
+     * @param accounts keeps saves and account deletions apart
      * @param clock the wall clock
      * @param baseUrl the address of the site, which starts every link
      * @return the service
@@ -236,10 +248,10 @@ public class AppWiring {
     InviteService inviteService(
             InviteRepo invites,
             PackEntryRepo entries,
-            TransactionTemplate transactions,
+            AccountGuard accounts,
             Clock clock,
             @Value("${werger.site.base-url}") String baseUrl) {
-        return new InviteService(invites, entries, transactions, clock, baseUrl);
+        return new InviteService(invites, entries, accounts, clock, baseUrl);
     }
 
     /**

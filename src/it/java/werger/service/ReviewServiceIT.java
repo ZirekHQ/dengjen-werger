@@ -25,6 +25,7 @@ import werger.adapters.db.ItFixture;
 import werger.adapters.db.PointsRepo;
 import werger.adapters.db.ReviewRepo;
 import werger.adapters.db.SubmissionRepo;
+import werger.adapters.db.UserRepo;
 import werger.adapters.db.WorkItemRepo;
 import werger.domain.Language;
 import werger.domain.Review;
@@ -58,7 +59,7 @@ class ReviewServiceIT {
                 new ReviewRepo(db.jdbc()),
                 new PointsRepo(db.jdbc()),
                 new ApprovalService(new RecordingSource(), workItems, Clock.fixed(NOW, ZoneOffset.UTC)),
-                db.transactions(),
+                new AccountGuard(new UserRepo(db.jdbc()), db.transactions()),
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 

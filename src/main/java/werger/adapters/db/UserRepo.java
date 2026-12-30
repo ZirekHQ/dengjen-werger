@@ -69,6 +69,26 @@ public class UserRepo {
     }
 
     /**
+     * Keeps both accounts, which may be the same one, from being purged until the transaction ends. A purge that is
+     * already running is waited for. It holds nothing outside a transaction.
+     *
+     * @param actor the account that saves
+     * @param other another account the save writes for
+     * @return false when the account of {@code actor} is deleted
+     */
+    public boolean lockUnlessDeleted(UUID actor, UUID other) {
+        // Share locks: a purge's "for update" waits for them, and they wait for it. The id order matches for all
+        // callers.
+        return !jdbc.queryForList(
+                        "select id = ? and status = 'deleted' from users where id in (?, ?) order by id for share",
+                        Boolean.class,
+                        actor,
+                        actor,
+                        other)
+                .contains(true);
+    }
+
+    /**
      * Strips the personal details and marks the account deleted, keeping the row so contributions stay attributed.
      * The volunteer's credit becomes none; their sources stay, because a published pack names them. Also records a hash
      * of the provider subject with the time, for {@link #findDeletion}. Purging twice is harmless.

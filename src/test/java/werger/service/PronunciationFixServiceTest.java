@@ -70,7 +70,7 @@ class PronunciationFixServiceTest {
 
     private final StubFixes fixes = new StubFixes();
     private final PronunciationFixService service =
-            new PronunciationFixService(fixes, NoTransactions.template(), Clock.fixed(NOW, ZoneOffset.UTC));
+            new PronunciationFixService(fixes, NoTransactions.accounts(), Clock.fixed(NOW, ZoneOffset.UTC));
 
     @Test
     void aValidSuggestionIsStoredWithTheParsedRowAndTheClock() {

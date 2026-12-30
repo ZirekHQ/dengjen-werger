@@ -81,8 +81,12 @@ public class SignedInUser implements HandlerMethodArgumentResolver {
 
     private static ResponseStatusException refused(SignInError reason) {
         return switch (reason) {
-            case SignInError.SignedInBeforeDeletion _ ->
-                new ResponseStatusException(HttpStatus.UNAUTHORIZED, "account deleted, sign in again");
+            case SignInError.SignedInBeforeDeletion _ -> accountDeleted();
         };
+    }
+
+    /** The answer to a request of a deleted account, whether it is refused at sign-in or when it saves. */
+    static ResponseStatusException accountDeleted() {
+        return new ResponseStatusException(HttpStatus.UNAUTHORIZED, "account deleted, sign in again");
     }
 }

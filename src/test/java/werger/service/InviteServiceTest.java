@@ -124,7 +124,7 @@ class InviteServiceTest {
 
     private InviteService service(Instant now, String baseUrl) {
         return new InviteService(
-                invites, speakers, NoTransactions.template(), Clock.fixed(now, ZoneOffset.UTC), baseUrl);
+                invites, speakers, NoTransactions.accounts(), Clock.fixed(now, ZoneOffset.UTC), baseUrl);
     }
 
     @BeforeEach

@@ -152,7 +152,7 @@ class PackEntryReviewTest {
 
     private final StubReviews repo = new StubReviews();
     private final PackEntryService service =
-            new PackEntryService(repo, NoTransactions.template(), Clock.fixed(NOW, ZoneOffset.UTC));
+            new PackEntryService(repo, NoTransactions.accounts(), Clock.fixed(NOW, ZoneOffset.UTC));
 
     @Test
     void a_comment_with_an_email_address_is_refused_and_no_review_is_stored() {
