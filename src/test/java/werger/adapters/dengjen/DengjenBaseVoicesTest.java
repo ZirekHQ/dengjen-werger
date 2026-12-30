@@ -20,6 +20,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
@@ -146,8 +147,12 @@ class DengjenBaseVoicesTest {
         DengjenBaseVoices voices = engine();
         loadMillis = 100;
 
-        CompletableFuture.allOf(CompletableFuture.runAsync(voices::voices), CompletableFuture.runAsync(voices::voices))
-                .join();
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            CompletableFuture.allOf(
+                            CompletableFuture.runAsync(voices::voices, threads),
+                            CompletableFuture.runAsync(voices::voices, threads))
+                    .join();
+        }
 
         assertThat(loaded).containsExactlyInAnyOrder(path("fa-voice"), path("ar-voice"));
     }
@@ -234,11 +239,13 @@ class DengjenBaseVoicesTest {
         beforeForgetting = () -> awaitBoth(bothRefused);
         forgetVoiceTimes.set(2);
 
-        var first = CompletableFuture.supplyAsync(() -> voices.speak("fa-voice", List.of("a")));
-        var second = CompletableFuture.supplyAsync(() -> voices.speak("fa-voice", List.of("a")));
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            var first = CompletableFuture.supplyAsync(() -> voices.speak("fa-voice", List.of("a")), threads);
+            var second = CompletableFuture.supplyAsync(() -> voices.speak("fa-voice", List.of("a")), threads);
 
-        assertThat(first.join()).isEqualTo(Result.ok(SPEECH));
-        assertThat(second.join()).isEqualTo(Result.ok(SPEECH));
+            assertThat(first.join()).isEqualTo(Result.ok(SPEECH));
+            assertThat(second.join()).isEqualTo(Result.ok(SPEECH));
+        }
         assertThat(loaded).containsExactly(path("fa-voice"), path("fa-voice"));
     }
 
