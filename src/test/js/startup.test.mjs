@@ -72,6 +72,7 @@ test("lets a suspended person delete the account", async () => {
   const p = await load({ "/me": SUSPENDED });
   p.routes["/me"] = [204, ""];
   assertVisible(p, "delete-start", "account");
+  assert.equal(p.element("delete-confirm").hidden, true);
   p.press("delete-start");
   assertVisible(p, "delete-yes", "delete-confirm", "account");
   await p.press("delete-yes");
