@@ -11,9 +11,12 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -46,6 +49,7 @@ class PackEntryReviewTest {
         final List<String> comments = new ArrayList<>();
         final List<UUID> restored = new ArrayList<>();
         final Map<UUID, ReviewVerdict> latest = new LinkedHashMap<>();
+        final Map<UUID, UUID> replacements = new LinkedHashMap<>();
         final Map<UUID, UUID> standIns = new LinkedHashMap<>();
         final Map<UUID, PackEntryStatus> supersededFrom = new LinkedHashMap<>();
         Optional<UUID> holder = Optional.empty();
@@ -126,7 +130,15 @@ class PackEntryReviewTest {
 
         @Override
         public void recordReplacement(UUID id, UUID replaced) {
-            // Only the publisher reads it.
+            replacements.put(id, replaced);
+        }
+
+        @Override
+        public Set<UUID> authorsOf(List<UUID> ids) {
+            return ids.stream()
+                    .flatMap(id -> Stream.iterate(id, Objects::nonNull, replacements::get))
+                    .map(id -> rows.get(id).submitter())
+                    .collect(Collectors.toSet());
         }
 
         @Override

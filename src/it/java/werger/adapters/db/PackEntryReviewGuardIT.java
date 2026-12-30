@@ -139,7 +139,44 @@ class PackEntryReviewGuardIT {
                 .isEqualTo("approved");
     }
 
-    /** Starts {@code write} on its own connection and returns once Postgres reports it waiting for a lock. */
+    @Test
+    void rejectsAReviewByTheSubmitterOfAReplacedEntry() {
+        UUID author = db.newUser();
+        UUID edit = replacing(replacing(newEntry(author), db.newUser()), db.newUser());
+
+        assertThatThrownBy(() -> review(edit, author)).hasStackTraceContaining(SELF_REVIEW);
+    }
+
+    @Test
+    void rejectsMakingAReviewedEntryReplaceTheReviewersEntry() {
+        UUID reviewer = db.newUser();
+        UUID old = newEntry(reviewer);
+        UUID entry = newEntry(db.newUser());
+        review(entry, reviewer);
+
+        assertThatThrownBy(() -> supersedes(entry, old)).hasStackTraceContaining(SELF_REVIEW);
+    }
+
+    @Test
+    void rejectsMakingTheReviewerTheSubmitterOfAReplacedEntry() {
+        UUID reviewer = db.newUser();
+        UUID old = newEntry(db.newUser());
+        review(replacing(old, db.newUser()), reviewer);
+
+        assertThatThrownBy(() -> resubmit(old, reviewer)).hasStackTraceContaining(SELF_REVIEW);
+    }
+
+    private UUID replacing(UUID old, UUID submitter) {
+        UUID entry = newEntry(submitter);
+        supersedes(entry, old);
+        return entry;
+    }
+
+    private void supersedes(UUID entry, UUID old) {
+        db.jdbc().update("update pack_entries set supersedes = ? where id = ?", old, entry);
+    }
+
+    /** Starts {@code write}on its own connection and returns once Postgres reports it waiting for a lock. */
     private CompletableFuture<Void> assertBlocked(Runnable write) {
         CompletableFuture<Integer> backend = new CompletableFuture<>();
         CompletableFuture<Void> running =

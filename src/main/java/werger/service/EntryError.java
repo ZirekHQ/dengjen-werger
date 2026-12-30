@@ -37,7 +37,7 @@ public sealed interface EntryError {
 
     record NotYours() implements EntryError {}
 
-    /** Nobody reviews their own entry. */
+    /** Nobody reviews an entry they submitted, or one that replaced an entry they submitted. */
     record OwnEntry() implements EntryError {}
 
     record TermsMissing() implements EntryError {}

@@ -9,7 +9,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import org.springframework.transaction.support.TransactionTemplate;
 import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.PackEntryRepo;
@@ -219,11 +218,12 @@ public class PackPublisher {
         return snapshot.path().startsWith("drafts/") ? entries.baseVoice(language) : Optional.empty();
     }
 
-    /** The submitters of {@code rows}, without any email address they typed. */
+    /** The authors of {@code rows}, without any email address they typed. */
     private List<Contributor> contributorsOf(String language, List<PackRow> rows) {
-        Set<UUID> submitters = rows.stream().map(row -> row.entry().submitter()).collect(Collectors.toSet());
+        Set<UUID> authors =
+                entries.authorsOf(rows.stream().map(row -> row.entry().id()).toList());
         return entries.contributors(language).stream()
-                .filter(person -> submitters.contains(person.user()))
+                .filter(person -> authors.contains(person.user()))
                 .map(person -> new Contributor(person.user(), Emails.masked(person.sources()), masked(person.credit())))
                 .toList();
     }

@@ -10,8 +10,10 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -53,6 +55,14 @@ class PackPublisherTest {
         @Override
         public List<Contributor> contributors(String language) {
             return contributors;
+        }
+
+        @Override
+        public Set<UUID> authorsOf(List<UUID> ids) {
+            return rows.stream()
+                    .filter(row -> ids.contains(row.entry().id()))
+                    .map(row -> row.entry().submitter())
+                    .collect(Collectors.toSet());
         }
 
         @Override

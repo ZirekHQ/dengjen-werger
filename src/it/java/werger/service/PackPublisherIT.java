@@ -437,6 +437,21 @@ class PackPublisherIT {
                 id, "unused", role, UserStatus.ACTIVE, ZoneId.of("UTC"), Optional.empty(), Optional.empty(), false);
     }
 
+    @Test
+    void the_pack_names_the_volunteer_whose_entry_a_maintainer_edited() {
+        User volunteer = account(fixture.newUser(), Role.CONTRIBUTOR);
+        service.acceptTerms(volunteer, "a village elder", new Credit.None());
+        entries.addSpeaker(language, volunteer.id());
+        User maintainer = account(fixture.newUser(), Role.MAINTAINER);
+        service.acceptTerms(maintainer, "the maintainer's ear", new Credit.None());
+        PackEntry edited = changed(maintainer, saved(volunteer, draft("a")), "e");
+        assertThat(service.override(maintainer, edited.id())).isInstanceOf(Result.Ok.class);
+
+        publish();
+
+        assertThat(target.proposed.getLast()).contains("a village elder", "the maintainer's ear");
+    }
+
     private User author() {
         User user = account(submitter, Role.CONTRIBUTOR);
         service.acceptTerms(user, "my own speech", new Credit.None());

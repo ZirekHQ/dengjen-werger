@@ -73,7 +73,7 @@ final class PackDescription {
 
     /**
      * Names what a reviewer has to check: {@code rows} are the pack's entries, {@code dropped} those the file on main
-     * holds and this one cannot, {@code people} the submitters. Past the length limit, the lists of entries are cut
+     * holds and this one cannot, {@code people} the authors. Past the length limit, the lists of entries are cut
      * before the credits and the sources, and each cut list says how many lines it leaves out.
      */
     static String of(

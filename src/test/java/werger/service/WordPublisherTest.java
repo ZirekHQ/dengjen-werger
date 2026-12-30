@@ -10,8 +10,10 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import werger.adapters.db.HandRuleRepo;
@@ -51,6 +53,14 @@ class WordPublisherTest {
         @Override
         public List<Contributor> contributors(String language) {
             return contributors;
+        }
+
+        @Override
+        public Set<UUID> authorsOf(List<UUID> ids) {
+            return rows.stream()
+                    .filter(row -> ids.contains(row.entry().id()))
+                    .map(row -> row.entry().submitter())
+                    .collect(Collectors.toSet());
         }
 
         @Override

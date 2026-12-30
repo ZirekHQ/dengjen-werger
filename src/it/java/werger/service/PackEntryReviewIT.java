@@ -423,6 +423,45 @@ class PackEntryReviewIT {
         assertThat(reviews(id)).isEqualTo(2);
     }
 
+    /** The submitter's word after the maintainer, who also speaks the language, edited it twice. */
+    private UUID editedTwice(UUID old) {
+        User editor = speakingMaintainer();
+        service.acceptTerms(editor, "my own speech", new Credit.None());
+        UUID first = service.replace(editor, old, spelling("b")).fold(error -> null, PackEntry::id);
+        return service.replace(editor, first, spelling("c")).fold(error -> null, PackEntry::id);
+    }
+
+    private void assertNoAuthorReviews(UUID id) {
+        for (User author : List.of(submitter, maintainer)) {
+            assertThat(service.nextForReview(author, language)).isEmpty();
+            assertThat(approve(author, id)).isEqualTo(Result.err(new EntryError.OwnEntry()));
+            assertThat(reject(author, id)).isEqualTo(Result.err(new EntryError.OwnEntry()));
+        }
+        assertThat(reviews(id)).isZero();
+    }
+
+    @Test
+    void no_author_reviews_an_entry_that_a_maintainer_edited() {
+        UUID id = editedTwice(saved("a"));
+
+        assertNoAuthorReviews(id);
+        assertThat(approve(second, id)).isEqualTo(Result.ok(PackEntryStatus.APPROVED));
+    }
+
+    @Test
+    void no_author_reviews_an_edit_of_a_landed_entry() {
+        assertNoAuthorReviews(editedTwice(marked("a", "landed")));
+    }
+
+    @Test
+    void no_author_settles_the_mark_of_a_maintainers_own_edit() {
+        UUID id = editedTwice(saved("a"));
+        service.override(maintainer, id);
+
+        assertNoAuthorReviews(id);
+        assertThat(row(id)).isEqualTo("one_speaker true 1");
+    }
+
     @Test
     void the_same_reviewer_twice_is_a_conflict() {
         UUID id = saved("a");

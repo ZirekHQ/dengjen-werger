@@ -163,7 +163,7 @@ public class PackEntryService {
         if (entry.isEmpty() || read.isEmpty()) {
             return Result.err(new EntryError.NotFound());
         }
-        if (entry.get().submitter().equals(reviewer.id())) {
+        if (entries.authorsOf(List.of(id)).contains(reviewer.id())) {
             return Result.err(new EntryError.OwnEntry());
         }
         if (!entries.isSpeaker(entry.get().language(), reviewer.id())) {

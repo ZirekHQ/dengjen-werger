@@ -119,8 +119,11 @@ it's enforced by convention and PR review only.
 * *Volunteer pack entries are never edited in place* (#164, #165). A
  `PackEntry` is a Sound or a Spelling of one language, stored in `pack_entries`
  (`V11`). The database allows one live entry per language, kind and key (the
- symbol of a Sound, the letters of a Spelling), and forbids a review of one's
- own entry. A change marks the old entry `superseded` and inserts a new one
+ symbol of a Sound, the letters of a Spelling). The authors of an entry are its
+ submitter and the submitters of every entry it replaced
+ (`pack_entry_authors`, `V16`), so a maintainer's edit keeps the volunteer an
+ author. The database forbids an author's review, and the pack and its pull
+ request credit every author of an entry they hold. A change marks the old entry `superseded` and inserts a new one
  that waits for review; a withdrawal only marks it. Only the submitter or a
  maintainer does either. `landed` records that an entry is in the pack, in any
  status, and such an entry cannot be withdrawn. A change of it records it in
@@ -138,9 +141,9 @@ it's enforced by convention and PR review only.
  credit to none and keeps its sources.
 * *A second speaker reviews each volunteer entry* (#166). `GET
  /languages/{code}/entries/next` gives a speaker the oldest waiting entry that
- is not theirs and that they have not reviewed; `POST .../{id}/review` records
- the verdict. Only speakers review, maintainers included, and nobody reviews
- their own entry. `POST .../{id}/override` lets a maintainer confirm a waiting
+ they are no author of and have not reviewed; `POST .../{id}/review` records
+ the verdict. Only speakers review, maintainers included, and no author reviews
+ an entry. `POST .../{id}/override` lets a maintainer confirm a waiting
  entry alone, which sets `one_speaker` and `overridden_by`; the entry response
  shows the mark as `oneSpeaker`. That maintainer cannot settle the mark.
  Another speaker's approval removes it, and a rejection reopens the entry as
