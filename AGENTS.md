@@ -8,6 +8,7 @@ Commitment and peer-review layer in front of translation platforms (first target
 |---|---|
 | Run | `./gradlew bootRun` |
 | Unit tests, 80% JaCoCo gate, Spotless check | `./gradlew check` |
+| Page script tests (Node) | `node --test "src/test/js/*.test.mjs"` |
 | Fix formatting | `./gradlew spotlessApply` |
 | Integration tests (disposable Compose Postgres) | `./gradlew integrationTest` |
 | E2E tests (live Crowdin, manual only) | `./gradlew e2e` |

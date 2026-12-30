@@ -31,10 +31,11 @@ pull requests on ZirekHQ/eDeng and ZirekHQ/dengjen"]
 
 One Spring Boot service holds all backend logic. There is no separate service
 boundary yet. Besides the SPA and Crowdin, it calls the `dengjen-tts-grpc`
-speech engine for the listening page's audio (the engine listens on loopback
+speech engine for the listening page's and the volunteer entries' audio (the engine listens on loopback
 only, so it runs in the same host or pod) and GitHub, as the Werger App, to
 propose approved pack entries to eDeng and approved pronunciation fixes to
-dengjen's lexicon.
+dengjen's lexicon. Every engine call carries the value of
+`DENGJEN_GRPC_AUTH_TOKEN` as a bearer token; a blank setting sends no token.
 
 == Backend layering (ports &amp; adapters)
 
@@ -42,7 +43,7 @@ dengjen's lexicon.
 src/main/java/werger/
 ├── domain/    records, enums, sealed WorkItemStatus — pure data + state machine, zero I/O
 ├── ports/     TranslationSource, MachineTranslationSource, LexiconTarget, PackTarget, SpeechSynthesizer,
-│              SignInRecords, Result, SourceError, MtError, SynthesisError, SignInRecordError
+│              VoiceCatalogue, PhonemeSynthesizer, SignInRecords, Result, SourceError, MtError, SynthesisError, SignInRecordError
 │                                    — interfaces the domain depends on
 ├── adapters/
 │   ├── crowdin/         CrowdinClient + response records (RestClient) — implements TranslationSource
@@ -50,7 +51,9 @@ src/main/java/werger/
 │   │                    — implements MachineTranslationSource
 │   ├── github/          GitHubClient, GitHubLexiconTarget, GitHubPackTarget, GitHubAppToken (RestClient)
 │   │                    — implements LexiconTarget and PackTarget
-│   ├── dengjen/         DengjenGrpcSynthesizer, DengjenProto (gRPC to dengjen-tts-grpc) — implements SpeechSynthesizer
+│   ├── dengjen/         DengjenGrpcSynthesizer, DengjenBaseVoices, DengjenCalls, DengjenProto (gRPC to
+│   │                    dengjen-tts-grpc) — implement SpeechSynthesizer, VoiceCatalogue and PhonemeSynthesizer;
+│   │                    EngineAuth is the client interceptor that adds the bearer header
 │   ├── supabase/        SupabaseAdmin (RestClient, Auth admin API) — implements SignInRecords
 │   └── db/              Db, DbConfig, *Repo (UserRepo, PronunciationFixRepo, ...) — HikariCP pool over pgjdbc
 ├── service/   DraftCredit           — pure: scores a submission against its machine-translated draft
@@ -58,12 +61,13 @@ src/main/java/werger/
 │              SignInService         — finds or creates the user, refuses a subject that deleted an account
 │              SignInRemoval         — deletes sign-in records, and retries until each is gone
 ├── http/      HealthController, MeController, PronunciationFixController, PackEntryController,
-│              PackRenderController, ListeningController — HTTP entrypoints;
+│              PackRenderController, ListeningController, VolunteerSpeechController — HTTP entrypoints;
 │              SupabaseAuth checks sign-in tokens, SignedInUser asks SignInService for the user.
 │              PageController writes the Supabase address and publishable key into the page;
 │              SupabaseAuth sends a Content Security Policy under which the page's requests go only to
 │              this server and to the Supabase project address
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
+├── PublishingWiring                 — the part of the composition root that publishes packs to eDeng
 └── WergerApplication                — Spring Boot entrypoint
 ----
 
@@ -128,7 +132,9 @@ it's enforced by convention and PR review only.
  accepted volunteer terms. While a language has no speaker, the submitter of an
  entry becomes one; after that only its speakers and maintainers add entries,
  decided under a lock on the language row. Purging an account keeps its speaker
- rows, but a deleted account no longer counts as a speaker. Purging also sets its
+ rows, but a deleted account no longer counts as a speaker. A suspended account
+ does not count while it is suspended, so a language whose only speakers are
+ suspended takes entries like one without a speaker. Purging also sets its
  credit to none and keeps its sources.
 * *A second speaker reviews each volunteer entry* (#166). `GET
  /languages/{code}/entries/next` gives a speaker the oldest waiting entry that
@@ -196,7 +202,9 @@ it's enforced by convention and PR review only.
  that is not Werger's settle nothing. An entry the pack cannot take displaces no
  other. A pull request body over its length limit cuts the lists of entries
  first and says how many lines it leaves out. Accepting the terms and deleting an
- account ask for a run in each language the person has entries in. A withdrawn entry that the file on main
+ account ask for a run in each language the person has entries in. A source that
+ the file does not name yet makes a pull request on its own, without an entry
+ change. A withdrawn entry that the file on main
  holds is the exception: it does not win, and the next pull request removes it or
  restores the entry before it. A landed entry that a merged change
  replaced never returns to the pack. While a later change of the landed entry is
@@ -210,12 +218,60 @@ it's enforced by convention and PR review only.
  file only if
  it is byte for byte what Werger renders from its own entries of that language,
  apart from the values of `min_engine`, `inventory_version` and `source`. Any
- other hand edit stops publishing for that language, and Werger closes its open
- pull request, which would overwrite that edit. A hand-edited `source`
+ other hand edit of `language.toml` stops Werger writing that file. Unless the
+ word file below is there, publishing stops for that language, and Werger closes
+ its open pull request, which would overwrite that edit. A hand-edited `source`
  line is merged: the next pull request names its parts and the contributors'
  sources, split at `; `. Without the GitHub App settings nothing is published.
  `POST /packs/render` returns the pack of unsaved entries and stores nothing;
  it answers 422 `no-spelling` when no spelling can be kept.
+* *A pack with hand-written parts gets its words in `volunteers.tsv`* (#172).
+ Werger reads `volunteers.tsv` beside `language.toml`, at the same commit, and
+ proposes only that file. It never writes such a `language.toml`. A maintainer
+ creates the file once, with exactly this line, a tab between the three names
+ and a newline at the end:
++
+----
+written	say	note
+----
++
+The maintainer also adds its `[[data]]` entry to `language.toml`, with
+`licence = "CC0-1.0"` and a `source`. Without the file, nothing is published, as
+above. Werger owns the file while it is byte for byte the header and the sorted
+rows of its own entries, without notes. A spelling gives one row: its written
+example, and its reading between slashes. Letter rules and sounds have no place
+in the file, so the pull request body lists them for the maintainer to add by
+hand. From `language.toml` Werger reads the `inventory`, `fold` and
+`tokens.joiners` that eDeng's word list loader uses, and leaves out a row that
+loader would refuse, or one that holds an email address; the body lists the
+entries left out. Two words are one when the loader takes them for one, and then
+the reading submitted last counts. A landed spelling whose change is open stays
+landed until the file holds a confirmed change, so that a rejection or a
+withdrawal can give it back. Werger does not read `words.tsv`: eDeng's
+check stops on a word that is in both files and names both. A sound is never
+`landed` through this file, and a change of a letter rule or sound alone makes no
+pull request, since the file stays the same. A new source makes none either,
+because the file names none.
+* *Werger lists the rules a maintainer must add by hand* (#172). A rule is
+  content, not an entry: the letters and sounds of a spelling, or the symbol and
+  class of a sound, in one language. `pack_hand_rules` (`V15`) stores it. A run
+  that reads the word file updates the list in one transaction, under the
+  language's publish lock and also when there is nothing to propose. It adds
+  each rule of an entry in the pack, except a sound that the `inventory` already
+  holds in that class. It removes each rule, confirmed or not, that no such
+  entry has; an entry that reviewers rejected does not count. A confirmed rule
+  stays while an entry of the same content waits for review, so an edit of the
+  example, reading or note keeps the confirmation. The run of a fully generated
+  pack empties the language's list, and a run that ends before it reads the
+  files, or finds a file that is not Werger's, leaves it. A spelling with a
+  sound that the `inventory` lacks stays out of the word file, so its letter
+  rule is listed only after the maintainer adds the sound. Of two spellings that
+  give the same word, only the newer one's rule is listed, unless the older one
+  is landed with an open change. `GET /hand-rules` gives a maintainer the
+  waiting rules of all languages, `POST /hand-rules/{id}/confirm` records who
+  added one, and the page shows both. An entry's `waitingForMaintainer` is true
+  while its rule waits. The word lands whether or not the rule is confirmed.
+  Werger does not list rules to remove from eDeng by hand.
 * *A speaker invites another speaker by link* (#167). `POST
  /languages/{code}/invites` gives a speaker of the language, and no one else, a
  link `<base>/?invite=<token>` below `WERGER_BASE_URL`, never below the
@@ -231,6 +287,18 @@ it's enforced by convention and PR review only.
  accepting account, then the link and its sender's account, so two users cannot
  both use it, a purged or suspended account cannot join, and the sender cannot
  be purged or suspended during an accept. The site sends no email.
+* *A language without a voice is heard in a base voice* (#168). `GET
+ /languages/{code}/base-voices` lists the installed voices that name a sound
+ set, ordered by how many of the language's sounds each shares, then by key; the
+ stored voice, or else the first, is marked selected. The language's sounds are
+ those of its live sound and spelling entries. `PUT
+ /languages/{code}/base-voice` stores the choice under the rules for adding an
+ entry. `POST /languages/{code}/speech` takes phonemes and returns WAV audio in
+ the stored voice; a symbol outside the voice's sound set is refused with 422,
+ never dropped. The server holds no sound table and the engine gets no text.
+ `DengjenBaseVoices` loads each installed voice once to read its sound set and
+ keeps the descriptor. No transaction is open during an engine call. While the
+ engine is down these calls answer 503 and entries still list and save.
 * *The Data API roles get nothing from the tables* (#178). Every table has row
  level security with no policy (`V13`), so a role that is neither the owner nor
  its member and has no `BYPASSRLS` gets no rows, whatever its grants are.

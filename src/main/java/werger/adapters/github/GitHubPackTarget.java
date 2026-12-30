@@ -38,6 +38,13 @@ public class GitHubPackTarget implements PackTarget {
     }
 
     @Override
+    public Result<SourceError, Snapshot> beside(Snapshot pack, String name) {
+        String path = pack.path().substring(0, pack.path().lastIndexOf('/') + 1) + name;
+        return GitHubProposal.attempt(
+                () -> new Snapshot(github.findFile(path, pack.revision()), pack.revision(), path));
+    }
+
+    @Override
     public Result<SourceError, Void> withdraw(String language, BooleanSupplier held) {
         return GitHubProposal.attempt(() -> {
             github.openPull(branch(language)).ifPresent(pull -> {

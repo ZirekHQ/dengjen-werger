@@ -49,6 +49,12 @@ record PackInventory(List<String> vowels, List<String> consonants) {
                 && soundCount(spelling.exampleSaid(), all).isPresent();
     }
 
+    /** Whether {@code group}, one run of a reading without whitespace, is made of these sounds. */
+    boolean splits(String group) {
+        return split(group, Stream.concat(vowels.stream(), consonants.stream()).collect(Collectors.toSet()))
+                .isPresent();
+    }
+
     static boolean holdsAddress(PackEntry entry) {
         return addressField(entry).isPresent();
     }

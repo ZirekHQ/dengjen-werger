@@ -149,6 +149,52 @@ class GitHubPackTargetTest {
     }
 
     @Test
+    void the_word_file_is_read_beside_the_manifest_at_the_same_commit() {
+        String words = "crates/edeng-zxx/pack/volunteers.tsv";
+        expectFile(words, "main-sha", "written\tsay\tnote\n");
+        PackTarget.Snapshot manifest = new PackTarget.Snapshot(Optional.of("schema = 1\n"), "main-sha", CRATE);
+
+        assertThat(target.beside(manifest, "volunteers.tsv"))
+                .isEqualTo(Result.ok(new PackTarget.Snapshot(Optional.of("written\tsay\tnote\n"), "main-sha", words)));
+        server.verify();
+    }
+
+    @Test
+    void a_missing_word_file_is_reported_empty() {
+        expectNoFile("drafts/zxx/volunteers.tsv", "main-sha");
+        PackTarget.Snapshot manifest = new PackTarget.Snapshot(Optional.of("schema = 1\n"), "main-sha", DRAFT);
+
+        assertThat(target.beside(manifest, "volunteers.tsv"))
+                .isEqualTo(
+                        Result.ok(new PackTarget.Snapshot(Optional.empty(), "main-sha", "drafts/zxx/volunteers.tsv")));
+        server.verify();
+    }
+
+    @Test
+    void a_word_file_proposal_commits_that_file_alone() {
+        String words = "crates/edeng-zxx/pack/volunteers.tsv";
+        expectOpenPulls("[]");
+        server.expect(requestTo(REPO + "git/commits/main-sha"))
+                .andRespond(withSuccess(
+                        "{\"sha\":\"main-sha\",\"tree\":{\"sha\":\"main-tree\"}}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(REPO + "git/trees"))
+                .andExpect(jsonPath("$.tree.length()").value(1))
+                .andExpect(jsonPath("$.tree[0].path").value(words))
+                .andRespond(withSuccess("{\"sha\":\"new-tree\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(REPO + "git/commits"))
+                .andRespond(withSuccess("{\"sha\":\"proposal-sha\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(REPO + "git/refs")).andRespond(withStatus(HttpStatus.CREATED));
+        server.expect(requestTo(REPO + "pulls"))
+                .andRespond(withSuccess(
+                        "{\"number\":8,\"html_url\":\"https://github.com/ZirekHQ/eDeng/pull/8\"}",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(propose(Optional.of("written\tsay\tnote\n"), words, () -> true))
+                .isEqualTo(Result.ok(URI.create("https://github.com/ZirekHQ/eDeng/pull/8")));
+        server.verify();
+    }
+
+    @Test
     void withdrawing_closes_the_open_pull_request_and_leaves_the_branch() {
         expectOpenPulls(PULL);
         server.expect(requestTo(REPO + "pulls/7"))

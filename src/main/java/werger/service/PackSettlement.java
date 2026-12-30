@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -23,20 +24,35 @@ import werger.domain.ReviewState;
  * again when every later change is rejected or withdrawn.
  */
 final class PackSettlement {
+    /** A live entry first, then the one submitted last. */
+    static final Comparator<PackRow> PREFERENCE = Comparator.<PackRow, Boolean>comparing(PackSettlement::live)
+            .thenComparing(row -> row.entry().submittedAt())
+            .thenComparing(PackSettlement::id);
+
     private final Map<UUID, PackRow> read;
     private final Map<UUID, PackRow> now;
     private final Map<UUID, PackRow> next;
     private final Set<UUID> replaced;
     // Entries that a later run settles together with the one that changed during this run.
     private final Set<UUID> deferred = new HashSet<>();
-    private final Predicate<PackEntry> held;
+    private final Holding holding;
 
-    private PackSettlement(List<PackRow> read, List<PackRow> now, Predicate<PackEntry> held) {
+    /**
+     * How a file is read: whether it names an entry, which entries it cannot tell apart, which of those is the one it
+     * holds, and whether a landed entry stays landed while its change is open.
+     */
+    record Holding(
+            Predicate<PackEntry> held,
+            Function<PackEntry, PackRows.Key> key,
+            Comparator<PackRow> preference,
+            Predicate<PackEntry> keptWhileOpen) {}
+
+    private PackSettlement(List<PackRow> read, List<PackRow> now, Holding holding) {
         this.read = byId(read);
         this.now = byId(now);
         this.next = byId(now);
         this.replaced = now.stream().flatMap(row -> row.supersedes().stream()).collect(Collectors.toSet());
-        this.held = held;
+        this.holding = holding;
     }
 
     /**
@@ -45,7 +61,11 @@ final class PackSettlement {
      * whose status, mark or round differs between the two is left for a later run, with all that hangs on it.
      */
     static List<PackRow> changes(List<PackRow> read, List<PackRow> now, Predicate<PackEntry> held) {
-        PackSettlement settlement = new PackSettlement(read, now, held);
+        return changes(read, now, new Holding(held, PackRows.Key::of, PREFERENCE, _ -> false));
+    }
+
+    static List<PackRow> changes(List<PackRow> read, List<PackRow> now, Holding holding) {
+        PackSettlement settlement = new PackSettlement(read, now, holding);
         List<PackRow> winners = settlement.winners();
         Set<UUID> ids = winners.stream().map(PackSettlement::id).collect(Collectors.toSet());
         winners.forEach(winner -> settlement.land(winner, ids));
@@ -63,19 +83,46 @@ final class PackSettlement {
         return row.entry().id();
     }
 
-    /** One entry for each key the file holds: a live one first, then the one submitted last. */
+    /** One entry for each key the file holds. */
     private List<PackRow> winners() {
-        Comparator<PackRow> preference = Comparator.<PackRow, Boolean>comparing(PackSettlement::live)
-                .thenComparing(row -> row.entry().submittedAt())
-                .thenComparing(PackSettlement::id);
-        return List.copyOf(now.values().stream()
-                .filter(row -> mayBeInFile(row) && held.test(row.entry()))
+        List<PackRow> held = now.values().stream()
+                .filter(row -> mayBeInFile(row) && holding.held().test(row.entry()))
+                .toList();
+        Set<PackRows.Key> reserved =
+                held.stream().filter(this::awaited).map(this::key).collect(Collectors.toSet());
+        return List.copyOf(held.stream()
+                .filter(row -> !reserved.contains(key(row)) || row.state().landed() || succeedsAwaited(row))
                 .collect(Collectors.toMap(
-                        row -> PackRows.Key.of(row.entry()),
+                        this::key,
                         row -> row,
-                        (a, b) -> preference.compare(a, b) >= 0 ? a : b,
+                        (a, b) -> holding.preference().compare(a, b) >= 0 ? a : b,
                         LinkedHashMap::new))
                 .values());
+    }
+
+    private PackRows.Key key(PackRow row) {
+        return holding.key().apply(row.entry());
+    }
+
+    /** A landed entry whose change is open, until the file holds a confirmed one. */
+    private boolean awaited(PackRow row) {
+        if (!row.state().landed()
+                || row.state().status() != PackEntryStatus.SUPERSEDED
+                || !holding.keptWhileOpen().test(row.entry())) {
+            return false;
+        }
+        List<PackRow> open = now.values().stream()
+                .filter(change -> live(change) && ancestors(change).contains(id(row)))
+                .toList();
+        return !open.isEmpty() && open.stream().noneMatch(this::takesOver);
+    }
+
+    private boolean takesOver(PackRow change) {
+        return PackRows.confirmed(change.state().status()) && holding.held().test(change.entry());
+    }
+
+    private boolean succeedsAwaited(PackRow row) {
+        return ancestors(row).stream().map(now::get).anyMatch(older -> older != null && awaited(older));
     }
 
     /**
@@ -112,8 +159,11 @@ final class PackSettlement {
     }
 
     /** A landed entry of the winner's key, or one the winner replaced that is landed or was restored meanwhile. */
-    private static boolean displaced(PackRow row, PackRow winner, boolean ancestor) {
-        boolean sameKey = PackRows.Key.of(row.entry()).equals(PackRows.Key.of(winner.entry()));
+    private boolean displaced(PackRow row, PackRow winner, boolean ancestor) {
+        if (!ancestor && awaited(row)) {
+            return false;
+        }
+        boolean sameKey = key(row).equals(key(winner));
         return row.state().landed() ? sameKey || ancestor : ancestor && live(row);
     }
 
@@ -164,8 +214,8 @@ final class PackSettlement {
     /** An entry the file no longer holds has left the pack, and nothing stands in for it. */
     private void dropUnheld() {
         next.values().stream()
-                .filter(row -> row.state().landed() && !held.test(row.entry()) && !stale(now.get(id(row))))
-                .filter(row -> !deferred.contains(id(row)))
+                .filter(row -> row.state().landed() && !holding.held().test(row.entry()) && !stale(now.get(id(row))))
+                .filter(row -> !deferred.contains(id(row)) && !awaited(row))
                 .toList()
                 .forEach(row -> {
                     next.put(id(row), outOfPack(next.get(id(row)), false));
@@ -241,10 +291,7 @@ final class PackSettlement {
     }
 
     private static boolean live(PackRow row) {
-        return switch (row.state().status()) {
-            case PENDING_REVIEW, APPROVED, ONE_SPEAKER, LANDED -> true;
-            case REJECTED, SUPERSEDED -> false;
-        };
+        return row.state().status().live();
     }
 
     private List<PackRow> changed() {

@@ -122,7 +122,6 @@ public class PackEntryRepo {
                 "select distinct language_code from pack_entries order by language_code", String.class);
     }
 
-    /** The languages in which {@code user} has submitted an entry. */
     public List<String> languagesOf(UUID user) {
         return jdbc.queryForList(
                 "select distinct language_code from pack_entries where submitter_id = ? order by language_code",
@@ -243,6 +242,14 @@ public class PackEntryRepo {
                 .findFirst();
     }
 
+    public void setBaseVoice(String language, String key) {
+        jdbc.update("update languages set base_voice = ? where code = ?", key, language);
+    }
+
+    public boolean hasLanguage(String code) {
+        return exists("select exists (select 1 from languages where code = ?)", code);
+    }
+
     /**
      * The rows of {@link #packRows}, locked until the transaction ends. The newest submitted come first: a review or a
      * withdrawal of a change locks the change before the landed entry it stands in for, and the same order here avoids
@@ -300,19 +307,19 @@ public class PackEntryRepo {
                 .isEmpty();
     }
 
-    /** A speaker whose account is deleted does not count. */
+    /** A speaker whose account is suspended or deleted does not count. */
     public boolean hasSpeaker(String language) {
         return exists("""
                 select exists (select 1 from language_speakers s join users u on u.id = s.user_id
-                where s.language_code = ? and u.status <> 'deleted')
+                where s.language_code = ? and u.status = 'active')
                 """, language);
     }
 
-    /** A speaker whose account is deleted does not count. */
+    /** A speaker whose account is suspended or deleted does not count. */
     public boolean isSpeaker(String language, UUID user) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 select exists (select 1 from language_speakers s join users u on u.id = s.user_id
-                where s.language_code = ? and s.user_id = ? and u.status <> 'deleted')
+                where s.language_code = ? and s.user_id = ? and u.status = 'active')
                 """, Boolean.class, language, user));
     }
 

@@ -23,15 +23,17 @@ final class PackSource {
 
     /**
      * The TOML literal that names the parts of {@code line}, the file's own literal, and of {@code contributed}. A
-     * contributed part that names no source is left out; a part of the file is never dropped.
+     * contributed part that names no source is left out. The fallback text is left out of both and stands only when no
+     * other part remains; no other part of the file is dropped.
      */
     static String merged(Optional<String> line, List<String> contributed) {
-        Stream<String> filed = line.stream()
-                .map(PackSource::decoded)
-                .flatMap(PackSource::parts)
-                .filter(part -> !part.equals(FALLBACK));
+        Stream<String> filed = line.stream().map(PackSource::decoded).flatMap(PackSource::parts);
         Stream<String> added = contributed.stream().flatMap(PackSource::parts).filter(PackSource::namesASource);
-        String joined = Stream.concat(filed, added).distinct().sorted().collect(Collectors.joining("; "));
+        String joined = Stream.concat(filed, added)
+                .filter(part -> !part.equals(FALLBACK))
+                .distinct()
+                .sorted()
+                .collect(Collectors.joining("; "));
         return PackFile.quoted(joined.isEmpty() ? FALLBACK : joined);
     }
 

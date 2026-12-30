@@ -75,10 +75,14 @@ Postgres that matches the database defaults:
 |The site's own address, an `http` or `https` URL that starts every invitation link; defaults to `http://localhost:8080`
 |`DENGJEN_GRPC_TARGET`
 |Where `dengjen-tts-grpc` listens, as `host:port`; defaults to `localhost:49314`. The server binds loopback only, so it runs beside Werger
+|`DENGJEN_GRPC_AUTH_TOKEN`
+|The access token that `dengjen-tts-grpc` reads from the same variable; Werger sends it with every call. Surrounding white space is trimmed. Only the characters `!` to `~`, or Werger does not start. Use a hex or base64 token: Spring expands `${` and `#{` in the value, and its start error can print the value. Werger keeps the logger `io.grpc.netty.shaded.io.grpc.netty.NettyClientHandler` at `INFO`, because at `DEBUG` it prints the token; a setting for that exact logger overrides this. Leave the variable unset only when the gRPC server runs with `DENGJEN_GRPC_ALLOW_UNAUTHENTICATED=1`
 |`DENGJEN_VOICE_CONFIG`
 |The voice's `.onnx.json` path as the gRPC server sees it. Unset, the page shows the sentences but has no audio
+|`DENGJEN_VOICES_DIR`
+|The gRPC server's voice directory as that server sees it, for hearing volunteer entries in a base voice (`<model type>/<key>/<key>.onnx.json` below it). Unset, base voices are unavailable. Needs a dengjen release later than 5.1.0. The gRPC server also needs `DENGJEN_GRPC_VOICES_DIR` (that same directory), `DENGJEN_GRPC_VOICES_CATALOGUE_URL` and `DENGJEN_GRPC_VOICES_FILES_BASE_URL`, or it cannot list the installed voices, and `DENGJEN_GRPC_MAX_VOICES` on the gRPC server must be at least the number of installed voices plus one
 |`DENGJEN_GRPC_DEADLINE`
-|How long one synthesis call may take; defaults to `30s`
+|How long one engine call may take; defaults to `30s`
 |`GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`
 |The Werger GitHub App: its App ID, its installation ID on the `ZirekHQ` organization, and the private key PEM as GitHub downloads it. Install the App on `ZirekHQ/eDeng`, where approved pack entries become pull requests, and on `ZirekHQ/dengjen`, for lexicon pull requests once the jobs endpoint runs that publisher. It needs read and write access to contents and pull requests. If any of the three is unset, the site runs and publishes nothing
 |===
@@ -119,6 +123,12 @@ Run the test suite:
 
 `check` runs the unit tests, the 80% JaCoCo coverage gate and the
 Spotless format check; `./gradlew spotlessApply` fixes formatting.
+
+The page script has its own tests, which need Node.js and no packages:
+
+----
+node --test "src/test/js/*.test.mjs"
+----
 
 == Docs
 

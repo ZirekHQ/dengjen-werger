@@ -22,6 +22,7 @@ spring-boot-starter-webmvc-test = { module = "org.springframework.boot:spring-bo
 spring-jdbc = { module = "org.springframework:spring-jdbc" }
 hikaricp = { module = "com.zaxxer:HikariCP" }
 postgresql = { module = "org.postgresql:postgresql" }
+jackson-dataformat-toml = { module = "tools.jackson.dataformat:jackson-dataformat-toml" }
 tomcat-embed-core = { module = "org.apache.tomcat.embed:tomcat-embed-core", version.ref = "tomcat" }
 tomcat-embed-el = { module = "org.apache.tomcat.embed:tomcat-embed-el", version.ref = "tomcat" }
 tomcat-embed-websocket = { module = "org.apache.tomcat.embed:tomcat-embed-websocket", version.ref = "tomcat" }

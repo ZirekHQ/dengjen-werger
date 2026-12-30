@@ -1,6 +1,7 @@
 package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 import static werger.service.PackEntries.sound;
 import static werger.service.PackEntries.spelling;
 import static werger.service.PackEntries.vowel;
@@ -14,6 +15,7 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Contributor;
 import werger.domain.Credit;
@@ -96,6 +98,11 @@ class PackPublisherTest {
         }
 
         @Override
+        public Result<SourceError, Snapshot> beside(Snapshot pack, String name) {
+            return Result.ok(new Snapshot(Optional.empty(), pack.revision(), name));
+        }
+
+        @Override
         public Result<SourceError, URI> propose(
                 String language, Snapshot base, String file, String description, BooleanSupplier held) {
             proposed.add(file);
@@ -111,7 +118,8 @@ class PackPublisherTest {
     private final StubEntries entries = new StubEntries();
     private final StubTarget target = new StubTarget();
     private final StubLock lock = new StubLock();
-    private final PackPublisher publisher = new PackPublisher(entries, target, NoTransactions.template(), lock);
+    private final PackPublisher publisher =
+            new PackPublisher(entries, mock(HandRuleRepo.class), target, NoTransactions.template(), lock);
 
     private PackEntry row(PackEntry entry, PackEntryStatus status, boolean landed) {
         return row(entry, status, landed, 1, Optional.empty());
@@ -167,7 +175,8 @@ class PackPublisherTest {
                     Optional.empty(),
                     Optional.empty()));
         }
-        new PackPublisher(held, written, NoTransactions.template(), new StubLock()).publish("zxx");
+        new PackPublisher(held, mock(HandRuleRepo.class), written, NoTransactions.template(), new StubLock())
+                .publish("zxx");
         return written.proposed.getFirst();
     }
 
@@ -204,7 +213,8 @@ class PackPublisherTest {
         base();
         approved(a);
 
-        new PackPublisher(entries, target, NoTransactions.recording(entries.events), lock).publish("zxx");
+        new PackPublisher(entries, mock(HandRuleRepo.class), target, NoTransactions.recording(entries.events), lock)
+                .publish("zxx");
 
         assertThat(entries.events).containsExactly("begin", "lock", "store", "commit");
     }
@@ -530,14 +540,52 @@ class PackPublisherTest {
     }
 
     @Test
-    void another_source_alone_makes_no_proposal() {
+    void a_source_the_file_does_not_name_is_proposed_without_an_entry_change() {
         PackEntry a = vowel("a");
         target.content = Optional.of(packOf(a).replace("Knowledge of volunteers on Werger", "an older source"));
         base();
         row(a, PackEntryStatus.LANDED, true);
         contributor(a, "a newer source", new Credit.None());
 
+        publish();
+
+        assertThat(target.proposed.getFirst()).contains("source = \"a newer source; an older source\"");
+    }
+
+    @Test
+    void a_hand_formatted_source_line_that_names_every_source_makes_no_proposal() {
+        PackEntry a = vowel("a");
+        target.content =
+                Optional.of(packOf(a).replace("\"Knowledge of volunteers on Werger\"", "'zeta; a newer source'"));
+        base();
+        row(a, PackEntryStatus.LANDED, true);
+        contributor(a, "a newer source", new Credit.None());
+
         assertThat(publish()).isEqualTo(new PackPublication.UpToDate());
+    }
+
+    @Test
+    void the_fallback_text_as_a_contributed_source_is_not_proposed_again_after_the_merge() {
+        PackEntry a = vowel("a");
+        target.content = Optional.of(packOf(a).replace("Knowledge of volunteers on Werger", "an older source"));
+        base();
+        row(a, PackEntryStatus.LANDED, true);
+        contributor(a, "Knowledge of volunteers on Werger; a newer source", new Credit.None());
+        publish();
+        target.content = Optional.of(target.proposed.getFirst());
+
+        assertThat(publish()).isEqualTo(new PackPublication.UpToDate());
+    }
+
+    @Test
+    void the_cut_note_counts_lines_not_entries() {
+        base();
+        PackEntry a = approved(vowel("a"));
+        contributor(a, "x".repeat(70_000) + "\nsecond\nthird", new Credit.None());
+
+        publish();
+
+        assertThat(target.descriptions.getFirst()).contains("(3 more lines left out");
     }
 
     @Test

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.http.HttpStatus;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Credit;
 import werger.domain.EntryView;
+import werger.domain.HandRule;
 import werger.domain.Language;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
@@ -28,6 +30,7 @@ import werger.domain.User;
 import werger.http.PronunciationFixController.Problem;
 import werger.ports.Result;
 import werger.service.EntryError;
+import werger.service.HandRuleService;
 import werger.service.PackEntryService;
 
 /** The volunteer site's calls: the terms, new languages, and the Sounds and Spelling of a language. */
@@ -35,6 +38,7 @@ import werger.service.PackEntryService;
 public class PackEntryController {
     private final PackEntryService service;
     private final PackEntryRepo entries;
+    private final HandRuleService handRules;
 
     /**
      * An entry as the volunteer typed it. {@code kind} is {@code sound} or {@code spelling}; only the fields of that
@@ -120,11 +124,14 @@ public class PackEntryController {
             String letters,
             List<String> sounds,
             String exampleWritten,
-            List<String> exampleSaid) {
-        static EntryResponse of(EntryView view) {
+            List<String> exampleSaid,
+            boolean waitingForMaintainer) {
+        /** {@code waiting} holds the rules of the entry's language that no maintainer has confirmed. */
+        static EntryResponse of(EntryView view, Set<HandRule> waiting) {
             PackEntry entry = view.entry();
             String state = view.status().name().toLowerCase(Locale.ROOT);
             String note = entry.note().orElse(null);
+            boolean waits = waiting.contains(HandRule.of(entry));
             return switch (entry) {
                 case PackEntry.Sound s ->
                     new EntryResponse(
@@ -139,7 +146,8 @@ public class PackEntryController {
                             null,
                             null,
                             null,
-                            null);
+                            null,
+                            waits);
                 case PackEntry.Spelling s ->
                     new EntryResponse(
                             s.id(),
@@ -153,7 +161,8 @@ public class PackEntryController {
                             s.letters(),
                             s.sounds(),
                             s.exampleWritten(),
-                            s.exampleSaid());
+                            s.exampleSaid(),
+                            waits);
             };
         }
     }
@@ -194,10 +203,12 @@ public class PackEntryController {
      *
      * @param service changing the pack
      * @param entries the entry repository
+     * @param handRules the rules that wait for a maintainer
      */
-    public PackEntryController(PackEntryService service, PackEntryRepo entries) {
+    public PackEntryController(PackEntryService service, PackEntryRepo entries, HandRuleService handRules) {
         this.service = service;
         this.entries = entries;
+        this.handRules = handRules;
     }
 
     /**
@@ -235,9 +246,11 @@ public class PackEntryController {
         }
         return service.addLanguage(user, new Language(code, name))
                 .fold(
-                        error -> error instanceof EntryError.Conflict
-                                ? problem(HttpStatus.CONFLICT, "language-exists", "this code is already in use")
-                                : refused(error),
+                        error -> switch (error) {
+                            case EntryError.Conflict _ ->
+                                problem(HttpStatus.CONFLICT, "language-exists", "this code is already in use");
+                            default -> refused(error);
+                        },
                         added -> ResponseEntity.status(HttpStatus.CREATED).body(added));
     }
 
@@ -250,7 +263,10 @@ public class PackEntryController {
      */
     @GetMapping("/languages/{code}/entries")
     public List<EntryResponse> list(User user, @PathVariable String code) {
-        return service.list(code).stream().map(EntryResponse::of).toList();
+        Set<HandRule> waiting = handRules.waitingFor(code);
+        return service.list(code).stream()
+                .map(view -> EntryResponse.of(view, waiting))
+                .toList();
     }
 
     /**
@@ -308,7 +324,7 @@ public class PackEntryController {
     @GetMapping("/languages/{code}/entries/next")
     public ResponseEntity<EntryResponse> next(User user, @PathVariable String code) {
         return service.nextForReview(user, code)
-                .map(view -> ResponseEntity.ok(EntryResponse.of(view)))
+                .map(view -> ResponseEntity.ok(EntryResponse.of(view, handRules.waitingFor(code))))
                 .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
@@ -358,14 +374,16 @@ public class PackEntryController {
                         done -> ResponseEntity.noContent().build());
     }
 
-    private static ResponseEntity<Object> created(Result<EntryError, PackEntry> result) {
+    private ResponseEntity<Object> created(Result<EntryError, PackEntry> result) {
         return result.fold(
                 PackEntryController::refused,
                 entry -> ResponseEntity.status(HttpStatus.CREATED)
-                        .body(EntryResponse.of(new EntryView(entry, PackEntryStatus.PENDING_REVIEW))));
+                        .body(EntryResponse.of(
+                                new EntryView(entry, PackEntryStatus.PENDING_REVIEW),
+                                handRules.waitingFor(entry.language()))));
     }
 
-    private static ResponseEntity<Object> refused(EntryError error) {
+    static ResponseEntity<Object> refused(EntryError error) {
         return switch (error) {
             case EntryError.Conflict _ ->
                 problem(

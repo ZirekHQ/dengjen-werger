@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.dao.PessimisticLockingFailureException;
 import werger.adapters.db.PackEntryRepo;
@@ -22,8 +23,8 @@ import werger.ports.Result;
 
 /**
  * Takes a speaker's Sounds and Spelling entries and their review. A change never edits an entry in place: the old one
- * is superseded and the new one waits for review. Only {@code acceptTerms} refuses an account that is not active; being
- * a speaker rules out deleted accounts only. Callers must already have refused suspended and deleted users.
+ * is superseded and the new one waits for review. A speaker counts only while the account is active; a maintainer's
+ * role is taken as given. Callers must already have refused suspended and deleted users.
  */
 public class PackEntryService {
     private final PackEntryRepo entries;
@@ -273,13 +274,10 @@ public class PackEntryService {
     }
 
     private Result<EntryError, PackEntry> store(User by, PackEntry entry) {
-        if (!entries.lockLanguage(entry.language())) {
-            return Result.err(new EntryError.NotFound());
-        }
-        boolean first = !entries.hasSpeaker(entry.language());
-        if (!first && !mayAdd(by, entry.language())) {
-            return Result.err(new EntryError.NotASpeaker());
-        }
+        return asContributor(by, entry.language(), first -> insert(entry, first));
+    }
+
+    private Result<EntryError, PackEntry> insert(PackEntry entry, boolean first) {
         if (!entries.insertIfFree(entry)) {
             return Result.err(new EntryError.Conflict());
         }
@@ -289,8 +287,40 @@ public class PackEntryService {
         return Result.ok(entry);
     }
 
+    /**
+     * Runs {@code work} for someone who may add to the language, holding its row. {@code work} hears whether the language
+     * has no speaker yet.
+     */
+    private <T> Result<EntryError, T> asContributor(
+            User by, String language, Function<Boolean, Result<EntryError, T>> work) {
+        if (!entries.lockLanguage(language)) {
+            return Result.err(new EntryError.NotFound());
+        }
+        boolean first = !entries.hasSpeaker(language);
+        if (!first && !mayAdd(by, language)) {
+            return Result.err(new EntryError.NotASpeaker());
+        }
+        return work.apply(first);
+    }
+
     private boolean mayAdd(User by, String language) {
         return by.role() == Role.MAINTAINER || entries.isSpeaker(language, by.id());
+    }
+
+    /**
+     * Stores the voice the language is heard in. Whoever may add an entry may choose it, and choosing makes nobody a
+     * speaker and publishes nothing.
+     */
+    public Result<EntryError, Void> chooseBaseVoice(User by, String language, String key) {
+        if (!entries.hasTerms(by.id())) {
+            return Result.err(new EntryError.TermsMissing());
+        }
+        return atomically(by.id(), () -> asContributor(by, language, _ -> storeBaseVoice(language, key)));
+    }
+
+    private Result<EntryError, Void> storeBaseVoice(String language, String key) {
+        entries.setBaseVoice(language, key);
+        return Result.ok(null);
     }
 
     /** The old entry goes first, which frees its key and lets only one of two racing changes through. */

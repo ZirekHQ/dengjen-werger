@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,6 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import werger.adapters.db.AdvisoryPackLock;
 import werger.adapters.db.Db;
 import werger.adapters.db.DbConfig;
+import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.ItFixture;
 import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.UserRepo;
@@ -63,6 +65,7 @@ class PackPublisherIT {
 
     private static final class StubTarget implements PackTarget {
         Optional<String> content = Optional.empty();
+        Optional<String> words = Optional.empty();
         final List<String> proposed = new CopyOnWriteArrayList<>();
         Runnable onCurrent = () -> {};
         Runnable onPropose = () -> {};
@@ -71,6 +74,11 @@ class PackPublisherIT {
         public Result<SourceError, Snapshot> current(String language) {
             onCurrent.run();
             return Result.ok(new Snapshot(content, "main-sha", "drafts/" + language + "/language.toml"));
+        }
+
+        @Override
+        public Result<SourceError, Snapshot> beside(Snapshot pack, String name) {
+            return Result.ok(new Snapshot(words, pack.revision(), "drafts/beside/" + name));
         }
 
         @Override
@@ -89,8 +97,14 @@ class PackPublisherIT {
             return Result.ok(null);
         }
 
+        /** Merges into the word file where there is one, as that is then what was proposed. */
         void merge() {
-            content = Optional.of(proposed.getLast());
+            Optional<String> merged = Optional.of(proposed.getLast());
+            if (words.isPresent()) {
+                words = merged;
+            } else {
+                content = merged;
+            }
         }
     }
 
@@ -123,7 +137,12 @@ class PackPublisherIT {
     }
 
     private PackPublisher publisher(StubTarget to, Duration wait) {
-        return new PackPublisher(entries, to, fixture.transactions(), new AdvisoryPackLock(fixture.pool(), wait));
+        return new PackPublisher(
+                entries,
+                new HandRuleRepo(fixture.jdbc()),
+                to,
+                fixture.transactions(),
+                new AdvisoryPackLock(fixture.pool(), wait));
     }
 
     private String newCode() {
@@ -267,6 +286,146 @@ class PackPublisherIT {
             assertThat(row(c).replaces()).contains(a.id());
             assertThat(state(a).status()).isEqualTo(PackEntryStatus.SUPERSEDED);
         }
+    }
+
+    @Test
+    void a_change_committed_while_a_run_waits_for_the_rows_stands_in_for_the_merged_word() throws Exception {
+        String manifest = "# by hand\n[inventory]\nvowels = [\"a\", \"e\", \"i\"]\nconsonants = [\"m\"]\n";
+        target.content = Optional.of(manifest);
+        target.words = Optional.of(WordFile.HEADER + "om\t/m/\t\n");
+        User author = author();
+        PackEntry a = confirmed(service.save(author, spellingDraft("x", "a")).fold(error -> null, entry -> entry));
+        mergePack();
+        PackEntry b = replaced(author, a, spellingDraft("x", "e"));
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            AtomicReference<Future<Result<SourceError, PackPublication>>> run = new AtomicReference<>();
+            PackEntry c = fixture.transactions().execute(status -> {
+                PackEntry newest = replaced(author, b, spellingDraft("x", "i"));
+                run.set(executor.submit(this::publish));
+                fixture.awaitBlockedByThisTransaction(run.get());
+                return newest;
+            });
+
+            assertThat(run.get().get(10, TimeUnit.SECONDS)).isInstanceOf(Result.Ok.class);
+            assertThat(row(c).replaces()).contains(a.id());
+            assertThat(state(a).status()).isEqualTo(PackEntryStatus.SUPERSEDED);
+            assertThat(state(a).landed()).isTrue();
+        }
+        assertThat(target.words).contains(WordFile.HEADER + "om\t/m/\t\nox\t/a/\t\n");
+        assertThat(target.content).contains(manifest);
+    }
+
+    private static final String HAND_WRITTEN =
+            "# by hand\n[inventory]\nvowels = [\"a\", \"e\"]\nconsonants = [\"m\"]\n";
+
+    private PackEntry example(String letters, String written) {
+        return new PackEntry.Spelling(
+                UUID.randomUUID(),
+                language,
+                submitter,
+                Instant.now(),
+                Optional.empty(),
+                letters,
+                List.of("a"),
+                written,
+                List.of("a"));
+    }
+
+    private PackEntry saved(User by, PackEntry draft) {
+        return service.save(by, draft).fold(error -> null, entry -> entry);
+    }
+
+    /** A hand-written pack in which one entry has landed and a second, newer one gives the same row. */
+    private PackEntry landedWordSharingItsRow(User author) {
+        target.content = Optional.of(HAND_WRITTEN);
+        target.words = Optional.of(WordFile.HEADER + "om\t/m/\t\n");
+        PackEntry old = confirmed(saved(author, example("x", "ox")));
+        mergePack();
+        publish();
+        assertThat(state(old).landed()).isTrue();
+        confirmed(saved(author, example("y", "ox")));
+        return old;
+    }
+
+    private void twoRunsMerging() {
+        mergePack();
+        mergePack();
+    }
+
+    private void assertLanded(PackEntry entry) {
+        assertThat(state(entry).status()).isEqualTo(PackEntryStatus.LANDED);
+        assertThat(state(entry).landed()).isTrue();
+    }
+
+    @Test
+    void a_rejected_change_gives_back_the_entry_whose_row_another_entry_shares() {
+        User author = author();
+        PackEntry old = landedWordSharingItsRow(author);
+        PackEntry change = replaced(author, old, example("z", "oz"));
+        publish();
+        publish();
+        assertThat(row(change).replaces()).contains(old.id());
+
+        reject(change);
+
+        assertLanded(old);
+        twoRunsMerging();
+        assertLanded(old);
+    }
+
+    @Test
+    void a_withdrawn_change_gives_back_the_entry_whose_row_another_entry_shares() {
+        User author = author();
+        PackEntry old = landedWordSharingItsRow(author);
+        PackEntry change = replaced(author, old, example("z", "oz"));
+        publish();
+        publish();
+
+        assertThat(service.withdraw(author, change.id())).isInstanceOf(Result.Ok.class);
+
+        assertLanded(old);
+        twoRunsMerging();
+        assertLanded(old);
+    }
+
+    @Test
+    void a_confirmed_change_takes_over_from_the_entry_whose_row_another_entry_shares() {
+        User author = author();
+        PackEntry old = landedWordSharingItsRow(author);
+        PackEntry change = replaced(author, old, example("z", "oz"));
+        publish();
+        confirmed(change);
+
+        twoRunsMerging();
+
+        assertLanded(change);
+        assertThat(state(old).landed()).isFalse();
+        assertThat(target.words).contains(WordFile.HEADER + "om\t/m/\t\nox\t/a/\t\noz\t/a/\t\n");
+    }
+
+    @Test
+    void a_pack_made_hand_written_while_a_change_waits_gives_the_entry_back_when_it_is_rejected() {
+        User author = author();
+        confirmed(vowel("a"));
+        PackEntry old = confirmed(saved(author, example("x", "ox")));
+        mergePack();
+        publish();
+        assertThat(state(old).landed()).isTrue();
+        PackEntry change = replaced(author, old, example("z", "oz"));
+        assertThat(row(change).replaces()).contains(old.id());
+        target.content = Optional.of(HAND_WRITTEN);
+        target.words = Optional.of(WordFile.HEADER);
+        publish();
+        assertThat(state(old).landed()).isTrue();
+        publish();
+        assertThat(row(change).replaces()).contains(old.id());
+        assertThat(target.proposed.getLast()).contains("ox\t/a/\t\n");
+
+        reject(change);
+
+        assertLanded(old);
+        twoRunsMerging();
+        assertLanded(old);
     }
 
     private Result<SourceError, PackPublication> publish() {
@@ -433,13 +592,23 @@ class PackPublisherIT {
 
             whileARunHoldsTheLock(() -> {
                 second.set(executor.submit(this::publish));
-                assertThatThrownBy(() -> second.get().get(500, TimeUnit.MILLISECONDS))
-                        .isInstanceOf(TimeoutException.class);
+                Awaitility.await().atMost(Duration.ofSeconds(10)).until(this::aSessionWaitsOnAnAdvisoryLock);
+                assertThat(second.get().isDone()).isFalse();
             });
 
             assertThat(second.get().get(10, TimeUnit.SECONDS))
                     .matches(result -> result.fold(error -> false, PackPublication.Proposed.class::isInstance));
         }
+    }
+
+    private boolean aSessionWaitsOnAnAdvisoryLock() {
+        Integer waiting = fixture.jdbc().queryForObject("""
+                        select count(*) from pg_locks
+                        where locktype = 'advisory' and not granted
+                          and database = (select oid from pg_database where datname = current_database())
+                          and classid = hashtext(?)::oid and objid = hashtext(?)::oid and objsubid = 2
+                        """, Integer.class, ItFixture.packLockNamespace(), language);
+        return waiting != null && waiting > 0;
     }
 
     @Test
@@ -498,6 +667,7 @@ class PackPublisherIT {
             small.setConnectionTimeout(5000);
             var onSmall = new PackPublisher(
                     new PackEntryRepo(new JdbcTemplate(small)),
+                    new HandRuleRepo(new JdbcTemplate(small)),
                     target,
                     new TransactionTemplate(new DataSourceTransactionManager(small)),
                     new AdvisoryPackLock(small, Duration.ofSeconds(1)));
@@ -728,6 +898,36 @@ class PackPublisherIT {
         assertThat(state(entry).landed()).isTrue();
     }
 
+    @Test
+    void an_approval_of_an_entry_that_is_unlanded_meanwhile_is_a_conflict() {
+        PackEntry entry = approvedVowel("a");
+        assertThat(settle(row(entry))).isTrue();
+        assertThat(entries.move(entry.id(), state(entry), state(entry).reopened()))
+                .isTrue();
+        UUID reviewer = fixture.newUser();
+        entries.addSpeaker(language, reviewer);
+
+        assertThat(changingAfterRead(() -> unland(entry))
+                        .review(
+                                account(reviewer, Role.CONTRIBUTOR),
+                                entry.id(),
+                                ReviewVerdict.APPROVED,
+                                Optional.empty()))
+                .isEqualTo(Result.err(new EntryError.Conflict()));
+
+        assertThat(state(entry).status()).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+        assertThat(state(entry).landed()).isFalse();
+    }
+
+    /** Settles as a run does that finds a file naming no entry of the language. */
+    private void unland(PackEntry entry) {
+        PackRow read = row(entry);
+        fixture.transactions()
+                .executeWithoutResult(
+                        status -> PackSettlement.changes(List.of(read), entries.lockRows(language), named -> false)
+                                .forEach(entries::store));
+    }
+
     private PackEntry reopenedVowel(String symbol) {
         PackEntry entry = approvedVowel(symbol);
         assertThat(entries.move(entry.id(), state(entry), state(entry).reopened()))
@@ -737,11 +937,15 @@ class PackPublisherIT {
 
     /** A service that decides on a state read just before a run settles {@code entry} as landed. */
     private PackEntryService landingAfterRead(PackEntry entry) {
+        return changingAfterRead(() -> assertThat(settle(row(entry))).isTrue());
+    }
+
+    private PackEntryService changingAfterRead(Runnable change) {
         PackEntryRepo repo = new PackEntryRepo(fixture.jdbc()) {
             @Override
             public Optional<ReviewState> reviewState(UUID id) {
                 Optional<ReviewState> read = super.reviewState(id);
-                assertThat(settle(row(entry))).isTrue();
+                change.run();
                 return read;
             }
         };
@@ -1002,6 +1206,7 @@ class PackPublisherIT {
 
         new PackPublisher(
                         reading,
+                        new HandRuleRepo(fixture.jdbc()),
                         target,
                         fixture.transactions(),
                         new AdvisoryPackLock(fixture.pool(), Duration.ofSeconds(10)))

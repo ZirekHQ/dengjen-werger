@@ -1,6 +1,7 @@
 package werger.service;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -17,7 +18,56 @@ final class PackDescription {
             + " each one, except those listed under \"One speaker only\".";
     private static final String CUT_INTRO = " That list is cut short here, so it does not name all of them.";
 
+    private static final String WORDS_INTRO = "Words from volunteers on Werger. A second speaker approved each one,"
+            + " except those listed under \"One speaker only\". eDeng's check stops when a word is also in `words.tsv`,"
+            + " and its error names the word and both files.";
+
     private PackDescription() {}
+
+    /**
+     * The body for a word file. The file holds words only, so the body also carries each letter rule and sound for the
+     * maintainer to check against the hand-written manifest.
+     */
+    static String ofWords(
+            List<PackRow> rows, List<PackRow> leftOut, List<Contributor> people, Optional<String> borrowedVoice) {
+        String head = head(borrowedVoice);
+        Room room = new Room(MAX_BLOCK - head.length());
+        Section credits = room.fit("Credits:", credits(people));
+        Section sources = room.fit("Sources:", people.stream().map(Contributor::sources));
+        Section oneSpeaker = room.fit("One speaker only:", oneSpeaker(rows));
+        Section dropped = room.fit("Left out of the pack:", leftOut.stream().map(row -> line(row.entry())));
+        Section letters = room.fit("Letter rules to check against the hand-written rules:", letterRules(rows));
+        Section sounds = room.fit("Sounds to check against the hand-written rules:", sounds(rows));
+        return body(WORDS_INTRO, head, oneSpeaker, List.of(oneSpeaker, dropped, letters, sounds, credits, sources));
+    }
+
+    private static Stream<String> letterRules(List<PackRow> rows) {
+        return rows.stream()
+                .flatMap(row -> row.entry() instanceof PackEntry.Spelling s ? Stream.of(s) : Stream.empty())
+                .map(s -> Emails.masked(s.letters()) + " -> " + Emails.masked(String.join("", s.sounds())) + " ("
+                        + Emails.masked(s.exampleWritten()) + " /" + Emails.masked(String.join("", s.exampleSaid()))
+                        + "/)");
+    }
+
+    private static Stream<String> sounds(List<PackRow> rows) {
+        return rows.stream()
+                .flatMap(row -> row.entry() instanceof PackEntry.Sound s ? Stream.of(s) : Stream.empty())
+                .map(s -> s.soundClass().name().toLowerCase(Locale.ROOT) + " " + Emails.masked(s.symbol()) + " ("
+                        + Emails.masked(s.exampleWord()) + ")");
+    }
+
+    private static String head(Optional<String> borrowedVoice) {
+        return Stream.concat(
+                        Stream.of("Licence: " + PackFile.LICENCE),
+                        borrowedVoice.map(key -> "heard only in the borrowed voice `" + key + "`").stream())
+                .collect(Collectors.joining("\n\n"));
+    }
+
+    private static String body(String intro, String head, Section oneSpeaker, List<Section> sections) {
+        String text = Stream.concat(Stream.of(head), sections.stream().flatMap(section -> section.text().stream()))
+                .collect(Collectors.joining("\n\n"));
+        return intro + (oneSpeaker.cut() ? CUT_INTRO : "") + "\n\n" + CodeBlock.of(text);
+    }
 
     /**
      * Names what a reviewer has to check: {@code rows} are the pack's entries, {@code dropped} those the file on main
@@ -26,20 +76,13 @@ final class PackDescription {
      */
     static String of(
             List<PackRow> rows, List<PackRow> dropped, List<Contributor> people, Optional<String> borrowedVoice) {
-        String head = Stream.concat(
-                        Stream.of("Licence: " + PackFile.LICENCE),
-                        borrowedVoice.map(key -> "heard only in the borrowed voice `" + key + "`").stream())
-                .collect(Collectors.joining("\n\n"));
+        String head = head(borrowedVoice);
         Room room = new Room(MAX_BLOCK - head.length());
         Section credits = room.fit("Credits:", credits(people));
         Section sources = room.fit("Sources:", people.stream().map(Contributor::sources));
         Section oneSpeaker = room.fit("One speaker only:", oneSpeaker(rows));
         Section leftOut = room.fit("Left out of the pack:", dropped.stream().map(row -> line(row.entry())));
-        String text = Stream.concat(
-                        Stream.of(head),
-                        Stream.of(oneSpeaker, leftOut, credits, sources).flatMap(section -> section.text().stream()))
-                .collect(Collectors.joining("\n\n"));
-        return INTRO + (oneSpeaker.cut() ? CUT_INTRO : "") + "\n\n" + CodeBlock.of(text);
+        return body(INTRO, head, oneSpeaker, List.of(oneSpeaker, leftOut, credits, sources));
     }
 
     private record Section(Optional<String> text, boolean cut) {}
@@ -63,7 +106,7 @@ final class PackDescription {
             while (shown < lines.size() && lines.get(shown).length() < left) {
                 left -= lines.get(shown++).length() + 1;
             }
-            int others = lines.size() - shown;
+            long others = lines.stream().skip(shown).flatMap(String::lines).count();
             Stream<String> note = others == 0
                     ? Stream.empty()
                     : Stream.of("(" + others + " more lines left out: this text is too long)");
