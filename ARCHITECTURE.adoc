@@ -333,7 +333,8 @@ because the file names none.
  own migration, and an integration test names one that lacks it.
 * *Deleting an account keeps a hash of the sign-in subject.* `DELETE /me`
  deletes the caller's own account through `AccountDeletionService`; the page
- asks for a confirmation first. A new pack run is asked for each language the
+ asks for a confirmation first. A suspended person can send this request and no
+ other; the page then offers only sign-out and the deletion. A new pack run is asked for each language the
  person has pack entries in. A deletion removes the email and the Supabase
  subject from the `users` row, sets the credit to none, and keeps the row, so
  approved contributions and their sources stay attributed. A name credit

@@ -42,9 +42,42 @@ test("shows the sign-in form on a first visit and says nothing", async () => {
   assert.deepEqual(p.log, ["sign-in"]);
 });
 
-test("says that the account is suspended", async () => {
-  const p = await load({ "/me": [403, {}] });
+const SUSPENDED = [403, { detail: "account suspended" }];
+
+test("shows a suspended person only sign-out and the account deletion", async () => {
+  const p = await load({ "/me": SUSPENDED });
   assert.deepEqual(p.log, ["say:This account is suspended."]);
+  const shown = ["sign-in", "listen", "suggest", "review", "account", "who", "sign-out", "hand-rules"]
+    .filter((id) => !p.element(id).hidden);
+  assert.deepEqual(shown, ["account", "sign-out"]);
+  assert.equal(p.ownRequests().length, 1);
+});
+
+test("lets a suspended person sign out", async () => {
+  const p = await load({ "/me": SUSPENDED });
+  p.press("sign-out");
+  assert.equal(p.status(), "Signed out.");
+  assert.equal(p.signInShown(), true);
+  assert.equal(p.element("account").hidden, true);
+  assert.equal(p.stored(), null);
+});
+
+test("lets a suspended person delete the account", async () => {
+  const p = await load({ "/me": SUSPENDED });
+  p.routes["/me"] = [204, ""];
+  p.press("delete-start");
+  assert.equal(p.element("delete-confirm").hidden, false);
+  await p.press("delete-yes");
+  assert.equal(p.status(), "Your account and your sign-in record are deleted.");
+  assert.equal(p.signInShown(), true);
+  assert.equal(p.stored(), null);
+});
+
+test("does not call another refusal a suspension", async () => {
+  const p = await load({ "/me": [403, { detail: "blocked by a proxy" }] });
+  assert.equal(p.status(), "Sign-in check failed: blocked by a proxy.");
+  assert.equal(p.element("account").hidden, true);
+  assert.equal(p.signInShown(), true);
 });
 
 for (const [name, body, message] of [

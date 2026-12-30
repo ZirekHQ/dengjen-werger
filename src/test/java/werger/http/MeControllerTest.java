@@ -1,5 +1,6 @@
 package werger.http;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.Mockito.verify;
@@ -14,16 +15,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.ZoneId;
+import java.util.Arrays;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import werger.domain.Role;
 import werger.domain.User;
 import werger.domain.UserStatus;
@@ -44,6 +48,10 @@ class MeControllerTest {
 
     @Value("${werger.auth.supabase-secret-key}")
     private String secretKey;
+
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    private RequestMappingHandlerMapping mappings;
 
     @MockitoBean
     private SignInService signIns;
@@ -101,12 +109,32 @@ class MeControllerTest {
     }
 
     @Test
-    void refusesASuspendedAccount() throws Exception {
+    void deletesTheAccountOfASuspendedPerson() throws Exception {
+        User user = signedIn(UserStatus.SUSPENDED);
+        when(deletions.delete(user)).thenReturn(Result.ok(SignInRecordState.REMOVED));
+
+        deleteMe().andExpect(status().isNoContent());
+
+        verify(deletions).delete(user);
+    }
+
+    @Test
+    void refusesASuspendedPersonWhoAsksWhoTheyAre() throws Exception {
         signedIn(UserStatus.SUSPENDED);
 
-        deleteMe().andExpect(status().isForbidden());
+        mvc.perform(get("/me").with(jwt().jwt(token -> token.subject(SUBJECT))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail").value("account suspended"));
+    }
 
-        verifyNoInteractions(deletions);
+    @Test
+    void deletingTheAccountIsTheOnlyRequestThatAdmitsASuspendedPerson() {
+        var admitting = mappings.getHandlerMethods().entrySet().stream()
+                .filter(mapping -> Arrays.stream(mapping.getValue().getMethodParameters())
+                        .anyMatch(parameter -> parameter.hasParameterAnnotation(AllowSuspended.class)))
+                .map(mapping -> mapping.getKey().toString());
+
+        assertThat(admitting).containsExactly("{DELETE [/me]}");
     }
 
     @Test

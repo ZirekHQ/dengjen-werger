@@ -30,7 +30,8 @@ export const FRESH = [200, { access_token: "a2", refresh_token: "r2", expires_in
 export const suggestion = (id, written, say) => [200, { id, written, say, sayKind: "respelling", note: null }];
 export const FIRST = suggestion("1", "av", "aw");
 
-const HIDDEN_AT_START = ["sign-in", "fix", "who", "review", "hand-rules", "hand-rules-empty"];
+const HIDDEN_AT_START =
+  ["sign-in", "fix", "listen", "suggest", "review", "account", "who", "sign-out", "hand-rules", "hand-rules-empty"];
 
 // The page catches a failed fetch, so only a hook can fail the test that made an unstubbed request.
 const unstubbed = [];

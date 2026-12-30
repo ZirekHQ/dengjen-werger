@@ -287,24 +287,46 @@ function askToDelete(asking) {
 
 async function fetchAccount() {
   const response = await api("/me");
-  if (response.status === 403) {
-    return { message: "This account is suspended." };
-  }
   // api() returns a 401 only when another tab has replaced the refused session.
   if (response.status === 401) {
     return { message: "Your sign-in changed in another tab. Reload the page." };
   }
   if (!response.ok) {
-    return { message: `Sign-in check failed: ${await problem(response)}.`, offerSignIn: true };
+    return refusedAccount(response);
   }
   return { me: await response.json() };
+}
+
+async function refusedAccount(response) {
+  const body = await problemBody(response);
+  if (response.status === 403 && body.detail === "account suspended") {
+    return { suspended: true };
+  }
+  return { message: `Sign-in check failed: ${explain(body, response.status)}.`, offerSignIn: true };
+}
+
+// The server still lets a suspended person delete the account, and nothing else.
+function showSuspended() {
+  for (const id of ["account", "sign-out"]) {
+    $(id).hidden = false;
+  }
+  $("sign-in").hidden = true;
+  say("This account is suspended.");
 }
 
 async function showSignedIn() {
   const answer = await fetchAccount().catch(unanswered);
   if (answer.me) {
     await showAccount(answer.me);
-  } else if (answer.message) {
+  } else if (answer.suspended) {
+    showSuspended();
+  } else {
+    showUnchecked(answer);
+  }
+}
+
+function showUnchecked(answer) {
+  if (answer.message) {
     say(answer.message);
     if (answer.offerSignIn) {
       showSignIn();

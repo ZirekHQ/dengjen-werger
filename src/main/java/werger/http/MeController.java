@@ -46,14 +46,14 @@ public class MeController {
     }
 
     /**
-     * Deletes the caller's own account. Approved contributions and their sources stay.
+     * Deletes the caller's own account, also when it is suspended. Approved contributions and their sources stay.
      *
      * @param user the signed-in user
      * @return 204 when the sign-in record is gone too, 202 while it still waits, and 401 when the account is already
      *     deleted
      */
     @DeleteMapping("/me")
-    public ResponseEntity<Void> delete(User user) {
+    public ResponseEntity<Void> delete(@AllowSuspended User user) {
         return switch (deletions.delete(user)) {
             case Result.Ok<DeletionError, SignInRecordState>(SignInRecordState state) -> deleted(state);
             case Result.Err<DeletionError, SignInRecordState>(DeletionError reason) -> throw refused(reason);
