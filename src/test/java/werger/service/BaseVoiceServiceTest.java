@@ -382,6 +382,45 @@ class BaseVoiceServiceTest {
         assertThat(spoken).isEmpty();
     }
 
+    private void storedVoiceWith(String... soundSet) {
+        entries.stored = Optional.of("fa-voice");
+        single = _ -> Result.ok(Optional.of(voiceOf(soundSet)));
+    }
+
+    @Test
+    void aRespelledSymbolThatTheSymbolBeforeItWouldMergeWithIsRefused() {
+        storedVoiceWith("a", "i", "\u0303", "ai");
+
+        assertThat(service.speak("zxx", List.of("a", "\u0129")))
+                .isEqualTo(Result.err(new BaseVoiceError.UnknownPhoneme("\"\u0129\"")));
+        assertThat(spoken).isEmpty();
+    }
+
+    @Test
+    void aWordBreakKeepsARespelledSymbolApart() {
+        storedVoiceWith("a", "i", "\u0303", "ai");
+
+        assertThat(service.speak("zxx", List.of("a", " ", "\u0129"))).isEqualTo(Result.ok(SPEECH));
+        assertThat(spoken).containsExactly("v [a,  , i\u0303]");
+    }
+
+    @Test
+    void aRespelledSymbolThatTheSymbolAfterItWouldMergeWithIsRefused() {
+        storedVoiceWith("a", "i", "\u0303", "\u0303a");
+
+        assertThat(service.speak("zxx", List.of("\u0129", "a")))
+                .isEqualTo(Result.err(new BaseVoiceError.UnknownPhoneme("\"\u0129\"")));
+        assertThat(spoken).isEmpty();
+    }
+
+    @Test
+    void anAmbiguousRequestWithoutARespelledSymbolIsSpoken() {
+        storedVoiceWith("a", "i", "\u0303", "ai");
+
+        assertThat(service.speak("zxx", List.of("a", "i"))).isEqualTo(Result.ok(SPEECH));
+        assertThat(spoken).containsExactly("v [a, i]");
+    }
+
     @Test
     void anAccentedLetterTheVoiceHasInPartsCountsAsShared() {
         var ranked = BaseVoiceService.ranked(Set.of("\u0129"), List.of(voiceOf("i", "\u0303")));

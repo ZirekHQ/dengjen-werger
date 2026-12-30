@@ -3,6 +3,7 @@ package werger.service;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -123,11 +124,20 @@ public class BaseVoiceService {
                 phonemes.stream().map(symbol -> form(voice, symbol)).toList();
         int unread = forms.indexOf(Optional.<String>empty());
         if (unread >= 0) {
-            return Result.err(new BaseVoiceError.UnknownPhoneme(PackFile.quoted(phonemes.get(unread))));
+            return unknownPhoneme(phonemes.get(unread));
+        }
+        List<String> read = forms.stream().map(Optional::orElseThrow).toList();
+        OptionalInt merged = voice.mergedRespelling(phonemes, read);
+        if (merged.isPresent()) {
+            return unknownPhoneme(phonemes.get(merged.getAsInt()));
         }
         return synthesizer
-                .speak(voice.key(), forms.stream().map(Optional::orElseThrow).toList())
+                .speak(voice.key(), read)
                 .fold(error -> Result.err(new BaseVoiceError.Speechless(error)), Result::ok);
+    }
+
+    private static Result<BaseVoiceError, Speech> unknownPhoneme(String symbol) {
+        return Result.err(new BaseVoiceError.UnknownPhoneme(PackFile.quoted(symbol)));
     }
 
     private static Optional<String> form(BaseVoice voice, String symbol) {

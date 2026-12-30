@@ -2,8 +2,10 @@ package werger.domain;
 
 import java.text.Normalizer;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 
 /**
@@ -27,6 +29,39 @@ public record BaseVoice(String key, String language, Set<String> soundSet) {
      */
     public Optional<String> formOf(String symbol) {
         return holdsAsGiven(symbol) ? Optional.of(symbol) : respelled(symbol);
+    }
+
+    /**
+     * The index of the first symbol that {@code forms} spells differently from {@code symbols} and that the engine,
+     * reading the joined forms, does not read apart from its neighbours.
+     *
+     * @param symbols the symbols as given
+     * @param forms the form sent for each symbol, in the same order
+     */
+    public OptionalInt mergedRespelling(List<String> symbols, List<String> forms) {
+        Set<Integer> breaks = breaks(String.join("", forms));
+        int start = 0;
+        for (int at = 0; at < forms.size(); at++) {
+            int end = start + forms.get(at).length();
+            boolean respelled = !forms.get(at).equals(symbols.get(at));
+            if (respelled && !(breaks.contains(start) && breaks.contains(end))) {
+                return OptionalInt.of(at);
+            }
+            start = end;
+        }
+        return OptionalInt.empty();
+    }
+
+    /** Where the engine starts and ends the keys it reads; a character that begins no key is passed over. */
+    private Set<Integer> breaks(String text) {
+        Set<Integer> breaks = new HashSet<>(Set.of(0));
+        int at = 0;
+        while (at < text.length()) {
+            int key = longestAt(text, at).length();
+            at += key > 0 ? key : Character.charCount(text.codePointAt(at));
+            breaks.add(at);
+        }
+        return breaks;
     }
 
     private boolean holdsAsGiven(String symbol) {
