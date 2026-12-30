@@ -31,19 +31,22 @@ public class PackEntryService {
     private final PackEntryRepo entries;
     private final TransactionTemplate transactions;
     private final Clock clock;
-    private final Consumer<String> confirmed;
+    private final Consumer<String> changed;
 
     public PackEntryService(PackEntryRepo entries, TransactionTemplate transactions, Clock clock) {
         this(entries, transactions, clock, language -> {});
     }
 
-    /** {@code confirmed} hears the language of each approval or override, after it has committed. */
+    /**
+     * {@code changed} hears the language of each verdict, override, change and withdrawal, after it has committed: any
+     * of them can change what the language's pack holds.
+     */
     public PackEntryService(
-            PackEntryRepo entries, TransactionTemplate transactions, Clock clock, Consumer<String> confirmed) {
+            PackEntryRepo entries, TransactionTemplate transactions, Clock clock, Consumer<String> changed) {
         this.entries = entries;
         this.transactions = transactions;
         this.clock = clock;
-        this.confirmed = confirmed;
+        this.changed = changed;
     }
 
     public Result<EntryError, Void> acceptTerms(User by, String sources, Credit credit) {
@@ -86,7 +89,7 @@ public class PackEntryService {
             when old.entry().getClass() != draft.getClass() -> Result.err(new EntryError.Conflict());
             case Result.Ok<EntryError, EntryView> _ -> {
                 PackEntry entry = stamped(draft, by.id());
-                yield atomically(() -> swap(id, entry));
+                yield announced(entry.language(), atomically(() -> swap(id, entry)));
             }
         };
     }
@@ -99,7 +102,8 @@ public class PackEntryService {
     public Result<EntryError, Void> withdraw(User by, UUID id) {
         return switch (owned(by, id)) {
             case Result.Err<EntryError, EntryView>(EntryError error) -> Result.err(error);
-            case Result.Ok<EntryError, EntryView> _ -> atomically(() -> takeBack(id));
+            case Result.Ok<EntryError, EntryView>(EntryView old) ->
+                announced(old.entry().language(), atomically(() -> takeBack(id)));
         };
     }
 
@@ -128,15 +132,15 @@ public class PackEntryService {
         if (!entries.isSpeaker(entry.get().language(), reviewer.id())) {
             return Result.err(new EntryError.NotASpeaker());
         }
-        return announced(id, decide(id, read.get(), new Judgement(reviewer.id(), verdict, comment)));
+        return announced(
+                entry.get().language(), decide(id, read.get(), new Judgement(reviewer.id(), verdict, comment)));
     }
 
-    private Result<EntryError, PackEntryStatus> announced(UUID id, Result<EntryError, PackEntryStatus> decision) {
-        if (decision instanceof Result.Ok<EntryError, PackEntryStatus>(PackEntryStatus status)
-                && status != PackEntryStatus.REJECTED) {
-            entries.find(id).ifPresent(view -> confirmed.accept(view.entry().language()));
+    private <T> Result<EntryError, T> announced(String language, Result<EntryError, T> result) {
+        if (result instanceof Result.Ok<EntryError, T>) {
+            changed.accept(language);
         }
-        return decision;
+        return result;
     }
 
     /**
@@ -147,9 +151,12 @@ public class PackEntryService {
         if (maintainer.role() != Role.MAINTAINER) {
             return Result.err(new EntryError.NotMaintainer());
         }
-        return entries.reviewState(id)
-                .map(from -> announced(id, atomically(() -> confirmAlone(id, from, maintainer.id()))))
-                .orElseGet(() -> Result.err(new EntryError.NotFound()));
+        Optional<String> language = entries.find(id).map(view -> view.entry().language());
+        Optional<ReviewState> read = entries.reviewState(id);
+        if (language.isEmpty() || read.isEmpty()) {
+            return Result.err(new EntryError.NotFound());
+        }
+        return announced(language.get(), atomically(() -> confirmAlone(id, read.get(), maintainer.id())));
     }
 
     private Result<EntryError, PackEntryStatus> confirmAlone(UUID id, ReviewState from, UUID maintainer) {
@@ -263,6 +270,7 @@ public class PackEntryService {
         if (!entries.supersede(old) || !entries.insertIfFree(entry)) {
             return Result.err(new EntryError.Conflict());
         }
+        entries.recordReplacement(entry.id(), old);
         landed.ifPresent(id -> entries.standFor(entry.id(), id));
         return Result.ok(entry);
     }

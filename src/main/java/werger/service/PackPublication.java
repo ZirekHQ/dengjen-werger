@@ -9,6 +9,9 @@ public sealed interface PackPublication {
     /** The pack on the default branch already holds what Werger would write. */
     record UpToDate() implements PackPublication {}
 
+    /** The pack has no spelling yet, and eDeng refuses a pack without a rule. Nothing is proposed. */
+    record NoSpelling() implements PackPublication {}
+
     /**
      * A pull request proposes the pack.
      *

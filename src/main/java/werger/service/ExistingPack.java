@@ -12,7 +12,11 @@ record ExistingPack(String text, PackFile.Header header) {
     private static final String STRING = "\"[^\"\\\\\\n]*+(?:\\\\.[^\"\\\\\\n]*+)*+\"";
     private static final Pattern MIN_ENGINE = line("min_engine", STRING);
     private static final Pattern INVENTORY_VERSION = line("inventory_version", "[0-9]++");
-    private static final Pattern SOURCE = line("source", STRING);
+    // A hand-edited source may be a literal string; only escapes TOML defines are read.
+    private static final Pattern SOURCE = line(
+            "source",
+            "\"[^\"\\\\\\n]*+(?:\\\\(?:[btnfr\"\\\\]|u[0-9A-Fa-f]{4}|U000[0-9A-Fa-f]{5}|U0010[0-9A-Fa-f]{4})"
+                    + "[^\"\\\\\\n]*+)*+\"|'[^'\\n]*+'");
 
     private static Pattern line(String key, String value) {
         return Pattern.compile("^" + key + " = (" + value + ")$", Pattern.MULTILINE);

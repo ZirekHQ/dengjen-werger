@@ -102,6 +102,11 @@ class PackEntryServiceTest {
         }
 
         @Override
+        public void recordReplacement(UUID id, UUID replaced) {
+            // Only the publisher reads it.
+        }
+
+        @Override
         public boolean restoreLanded(UUID standIn) {
             UUID landed = standIns.get(standIn);
             if (landed == null) {

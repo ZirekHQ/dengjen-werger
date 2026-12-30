@@ -144,6 +144,26 @@ class GitHubPackTargetTest {
     }
 
     @Test
+    void withdrawing_closes_the_open_pull_request_and_leaves_the_branch() {
+        expectOpenPulls(PULL);
+        server.expect(requestTo(REPO + "pulls/7"))
+                .andExpect(method(HttpMethod.PATCH))
+                .andExpect(jsonPath("$.state").value("closed"))
+                .andRespond(withSuccess());
+
+        assertThat(target.withdraw("zxx")).isEqualTo(Result.ok(null));
+        server.verify();
+    }
+
+    @Test
+    void withdrawing_without_an_open_pull_request_changes_nothing() {
+        expectOpenPulls("[]");
+
+        assertThat(target.withdraw("zxx")).isEqualTo(Result.ok(null));
+        server.verify();
+    }
+
+    @Test
     void a_refusal_is_a_value_and_not_an_exception() {
         server.expect(requestTo(REPO + "git/ref/heads/main")).andRespond(withStatus(HttpStatus.UNAUTHORIZED));
 

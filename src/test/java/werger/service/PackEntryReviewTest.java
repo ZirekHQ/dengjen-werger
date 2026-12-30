@@ -118,6 +118,11 @@ class PackEntryReviewTest {
         }
 
         @Override
+        public void recordReplacement(UUID id, UUID replaced) {
+            // Only the publisher reads it.
+        }
+
+        @Override
         public boolean supersede(UUID id) {
             supersededFrom.put(id, states.get(id).status());
             states.put(id, withStatus(id, PackEntryStatus.SUPERSEDED));

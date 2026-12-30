@@ -2,6 +2,7 @@ package werger.service;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -34,20 +35,36 @@ record PackInventory(List<String> vowels, List<String> consonants) {
 
     private static boolean symbolAccepted(String symbol) {
         return symbol.getBytes(StandardCharsets.UTF_8).length <= MAX_SYMBOL_BYTES
-                && symbol.codePoints().noneMatch(c -> c == 'ˈ' || c == 'ˌ' || c == '#' || Character.isWhitespace(c));
+                && symbol.codePoints().noneMatch(c -> c == 'ˈ' || c == 'ˌ' || c == '#' || Character.isWhitespace(c))
+                && !symbol.contains(PackSource.PLACEHOLDER)
+                && !Emails.in(symbol);
     }
 
     boolean accepts(PackEntry.Spelling spelling) {
+        Set<String> all = Stream.concat(vowels.stream(), consonants.stream()).collect(Collectors.toSet());
         return spelling.letters().codePointCount(0, spelling.letters().length()) <= MAX_MATCH_CHARS
-                && spelling.sounds().size() <= MAX_RULE_SOUNDS
-                && says(spelling.sounds())
-                && says(spelling.exampleSaid());
+                && !holdsAddress(spelling)
+                && soundCount(spelling.sounds(), all).stream().anyMatch(count -> count <= MAX_RULE_SOUNDS)
+                && soundCount(spelling.exampleSaid(), all).isPresent();
     }
 
-    /** Whether every element is a sound, and the joined text still splits into sounds, longest symbol first. */
-    private boolean says(List<String> elements) {
-        Set<String> all = Stream.concat(vowels.stream(), consonants.stream()).collect(Collectors.toSet());
-        return elements.stream().allMatch(element -> isSound(element, all)) && splits(String.join("", elements), all);
+    private static boolean holdsAddress(PackEntry.Spelling spelling) {
+        return Stream.of(
+                        spelling.letters(),
+                        String.join("", spelling.sounds()),
+                        spelling.exampleWritten(),
+                        String.join("", spelling.exampleSaid()))
+                .anyMatch(Emails::in);
+    }
+
+    /**
+     * How many sounds the joined {@code elements} split into, longest symbol first. Empty when an element is no sound or
+     * the joined text does not split.
+     */
+    private OptionalInt soundCount(List<String> elements, Set<String> all) {
+        return elements.stream().allMatch(element -> isSound(element, all))
+                ? split(String.join("", elements), all)
+                : OptionalInt.empty();
     }
 
     private boolean isSound(String element, Set<String> all) {
@@ -58,16 +75,16 @@ record PackInventory(List<String> vowels, List<String> consonants) {
         return text.startsWith("ˈ") || text.startsWith("ˌ");
     }
 
-    private boolean splits(String text, Set<String> all) {
-        int at = 0;
-        while (at < text.length()) {
+    private OptionalInt split(String text, Set<String> all) {
+        int count = 0;
+        for (int at = 0; at < text.length(); count++) {
             int next = after(text, at, all);
             if (next == at) {
-                return false;
+                return OptionalInt.empty();
             }
             at = next;
         }
-        return true;
+        return OptionalInt.of(count);
     }
 
     /** The end of the sound that starts at {@code at}, or {@code at} when none does. */

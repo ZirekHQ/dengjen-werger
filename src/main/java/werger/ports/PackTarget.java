@@ -21,4 +21,7 @@ public interface PackTarget {
      * opens one, and answers its page.
      */
     Result<SourceError, URI> propose(String language, Snapshot base, String content, String description);
+
+    /** Closes the open pull request for the language, if there is one. */
+    Result<SourceError, Void> withdraw(String language);
 }

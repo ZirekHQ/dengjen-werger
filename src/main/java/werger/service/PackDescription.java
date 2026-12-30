@@ -12,7 +12,7 @@ import werger.domain.PackRow;
 
 /** The body of a pack's pull request. Everything a volunteer wrote stands in one code block. */
 final class PackDescription {
-    // GitHub refuses a body over 65536 characters.
+    // GitHub refuses a body over 65536 characters; the margin leaves room for the intro and the fence.
     private static final int MAX_BLOCK = 60_000;
     private static final String INTRO = "Language pack entries from volunteers on Werger. A second speaker approved"
             + " each one, except those listed under \"One speaker only\".\n\n";
@@ -44,9 +44,9 @@ final class PackDescription {
 
     private static String line(PackEntry entry) {
         return switch (entry) {
-            case PackEntry.Sound sound -> "sound " + sound.symbol() + " (" + sound.exampleWord() + ")";
+            case PackEntry.Sound sound -> "sound " + sound.symbol() + " (" + Emails.mask(sound.exampleWord()) + ")";
             case PackEntry.Spelling spelling ->
-                "spelling " + spelling.letters() + " (" + spelling.exampleWritten() + ")";
+                "spelling " + spelling.letters() + " (" + Emails.mask(spelling.exampleWritten()) + ")";
         };
     }
 

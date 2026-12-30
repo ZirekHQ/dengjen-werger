@@ -144,6 +144,10 @@ public final class ItFixture implements AutoCloseable {
                 "update pack_entries set replaces_landed = null where replaces_landed in "
                         + "(select id from pack_entries where submitter_id = ?)",
                 user);
+        jdbc.update(
+                "update pack_entries set supersedes = null where supersedes in "
+                        + "(select id from pack_entries where submitter_id = ?)",
+                user);
         jdbc.update("delete from pack_entries where submitter_id = ?", user);
         jdbc.update("delete from language_speakers where user_id = ?", user);
         jdbc.update("delete from language_invites where inviter_id = ? or accepted_by = ?", user, user);

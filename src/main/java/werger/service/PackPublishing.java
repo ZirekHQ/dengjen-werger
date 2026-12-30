@@ -1,5 +1,6 @@
 package werger.service;
 
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -7,6 +8,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import werger.ports.Result;
@@ -26,6 +28,19 @@ public class PackPublishing implements Consumer<String>, AutoCloseable {
 
     public PackPublishing(Function<String, Result<SourceError, PackPublication>> publish) {
         this.publish = publish;
+    }
+
+    /** Asks {@code publishing} for a run for each language of {@code waiting}, on a thread of its own. */
+    public static Thread catchUp(Supplier<List<String>> waiting, Consumer<String> publishing) {
+        return Thread.ofVirtual().start(() -> {
+            try {
+                waiting.get().forEach(publishing);
+            } catch (RuntimeException e) {
+                LOG.warn(
+                        "Languages waiting for a pack could not be read: {}",
+                        e.getClass().getName());
+            }
+        });
     }
 
     /** Asks for a run for {@code language}. */

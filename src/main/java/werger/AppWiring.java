@@ -11,6 +11,7 @@ import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -175,6 +176,18 @@ public class AppWiring {
         GitHubAppToken token = new GitHubAppToken(http, appId, Long.parseLong(installationId), privateKey, clock);
         GitHubPackTarget target = new GitHubPackTarget(new GitHubClient(http, token, "ZirekHQ", "eDeng"), "main");
         return new PackPublishing(new PackPublisher(entries, target, transactions)::publish);
+    }
+
+    /**
+     * Asks on start for the runs that an error or a shutdown lost.
+     *
+     * @param entries the stored entries
+     * @param packPublishing what takes the language to publish
+     * @return the runner, which does not wait for the runs
+     */
+    @Bean
+    ApplicationRunner packCatchUp(PackEntryRepo entries, Consumer<String> packPublishing) {
+        return _ -> PackPublishing.catchUp(entries::languagesWaiting, packPublishing);
     }
 
     /**

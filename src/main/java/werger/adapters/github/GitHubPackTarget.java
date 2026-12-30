@@ -38,9 +38,21 @@ public class GitHubPackTarget implements PackTarget {
     }
 
     @Override
+    public Result<SourceError, Void> withdraw(String language) {
+        return GitHubProposal.attempt(() -> {
+            github.openPull(branch(language)).ifPresent(pull -> github.closePull(pull.number()));
+            return null;
+        });
+    }
+
+    private static String branch(String language) {
+        return "werger/pack-" + language;
+    }
+
+    @Override
     public Result<SourceError, URI> propose(String language, Snapshot snapshot, String content, String description) {
         GitHubProposal proposal = new GitHubProposal(
-                "werger/pack-" + language,
+                branch(language),
                 snapshot.path(),
                 "feat(pack): update the " + language + " pack from Werger volunteers");
         return GitHubProposal.attempt(() -> proposal.send(github, base, snapshot.revision(), content, description));

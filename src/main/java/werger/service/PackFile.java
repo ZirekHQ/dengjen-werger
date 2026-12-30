@@ -1,8 +1,12 @@
 package werger.service;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.regex.Pattern;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.BinaryOperator;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import werger.domain.EntryView;
@@ -13,12 +17,8 @@ import werger.domain.PackEntry;
 public final class PackFile {
     static final String LICENCE = "CC0-1.0";
 
-    private static final String FALLBACK_SOURCE = "Knowledge of volunteers on Werger";
-    // eDeng's audit refuses a source that starts as a placeholder, and any file that holds the second form.
-    private static final Pattern BEFORE_FIRST_WORD = Pattern.compile("^[^\\p{IsAlphabetic}\\p{N}]+");
-    private static final Pattern PLACEHOLDER_START =
-            Pattern.compile("^(REPLACE|(?i:replace)(?![\\p{IsAlphabetic}\\p{N}]))");
-    private static final String PLACEHOLDER = "REPLACE:";
+    private static final Comparator<PackEntry.Spelling> SUBMITTED =
+            Comparator.comparing(PackEntry.Spelling::submittedAt).thenComparing(PackFile::rule);
     private static final String TEMPLATE = """
             schema = 1
             min_engine = %s
@@ -48,11 +48,12 @@ public final class PackFile {
      */
     record Header(String minEngine, String inventoryVersion, String source) {
         static Header fresh(List<String> sources) {
-            return new Header(quoted("0.2.0-alpha.1"), "1", sourceOf(sources));
+            return new Header(quoted("0.2.0-alpha.1"), "1", PackSource.merged(Optional.empty(), sources));
         }
 
+        /** Keeps every part of the current source and adds {@code sources}. */
         Header withSource(List<String> sources) {
-            return new Header(minEngine, inventoryVersion, sourceOf(sources));
+            return new Header(minEngine, inventoryVersion, PackSource.merged(Optional.of(source), sources));
         }
     }
 
@@ -60,11 +61,18 @@ public final class PackFile {
 
     /**
      * Renders the pack of {@code entries}, whatever their status. An entry eDeng would refuse is left out, as is a
-     * spelling that names a sound the entries do not hold.
+     * spelling that names a sound the entries do not hold. Empty when no spelling is left, because eDeng refuses a pack
+     * without a rule.
      */
-    public static String render(Language language, List<EntryView> entries, List<String> sources) {
+    public static Optional<String> render(Language language, List<EntryView> entries, List<String> sources) {
         List<PackEntry> drafts = entries.stream().map(EntryView::entry).toList();
-        return render(language.code(), drafts, Header.fresh(sources));
+        return hasRule(kept(drafts))
+                ? Optional.of(render(language.code(), drafts, Header.fresh(sources)))
+                : Optional.empty();
+    }
+
+    static boolean hasRule(List<PackEntry> kept) {
+        return !spellings(kept).isEmpty();
     }
 
     static String render(String code, List<PackEntry> entries, Header header) {
@@ -82,10 +90,23 @@ public final class PackFile {
         return head + rules(spellings);
     }
 
-    /** The entries the pack of {@code entries} holds. */
+    /**
+     * The entries the pack of {@code entries} holds. Of spellings whose letters differ in case only, eDeng would use
+     * one, so only the one submitted last is kept.
+     */
     static List<PackEntry> kept(List<PackEntry> entries) {
         PackInventory inventory = PackInventory.of(entries);
-        return entries.stream().filter(entry -> keeps(inventory, entry)).toList();
+        List<PackEntry> accepted =
+                entries.stream().filter(entry -> keeps(inventory, entry)).toList();
+        Set<PackEntry> latest = Set.copyOf(spellings(accepted).stream()
+                .collect(Collectors.toMap(
+                        spelling -> spelling.letters().toLowerCase(Locale.ROOT),
+                        Function.identity(),
+                        BinaryOperator.maxBy(SUBMITTED)))
+                .values());
+        return accepted.stream()
+                .filter(entry -> entry instanceof PackEntry.Sound || latest.contains(entry))
+                .toList();
     }
 
     private static boolean keeps(PackInventory inventory, PackEntry entry) {
@@ -94,7 +115,7 @@ public final class PackFile {
                 inventory.vowels().contains(sound.symbol())
                         || inventory.consonants().contains(sound.symbol());
             case PackEntry.Spelling spelling ->
-                inventory.accepts(spelling) && !rule(spelling).contains(PLACEHOLDER);
+                inventory.accepts(spelling) && !rule(spelling).contains(PackSource.PLACEHOLDER);
         };
     }
 
@@ -126,7 +147,7 @@ public final class PackFile {
                         quoted(String.join("", spelling.exampleSaid())));
     }
 
-    /** Every letter a rule matches: the loader drops a letter that is not listed. */
+    /** Every letter a rule matches, in lowercase as eDeng compares them: the loader drops a letter not listed. */
     private static String alphabet(List<PackEntry.Spelling> spellings) {
         return spellings.stream()
                 .flatMapToInt(
@@ -135,21 +156,6 @@ public final class PackFile {
                 .sorted()
                 .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
                 .toString();
-    }
-
-    private static String sourceOf(List<String> sources) {
-        String joined = sources.stream()
-                .map(String::strip)
-                .filter(PackFile::namesASource)
-                .distinct()
-                .sorted()
-                .collect(Collectors.joining("; "));
-        return quoted(joined.isEmpty() ? FALLBACK_SOURCE : joined);
-    }
-
-    private static boolean namesASource(String source) {
-        String words = BEFORE_FIRST_WORD.matcher(source).replaceFirst("");
-        return !words.isEmpty() && !PLACEHOLDER_START.matcher(words).find() && !source.contains(PLACEHOLDER);
     }
 
     private static String array(List<String> texts) {

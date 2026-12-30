@@ -31,7 +31,7 @@ public class PackRenderController {
      *
      * @param user the signed-in volunteer
      * @param request a language and its entries
-     * @return 200 with the pack as plain text, or 422
+     * @return 200 with the pack as plain text, or 422; the code is {@code no-spelling} when no spelling can be kept
      */
     @PostMapping("/packs/render")
     public ResponseEntity<Object> render(User user, @RequestBody RenderRequest request) {
@@ -40,10 +40,15 @@ public class PackRenderController {
             return PackEntryController.unprocessable("invalid-language", "a language code is three lowercase letters");
         }
         return views(code, request.entries())
-                .map(views -> ResponseEntity.ok()
-                        .contentType(TEXT)
-                        .<Object>body(PackFile.render(new Language(code, code), views, List.of())))
+                .map(views -> rendered(code, views))
                 .orElseGet(PackEntryController::invalidEntry);
+    }
+
+    private static ResponseEntity<Object> rendered(String code, List<EntryView> views) {
+        return PackFile.render(new Language(code, code), views, List.of())
+                .map(pack -> ResponseEntity.ok().contentType(TEXT).<Object>body(pack))
+                .orElseGet(() -> PackEntryController.unprocessable(
+                        "no-spelling", "a pack needs at least one spelling that can be kept"));
     }
 
     /** Empty when there are too many entries or one of them could not be saved. */

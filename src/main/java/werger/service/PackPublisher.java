@@ -24,7 +24,6 @@ import werger.ports.SourceError;
 public class PackPublisher {
     // The code becomes part of a path and of a branch name.
     private static final Pattern LANGUAGE = Pattern.compile("[a-z]{3}");
-    private static final Pattern EMAIL = Pattern.compile("(?<![^\\s@])[^\\s@]++@[^\\s@]++");
 
     private final PackEntryRepo entries;
     private final PackTarget target;
@@ -57,7 +56,8 @@ public class PackPublisher {
     }
 
     private void settle(List<PackRow> rows, ExistingPack pack) {
-        transactions.executeWithoutResult(status -> rows.stream()
+        // Newest first: an entry has not landed when the change that replaced it has.
+        transactions.executeWithoutResult(status -> rows.reversed().stream()
                 .filter(row -> PackRows.mayHaveLanded(row) && pack.holds(row.entry()))
                 .forEach(entries::settle));
     }
@@ -66,15 +66,25 @@ public class PackPublisher {
             String language, PackTarget.Snapshot snapshot, Optional<ExistingPack> existing) {
         List<PackRow> inPack = PackRows.inPack(entries.packRows(language));
         List<PackEntry> kept = PackFile.kept(entriesOf(inPack));
+        if (!PackFile.hasRule(kept)) {
+            return nothingToPropose(language, new PackPublication.NoSpelling());
+        }
         boolean unchanged = existing.map(
                         pack -> PackFile.render(language, kept, pack.header()).equals(pack.text()))
-                .orElseGet(kept::isEmpty);
+                .orElse(false);
         if (unchanged) {
-            return Result.ok(new PackPublication.UpToDate());
+            return nothingToPropose(language, new PackPublication.UpToDate());
         }
+        Set<PackEntry> held = Set.copyOf(kept);
         List<PackRow> rows =
-                inPack.stream().filter(row -> kept.contains(row.entry())).toList();
+                inPack.stream().filter(row -> held.contains(row.entry())).toList();
         return propose(language, snapshot, existing, rows);
+    }
+
+    /** Closes an open pull request, whose content no longer stands for the entries. */
+    private Result<SourceError, PackPublication> nothingToPropose(String language, PackPublication outcome) {
+        return target.withdraw(language)
+                .<Result<SourceError, PackPublication>>fold(Result::err, _ -> Result.ok(outcome));
     }
 
     private Result<SourceError, PackPublication> propose(
@@ -107,20 +117,16 @@ public class PackPublisher {
         Set<UUID> submitters = rows.stream().map(row -> row.entry().submitter()).collect(Collectors.toSet());
         return entries.contributors(language).stream()
                 .filter(person -> submitters.contains(person.user()))
-                .map(person -> new Contributor(person.user(), masked(person.sources()), masked(person.credit())))
+                .map(person -> new Contributor(person.user(), Emails.mask(person.sources()), masked(person.credit())))
                 .toList();
     }
 
     private static Credit masked(Credit credit) {
         return switch (credit) {
-            case Credit.Named(String name) -> new Credit.Named(masked(name));
-            case Credit.Alias(String alias) -> new Credit.Alias(masked(alias));
+            case Credit.Named(String name) -> new Credit.Named(Emails.mask(name));
+            case Credit.Alias(String alias) -> new Credit.Alias(Emails.mask(alias));
             case Credit.None none -> none;
         };
-    }
-
-    private static String masked(String text) {
-        return EMAIL.matcher(text).replaceAll("[email removed]");
     }
 
     private static List<PackEntry> entriesOf(List<PackRow> rows) {

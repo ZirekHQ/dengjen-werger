@@ -165,6 +165,11 @@ public class GitHubClient {
         send(HttpMethod.PATCH, at("pulls/" + number).build().toUri(), Map.of("base", base, "body", body));
     }
 
+    /** Closes pull request {@code number} and leaves its branch. */
+    public void closePull(long number) {
+        send(HttpMethod.PATCH, at("pulls/" + number).build().toUri(), Map.of("state", "closed"));
+    }
+
     /** Reads commit {@code sha}. */
     private Commit commit(String sha) {
         Commit commit = http.get()

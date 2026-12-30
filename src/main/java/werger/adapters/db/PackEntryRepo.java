@@ -112,6 +112,20 @@ public class PackEntryRepo {
         jdbc.update("update pack_entries set replaces_landed = ? where id = ?", landed, id);
     }
 
+    /** Records that row {@code id} replaced the entry {@code replaced}. */
+    public void recordReplacement(UUID id, UUID replaced) {
+        jdbc.update("update pack_entries set supersedes = ? where id = ?", replaced, id);
+    }
+
+    /** The languages with a confirmed entry that has not landed. */
+    public List<String> languagesWaiting() {
+        return jdbc.queryForList("""
+                select distinct language_code from pack_entries
+                where not landed and status in ('approved', 'one_speaker')
+                order by language_code
+                """, String.class);
+    }
+
     /**
      * Gives the entry that {@code standIn} stands in for the status it had when it was superseded. A {@code standIn} that
      * has landed itself restores nothing. Call it inside a transaction, after {@code standIn} has stopped being live.
@@ -227,14 +241,88 @@ public class PackEntryRepo {
      * Records that the data of {@code row} is in the pack, and that the data of the entry it stands in for has left it. A
      * reopened entry keeps waiting. Call it inside a transaction.
      *
-     * @return false, changing nothing, when the row no longer stands where it was read
+     * <p>A {@code row} read as superseded was replaced before the merge was seen. The newest entry of its chain of
+     * changes then stands in for it, and it gets its status back when that entry is rejected or withdrawn.
+     *
+     * @return false, changing nothing, when the row no longer stands where it was read, or is superseded and an entry
+     *     that replaced it, or one with its key, has landed
      */
     public boolean settle(PackRow row) {
+        return row.state().status() == PackEntryStatus.SUPERSEDED ? settleReplaced(row) : settleLive(row);
+    }
+
+    private boolean settleLive(PackRow row) {
         boolean settled = markLanded(row.entry().id(), row.state());
         if (settled) {
             row.replaces().ifPresent(this::markGone);
         }
         return settled;
+    }
+
+    private record Successor(UUID id, PackEntryStatus status, boolean landed) {}
+
+    private boolean settleReplaced(PackRow row) {
+        UUID id = row.entry().id();
+        Optional<Successor> end = chainEnd(id);
+        if (end.isEmpty() || !markReplacedLanded(row)) {
+            return false;
+        }
+        row.replaces().ifPresent(this::markGone);
+        standBack(end.get(), id);
+        return true;
+    }
+
+    /** The newest change of {@code id}; empty when there is none or a change has landed. Locks the chain. */
+    private Optional<Successor> chainEnd(UUID id) {
+        Optional<Successor> end = Optional.empty();
+        for (Optional<Successor> next = successor(id);
+                next.isPresent();
+                next = successor(end.get().id())) {
+            if (next.get().landed()) {
+                return Optional.empty();
+            }
+            end = next;
+        }
+        return end;
+    }
+
+    private Optional<Successor> successor(UUID id) {
+        return jdbc
+                .query(
+                        "select id, status, landed from pack_entries where supersedes = ? "
+                                + "order by submitted_at desc, id limit 1 for no key update",
+                        (row, _) ->
+                                new Successor(row.getObject("id", UUID.class), status(row), row.getBoolean("landed")),
+                        id)
+                .stream()
+                .findFirst();
+    }
+
+    // A file holds one entry per key, so a landed entry with the same key is the one the file names.
+    private boolean markReplacedLanded(PackRow row) {
+        return jdbc.update(
+                        """
+                        update pack_entries e
+                        set superseded_from = case when superseded_from = 'pending_review' then superseded_from
+                                                   else 'landed'::pack_entry_status end,
+                            landed = true, replaces_landed = null
+                        where id = ? and status = 'superseded' and one_speaker = ? and review_round = ? and not landed
+                          and not exists (select 1 from pack_entries h where h.language_code = e.language_code
+                                          and h.kind = e.kind and h.key = e.key and h.landed)
+                        """,
+                        row.entry().id(),
+                        row.state().oneSpeaker(),
+                        row.state().round())
+                == 1;
+    }
+
+    /** Has {@code end} stand in for {@code landed}, which gets its status back at once when {@code end} is dead. */
+    private void standBack(Successor end, UUID landed) {
+        standFor(end.id(), landed);
+        boolean dead = end.status() == PackEntryStatus.REJECTED || end.status() == PackEntryStatus.SUPERSEDED;
+        if (dead && holderOfLandedKey(end.id()).isEmpty()) {
+            restoreLanded(end.id());
+        }
     }
 
     private boolean markLanded(UUID id, ReviewState read) {
@@ -393,7 +481,9 @@ public class PackEntryRepo {
         return new PackRow(
                 toView(row, rowNum).entry(),
                 toReviewState(row, rowNum),
-                Optional.ofNullable(row.getObject("replaces_landed", UUID.class)));
+                Optional.ofNullable(row.getObject("replaces_landed", UUID.class)),
+                Optional.ofNullable(row.getString("superseded_from"))
+                        .map(name -> PackEntryStatus.valueOf(name.toUpperCase(Locale.ROOT))));
     }
 
     private static Contributor toContributor(ResultSet row, int rowNum) throws SQLException {

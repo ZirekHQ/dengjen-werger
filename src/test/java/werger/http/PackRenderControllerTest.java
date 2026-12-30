@@ -87,6 +87,15 @@ class PackRenderControllerTest {
     }
 
     @Test
+    void entries_without_a_kept_spelling_make_no_pack() throws Exception {
+        for (String body : new String[] {pack("zxx"), pack("zxx", SOUND), pack("zxx", SPELLING)}) {
+            render(body)
+                    .andExpect(status().isUnprocessableContent())
+                    .andExpect(jsonPath("$.error").value("no-spelling"));
+        }
+    }
+
+    @Test
     void a_code_that_is_not_three_lowercase_letters_is_refused() throws Exception {
         for (String code : new String[] {"ZX", "zxxx", "../"}) {
             render(pack(code, SOUND))

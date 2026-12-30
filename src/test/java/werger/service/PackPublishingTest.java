@@ -2,12 +2,14 @@ package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import werger.ports.Result;
 import werger.ports.SourceError;
@@ -69,6 +71,47 @@ class PackPublishingTest {
         }
 
         assertThat(runs).hasValue(3);
+    }
+
+    @Test
+    void catching_up_asks_for_each_waiting_language_without_making_the_caller_wait() throws InterruptedException {
+        CountDownLatch release = new CountDownLatch(1);
+        List<String> asked = new CopyOnWriteArrayList<>();
+
+        Thread catchUp = PackPublishing.catchUp(
+                () -> {
+                    await(release);
+                    return List.of("aaa", "bbb");
+                },
+                asked::add);
+        assertThat(asked).isEmpty();
+        release.countDown();
+
+        assertThat(catchUp.join(Duration.ofSeconds(10))).isTrue();
+        assertThat(asked).containsExactly("aaa", "bbb");
+    }
+
+    @Test
+    void a_catch_up_that_cannot_read_the_languages_ends_quietly() throws InterruptedException {
+        AtomicReference<Throwable> escaped = new AtomicReference<>();
+        CountDownLatch registered = new CountDownLatch(1);
+        List<String> asked = new CopyOnWriteArrayList<>();
+        AtomicInteger reads = new AtomicInteger();
+
+        Thread catchUp = PackPublishing.catchUp(
+                () -> {
+                    await(registered);
+                    reads.incrementAndGet();
+                    throw new IllegalStateException("no database");
+                },
+                asked::add);
+        catchUp.setUncaughtExceptionHandler((thread, error) -> escaped.set(error));
+        registered.countDown();
+
+        assertThat(catchUp.join(Duration.ofSeconds(10))).isTrue();
+        assertThat(reads).hasValue(1);
+        assertThat(escaped.get()).isNull();
+        assertThat(asked).isEmpty();
     }
 
     @Test
