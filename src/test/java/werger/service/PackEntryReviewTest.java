@@ -154,6 +154,17 @@ class PackEntryReviewTest {
     private final PackEntryService service =
             new PackEntryService(repo, NoTransactions.template(), Clock.fixed(NOW, ZoneOffset.UTC));
 
+    @Test
+    void a_comment_with_an_email_address_is_refused_and_no_review_is_stored() {
+        UUID id = entry(PackEntryStatus.PENDING_REVIEW, false);
+
+        assertThat(service.review(SECOND, id, ReviewVerdict.APPROVED, Optional.of("ask me@example.org")))
+                .isEqualTo(Result.err(new EntryError.EmailAddress("comment")));
+        assertThat(repo.reviews).isEmpty();
+        assertThat(service.review(SECOND, id, ReviewVerdict.APPROVED, Optional.of("good")))
+                .isInstanceOf(Result.Ok.class);
+    }
+
     @BeforeEach
     void addSpeakers() {
         repo.speakers.addAll(List.of(SUBMITTER.id(), SECOND.id(), THIRD.id()));

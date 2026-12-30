@@ -83,6 +83,18 @@ class PackSettlementTest {
     }
 
     @Test
+    void an_entry_whose_stand_in_changed_during_the_run_is_left_for_a_later_one() {
+        PackRow old = superseded(vowel("a"), PackEntryStatus.LANDED, true);
+        PackRow read = replacing(old, row(vowel("e"), PackEntryStatus.APPROVED, false));
+        PackRow now = replacing(old, superseded(read.entry(), PackEntryStatus.APPROVED, false));
+
+        PackRow newer = replacing(now, row(vowel("i"), PackEntryStatus.PENDING_REVIEW, false));
+
+        assertThat(PackSettlement.changes(List.of(read), List.of(old, now, newer), file(now)))
+                .isEmpty();
+    }
+
+    @Test
     void a_live_entry_is_preferred_to_a_replaced_one_the_file_names_too() {
         PackRow a = superseded(vowel("a"), PackEntryStatus.APPROVED, false);
         PackRow b = replacing(a, row(vowel("a"), PackEntryStatus.APPROVED, false));

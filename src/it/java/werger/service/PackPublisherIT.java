@@ -110,6 +110,8 @@ class PackPublisherIT {
         submitter = fixture.newUser();
         language = newCode();
         landedBase();
+        // Without a file, a run would take the landed base for gone.
+        target.content = PackFile.render(new werger.domain.Language(language, "It"), entries.list(language), List.of());
     }
 
     @AfterEach
@@ -450,9 +452,9 @@ class PackPublisherIT {
     void another_language_is_published_while_one_is_held() throws Exception {
         String other = newCode();
 
-        whileARunHoldsTheLock(
-                () -> assertThat(publisher(target, Duration.ofMillis(200)).publish(other))
-                        .isEqualTo(Result.ok(new PackPublication.NoSpelling())));
+        whileARunHoldsTheLock(() -> assertThat(
+                        publisher(new StubTarget(), Duration.ofMillis(200)).publish(other))
+                .isEqualTo(Result.ok(new PackPublication.NoSpelling())));
     }
 
     @Test

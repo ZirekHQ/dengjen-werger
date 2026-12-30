@@ -110,7 +110,7 @@ public final class PackFile {
                 .toList();
     }
 
-    private static boolean keeps(PackInventory inventory, PackEntry entry) {
+    static boolean keeps(PackInventory inventory, PackEntry entry) {
         return switch (entry) {
             case PackEntry.Sound sound ->
                 inventory.vowels().contains(sound.symbol())

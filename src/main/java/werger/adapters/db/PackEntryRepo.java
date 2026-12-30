@@ -122,6 +122,14 @@ public class PackEntryRepo {
                 "select distinct language_code from pack_entries order by language_code", String.class);
     }
 
+    /** The languages in which {@code user} has submitted an entry. */
+    public List<String> languagesOf(UUID user) {
+        return jdbc.queryForList(
+                "select distinct language_code from pack_entries where submitter_id = ? order by language_code",
+                String.class,
+                user);
+    }
+
     /**
      * Gives the entry that {@code standIn} stands in for the status it had when it was superseded. A {@code standIn} that
      * has landed itself restores nothing. Call it inside a transaction, after {@code standIn} has stopped being live.

@@ -170,8 +170,9 @@ it's enforced by convention and PR review only.
  and an entry that holds an email address in a text the pack would carry. The
  pull request lists the entries that the file on main holds and the new one
  leaves out; rejected and replaced ones are not listed. Saving and changing an entry refuse an address in any text field
- (symbol, letters, sounds, both examples, the note), and accepting the terms
- refuses one in the sources and the credit name. Each answers 422
+ (symbol, letters, sounds, both examples, the note), accepting the terms
+ refuses one in the sources and the credit name, adding a language one in its
+ name, and a review one in its comment. Each answers 422
  `email-address` and names the field. An address needs a dot after the `@`, so
  spellings that use `@` as a letter pass. eDeng lowercases the
  letters of a rule, so of spellings that differ in case only, the one submitted
@@ -184,7 +185,12 @@ it's enforced by convention and PR review only.
  As for the lexicon, the default branch is the truth: the file there decides
  which entry of each key is `landed`. A landed entry that the file no longer
  holds loses `landed` and takes back the status it had before it landed, and
- nothing stands in for it any more. It can return to a later pack. A withdrawn entry that the file on main
+ nothing stands in for it any more. It can return to a later pack. When the file
+ is on main in neither place, it holds no entry; a read that fails and a file
+ that is not Werger's settle nothing. An entry the pack cannot take displaces no
+ other. A pull request body over its length limit cuts the lists of entries
+ first and says how many lines it leaves out. Accepting the terms and deleting an
+ account ask for a run in each language the person has entries in. A withdrawn entry that the file on main
  holds is the exception: it does not win, and the next pull request removes it or
  restores the entry before it. A landed entry that a merged change
  replaced never returns to the pack. While a later change of the landed entry is

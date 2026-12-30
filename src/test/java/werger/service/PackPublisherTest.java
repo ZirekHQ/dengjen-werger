@@ -86,9 +86,13 @@ class PackPublisherTest {
             return failure.<Result<SourceError, Void>>map(Result::err).orElseGet(() -> Result.ok(null));
         }
 
+        Optional<SourceError> readFailure = Optional.empty();
+
         @Override
         public Result<SourceError, Snapshot> current(String language) {
-            return Result.ok(new Snapshot(content, "main-sha", path));
+            return readFailure
+                    .<Result<SourceError, Snapshot>>map(Result::err)
+                    .orElseGet(() -> Result.ok(new Snapshot(content, "main-sha", path)));
         }
 
         @Override
@@ -133,9 +137,13 @@ class PackPublisherTest {
         return entry;
     }
 
+    /** Two landed entries, and a file that holds them unless the test has given one. */
     private void base() {
         row(BASE_SOUND, PackEntryStatus.LANDED, true);
         row(BASE_SPELLING, PackEntryStatus.LANDED, true);
+        if (target.content.isEmpty()) {
+            target.content = Optional.of(packOf());
+        }
     }
 
     private PackEntry approved(PackEntry entry) {
@@ -211,30 +219,73 @@ class PackPublisherTest {
         assertThat(entries.events).containsExactly("begin", "lock", "store", "commit");
     }
 
-    @Test
-    void of_two_superseded_entries_with_one_key_the_one_submitted_last_stays() {
+    /** The landed entries of {@link #base} stay in no file but the one the test gives. */
+    private void baseWithoutFile() {
         base();
-        approved(vowel("a"));
-        approved(vowel("e"));
-        superseded(spelling("q", "a"), PackEntryStatus.APPROVED, true);
-        superseded(spelling("Q", "e"), PackEntryStatus.APPROVED, true);
-
-        publish();
-
-        assertThat(target.proposed.getFirst()).contains("match = \"Q\"").doesNotContain("match = \"q\"");
+        target.content = Optional.empty();
     }
 
     @Test
-    void a_live_spelling_takes_the_key_of_a_superseded_one_in_any_case() {
+    void an_absent_file_unlands_every_landed_entry_and_proposes_it_again() {
+        baseWithoutFile();
+
+        assertThat(publish())
+                .isEqualTo(new PackPublication.Proposed(PULL, List.of(BASE_SOUND.id(), BASE_SPELLING.id())));
+
+        assertThat(entries.rows).allSatisfy(row -> {
+            assertThat(row.state().landed()).isFalse();
+            assertThat(row.state().status()).isEqualTo(PackEntryStatus.APPROVED);
+        });
+    }
+
+    @Test
+    void a_failed_read_of_the_file_settles_nothing() {
+        baseWithoutFile();
+        target.readFailure = Optional.of(new SourceError.Transient("down"));
+
+        assertThat(publisher.publish("zxx")).isEqualTo(Result.err(new SourceError.Transient("down")));
+        assertThat(entries.settled).isEmpty();
+    }
+
+    @Test
+    void a_foreign_file_settles_nothing() {
         base();
-        approved(vowel("a"));
-        approved(vowel("e"));
-        approved(spelling("q", "a"));
-        superseded(spelling("Q", "e"), PackEntryStatus.APPROVED, true);
+        target.content = Optional.of("schema = 1\n");
 
         publish();
 
-        assertThat(target.proposed.getFirst()).contains("match = \"q\"").doesNotContain("match = \"Q\"");
+        assertThat(entries.settled).isEmpty();
+    }
+
+    @Test
+    void a_body_past_the_limit_says_what_it_left_out_and_keeps_credits_and_sources() {
+        base();
+        for (int i = 0; i < 1000; i++) {
+            row(spelling("q" + i, List.of("m"), "w".repeat(100), List.of("m")), PackEntryStatus.ONE_SPEAKER, false);
+        }
+        contributor(BASE_SOUND, "my grandmother", new Credit.Named("Rojda"));
+
+        publish();
+
+        assertThat(target.descriptions.getFirst())
+                .contains("Credits:\nRojda", "Sources:\nmy grandmother", "more lines left out")
+                .contains("does not name all of them")
+                .hasSizeLessThan(65_536);
+    }
+
+    @Test
+    void one_speaker_entries_come_before_the_entries_left_out() {
+        base();
+        PackEntry removed = row(PackEntries.vowel("a"), PackEntryStatus.REJECTED, true);
+        PackEntry lost = row(spelling("q", "a"), PackEntryStatus.LANDED, true);
+        row(vowel("e"), PackEntryStatus.ONE_SPEAKER, false);
+        target.content = Optional.of(packOf(removed, lost));
+
+        publish();
+
+        assertThat(target.descriptions.getFirst())
+                .containsSubsequence("One speaker only:", "Left out of the pack:")
+                .doesNotContain("does not name all of them");
     }
 
     @Test
@@ -346,6 +397,7 @@ class PackPublisherTest {
     void a_landed_entry_stays_while_it_is_reopened_or_its_change_waits() {
         PackEntry reopened = vowel("e");
         PackEntry old = vowel("a");
+        target.content = Optional.of(packOf(reopened, old));
         base();
         row(reopened, PackEntryStatus.PENDING_REVIEW, true, 2, Optional.empty());
         row(old, PackEntryStatus.SUPERSEDED, true);
@@ -373,6 +425,7 @@ class PackPublisherTest {
     @Test
     void a_newer_entry_with_the_same_key_replaces_the_superseded_one() {
         PackEntry old = vowel("a");
+        target.content = Optional.of(packOf(old));
         base();
         row(old, PackEntryStatus.SUPERSEDED, true);
         row(vowel("o"), PackEntryStatus.PENDING_REVIEW, false, 1, Optional.of(old.id()));

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import werger.adapters.db.ItFixture;
+import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.PointsRepo;
 import werger.adapters.db.UserRepo;
 import werger.adapters.db.WorkItemRepo;
@@ -27,7 +28,8 @@ class AccountDeletionServiceIT {
     void connect() {
         db = ItFixture.open("account-deletion-it");
         workItems = new WorkItemRepo(db.jdbc());
-        service = new AccountDeletionService(new UserRepo(db.jdbc()), workItems, db.transactions());
+        service = new AccountDeletionService(
+                new UserRepo(db.jdbc()), workItems, db.transactions(), new PackEntryRepo(db.jdbc()), language -> {});
     }
 
     @AfterEach

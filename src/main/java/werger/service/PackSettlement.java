@@ -2,6 +2,7 @@ package werger.service;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +28,8 @@ final class PackSettlement {
     private final Map<UUID, PackRow> now;
     private final Map<UUID, PackRow> next;
     private final Set<UUID> replaced;
+    // Entries that a later run settles together with the one that changed during this run.
+    private final Set<UUID> deferred = new HashSet<>();
     private final Predicate<PackEntry> held;
 
     private PackSettlement(List<PackRow> read, List<PackRow> now, Predicate<PackEntry> held) {
@@ -98,6 +101,7 @@ final class PackSettlement {
                 .filter(row -> displaced(row, winner, ancestors.contains(id(row))))
                 .toList();
         if (stale(winner) || gone.stream().anyMatch(this::stale)) {
+            gone.forEach(row -> deferred.add(id(row)));
             return;
         }
         next.put(id(winner), landed(next.get(id(winner))));
@@ -159,6 +163,7 @@ final class PackSettlement {
     private void dropUnheld() {
         next.values().stream()
                 .filter(row -> row.state().landed() && !held.test(row.entry()) && !stale(now.get(id(row))))
+                .filter(row -> !deferred.contains(id(row)))
                 .toList()
                 .forEach(row -> {
                     next.put(id(row), outOfPack(next.get(id(row)), false));

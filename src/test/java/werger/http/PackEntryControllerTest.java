@@ -248,6 +248,16 @@ class PackEntryControllerTest {
     }
 
     @Test
+    void aLanguageNameWithAnEmailAddressIsUnprocessable() throws Exception {
+        when(service.addLanguage(ACTIVE, new Language("qaa", "me@example.org")))
+                .thenReturn(Result.err(new EntryError.EmailAddress("name")));
+
+        mvc.perform(signedIn(post("/languages"), "{\"code\":\"qaa\",\"name\":\"me@example.org\"}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.error").value("email-address"));
+    }
+
+    @Test
     void aLanguageNeedsAThreeLetterCodeAndAName() throws Exception {
         for (String body : List.of("{}", "{\"code\":\"KM\",\"name\":\"x\"}", "{\"code\":\"qaa\",\"name\":\" \"}")) {
             mvc.perform(signedIn(post("/languages"), body))

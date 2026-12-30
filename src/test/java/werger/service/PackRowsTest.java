@@ -1,9 +1,13 @@
 package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static werger.service.PackEntries.spelling;
+import static werger.service.PackEntries.vowel;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
@@ -21,14 +25,35 @@ class PackRowsTest {
                 supersededFrom);
     }
 
+    private static PackRow approved(PackEntry entry) {
+        return row(entry, PackEntryStatus.APPROVED, false, Optional.empty());
+    }
+
+    private static PackRow replacedAfterLanding(PackEntry entry) {
+        return row(entry, PackEntryStatus.SUPERSEDED, true, Optional.of(PackEntryStatus.APPROVED));
+    }
+
+    private static PackEntry spellingSubmittedAt(String letters, String sound, String at) {
+        return new PackEntry.Spelling(
+                UUID.randomUUID(),
+                "zxx",
+                UUID.randomUUID(),
+                Instant.parse(at),
+                Optional.empty(),
+                letters,
+                List.of(sound),
+                letters,
+                List.of(sound));
+    }
+
     private static List<PackEntry> inPack(PackRow... rows) {
         return PackRows.inPack(List.of(rows)).stream().map(PackRow::entry).toList();
     }
 
     @Test
     void a_rejected_landed_entry_stays_out_after_it_is_replaced() {
-        PackEntry old = PackEntries.spelling("x", "m");
-        PackEntry replacement = PackEntries.spelling("x", "a");
+        PackEntry old = spelling("x", "m");
+        PackEntry replacement = spelling("x", "a");
 
         assertThat(inPack(
                         row(old, PackEntryStatus.SUPERSEDED, true, Optional.of(PackEntryStatus.REJECTED)),
@@ -38,12 +63,52 @@ class PackRowsTest {
 
     @Test
     void a_pending_entry_does_not_displace_a_confirmed_one_of_the_same_key() {
-        PackEntry approved = PackEntries.spelling("sh", "a");
-        PackEntry reopened = PackEntries.spelling("Sh", "e");
+        PackEntry a = vowel("a");
+        PackEntry e = vowel("e");
+        PackEntry approved = spelling("sh", "a");
+        PackEntry reopened = spelling("Sh", "e");
 
         assertThat(inPack(
-                        row(approved, PackEntryStatus.APPROVED, false, Optional.empty()),
+                        approved(a),
+                        approved(e),
+                        approved(approved),
                         row(reopened, PackEntryStatus.PENDING_REVIEW, true, Optional.empty())))
-                .containsExactly(approved);
+                .containsExactly(a, e, approved);
+    }
+
+    @Test
+    void a_confirmed_entry_the_pack_cannot_take_does_not_displace_one_it_can() {
+        PackEntry unusable = spelling("sh", "a");
+        PackEntry reopened = spelling("Sh", "e");
+
+        assertThat(inPack(
+                        approved(vowel("e")),
+                        approved(unusable),
+                        row(reopened, PackEntryStatus.PENDING_REVIEW, true, Optional.empty())))
+                .contains(reopened, unusable);
+    }
+
+    @Test
+    void of_two_superseded_entries_with_one_key_the_one_submitted_last_stays() {
+        PackEntry first = spellingSubmittedAt("q", "a", "2026-12-01T00:00:00Z");
+        PackEntry last = spellingSubmittedAt("Q", "e", "2026-12-02T00:00:00Z");
+
+        assertThat(inPack(
+                        approved(vowel("a")),
+                        approved(vowel("e")),
+                        replacedAfterLanding(first),
+                        replacedAfterLanding(last)))
+                .contains(last)
+                .doesNotContain(first);
+    }
+
+    @Test
+    void a_live_spelling_takes_the_key_of_a_superseded_one_in_any_case() {
+        PackEntry live = spelling("q", "a");
+        PackEntry old = spelling("Q", "e");
+
+        assertThat(inPack(approved(vowel("a")), approved(vowel("e")), approved(live), replacedAfterLanding(old)))
+                .contains(live)
+                .doesNotContain(old);
     }
 }

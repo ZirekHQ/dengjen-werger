@@ -65,6 +65,11 @@ class PackEntryServiceTest {
         }
 
         @Override
+        public List<String> languagesOf(UUID user) {
+            return List.of("kmr");
+        }
+
+        @Override
         public boolean createLanguage(Language language, UUID creator) {
             return languages.add(language.code());
         }
@@ -195,6 +200,25 @@ class PackEntryServiceTest {
     private final StubEntries entries = new StubEntries();
     private final PackEntryService service =
             new PackEntryService(entries, NoTransactions.template(), Clock.fixed(NOW, ZoneOffset.UTC));
+
+    @Test
+    void accepting_the_terms_asks_for_a_pack_run_in_the_languages_of_the_person() {
+        List<String> runs = new java.util.ArrayList<>();
+        var announcing =
+                new PackEntryService(entries, NoTransactions.template(), Clock.fixed(NOW, ZoneOffset.UTC), runs::add);
+
+        announcing.acceptTerms(SPEAKER, "my own speech", new Credit.None());
+
+        assertThat(runs).containsExactly("kmr");
+    }
+
+    @Test
+    void a_language_name_with_an_email_address_is_refused_and_not_stored() {
+        assertThat(service.addLanguage(SPEAKER, new Language("qaa", "ask me@example.org")))
+                .isEqualTo(Result.err(new EntryError.EmailAddress("name")));
+        assertThat(entries.languages).doesNotContain("qaa");
+        assertThat(service.addLanguage(SPEAKER, new Language("qaa", "Example"))).isInstanceOf(Result.Ok.class);
+    }
 
     @BeforeEach
     void acceptTerms() {

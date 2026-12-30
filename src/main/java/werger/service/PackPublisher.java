@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -65,14 +66,14 @@ public class PackPublisher {
         if (snapshot.content().isPresent() && existing.isEmpty()) {
             return nothingToPropose(language, new PackPublication.Foreign(snapshot.path()), held);
         }
-        existing.ifPresent(pack -> settle(language, rows, pack));
+        // An absent file holds no entry.
+        settle(language, rows, entry -> existing.map(pack -> pack.holds(entry)).orElse(false));
         return proposeChanges(language, snapshot, existing, held);
     }
 
-    private void settle(String language, List<PackRow> read, ExistingPack pack) {
-        transactions.executeWithoutResult(
-                status -> PackSettlement.changes(read, entries.lockRows(language), pack::holds)
-                        .forEach(entries::store));
+    private void settle(String language, List<PackRow> read, Predicate<PackEntry> holds) {
+        transactions.executeWithoutResult(status ->
+                PackSettlement.changes(read, entries.lockRows(language), holds).forEach(entries::store));
     }
 
     private Result<SourceError, PackPublication> proposeChanges(

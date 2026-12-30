@@ -56,7 +56,11 @@ public class PackEntryService {
         if (field.isPresent()) {
             return Result.err(new EntryError.EmailAddress(field.get()));
         }
-        return entries.saveTerms(by.id(), sources, credit) ? Result.ok(null) : Result.err(new EntryError.NotActive());
+        if (!entries.saveTerms(by.id(), sources, credit)) {
+            return Result.err(new EntryError.NotActive());
+        }
+        entries.languagesOf(by.id()).forEach(changed);
+        return Result.ok(null);
     }
 
     private static Optional<EntryError> address(PackEntry entry) {
@@ -66,6 +70,9 @@ public class PackEntryService {
     }
 
     public Result<EntryError, Language> addLanguage(User by, Language language) {
+        if (Emails.in(language.name())) {
+            return Result.err(new EntryError.EmailAddress("name"));
+        }
         return entries.createLanguage(language, by.id()) ? Result.ok(language) : Result.err(new EntryError.Conflict());
     }
 
@@ -142,6 +149,9 @@ public class PackEntryService {
      */
     public Result<EntryError, PackEntryStatus> review(
             User reviewer, UUID id, ReviewVerdict verdict, Optional<String> comment) {
+        if (comment.filter(Emails::in).isPresent()) {
+            return Result.err(new EntryError.EmailAddress("comment"));
+        }
         Optional<PackEntry> entry = entries.find(id).map(EntryView::entry);
         Optional<ReviewState> read = entries.reviewState(id);
         if (entry.isEmpty() || read.isEmpty()) {

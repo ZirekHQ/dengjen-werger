@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import werger.domain.PackEntry;
@@ -30,15 +31,23 @@ final class PackRows {
     /**
      * Confirmed entries, landed ones waiting again, and a landed entry whose change still waits, unless a newer entry
      * holds its key or reviewers rejected it. A waiting entry gives way to a confirmed one of its key. Of two replaced
-     * entries with one key, the one later in {@code rows}, which is the one submitted last, stays.
+     * entries with one key, the one later in {@code rows}, which is the one submitted last, stays. An entry the pack
+     * cannot take displaces no other; it may still be in the result, for the caller to leave out.
      */
     static List<PackRow> inPack(List<PackRow> rows) {
-        List<PackRow> live = undisplaced(rows.stream().filter(PackRows::live).toList());
+        PackInventory inventory = PackInventory.of(
+                select(rows, _ -> true).stream().map(PackRow::entry).toList());
+        return select(rows, row -> PackFile.keeps(inventory, row.entry()));
+    }
+
+    private static List<PackRow> select(List<PackRow> rows, Predicate<PackRow> takes) {
+        List<PackRow> live = undisplaced(rows.stream().filter(PackRows::live).toList(), takes);
         Set<UUID> replaced = live.stream()
-                .filter(PackRows::confirmed)
+                .filter(takes.and(PackRows::confirmed))
                 .flatMap(row -> row.replaces().stream())
                 .collect(Collectors.toSet());
-        Set<Key> taken = live.stream().map(row -> Key.of(row.entry())).collect(Collectors.toSet());
+        Set<Key> taken =
+                live.stream().filter(takes).map(row -> Key.of(row.entry())).collect(Collectors.toSet());
         Collection<PackRow> kept = rows.stream()
                 .filter(row -> row.state().status() == PackEntryStatus.SUPERSEDED
                         && row.state().landed()
@@ -55,9 +64,9 @@ final class PackRows {
         return row.supersededFrom().orElse(row.state().status()) == PackEntryStatus.REJECTED;
     }
 
-    private static List<PackRow> undisplaced(List<PackRow> live) {
+    private static List<PackRow> undisplaced(List<PackRow> live, Predicate<PackRow> takes) {
         Set<Key> held = live.stream()
-                .filter(PackRows::confirmed)
+                .filter(takes.and(PackRows::confirmed))
                 .map(row -> Key.of(row.entry()))
                 .collect(Collectors.toSet());
         return live.stream()
