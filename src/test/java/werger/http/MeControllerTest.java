@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.ZoneId;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,8 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import werger.domain.Role;
 import werger.domain.User;
@@ -135,6 +138,28 @@ class MeControllerTest {
                 .map(mapping -> mapping.getKey().toString());
 
         assertThat(admitting).containsExactly("{DELETE [/me]}");
+    }
+
+    @Test
+    void everyRequestThatNeedsASignInRefusesASuspendedPersonExceptDeletingTheAccount() {
+        var open = mappings.getHandlerMethods().entrySet().stream()
+                .filter(mapping ->
+                        mapping.getValue().getBeanType().getPackageName().startsWith("werger"))
+                .filter(mapping -> !isPublic(mapping.getKey()))
+                .filter(mapping -> !refusesTheSuspended(mapping.getValue()))
+                .map(mapping -> mapping.getKey().toString());
+
+        assertThat(open).containsExactly("{DELETE [/me]}");
+    }
+
+    private static boolean isPublic(RequestMappingInfo mapping) {
+        return List.of(SupabaseAuth.PUBLIC_PATHS).containsAll(mapping.getPatternValues());
+    }
+
+    private static boolean refusesTheSuspended(HandlerMethod handler) {
+        return Arrays.stream(handler.getMethodParameters())
+                .anyMatch(parameter -> parameter.getParameterType() == User.class
+                        && !parameter.hasParameterAnnotation(AllowSuspended.class));
     }
 
     @Test
