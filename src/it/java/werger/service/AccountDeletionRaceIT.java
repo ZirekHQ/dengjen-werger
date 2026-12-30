@@ -12,7 +12,6 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -135,12 +134,12 @@ class AccountDeletionRaceIT {
         User author = volunteer();
         User reviewer = volunteer();
         Submission submission = db.pendingSubmission(author.id(), NOW);
-        CountDownLatch moved = new CountDownLatch(1);
+        CompletableFuture<Integer> paying = new CompletableFuture<>();
         CompletableFuture<Void> mayPay = new CompletableFuture<>();
         PointsRepo slow = new PointsRepo(db.jdbc()) {
             @Override
             public boolean award(PointsLedgerEntry entry) {
-                moved.countDown();
+                paying.complete(db.jdbc().queryForObject("select pg_backend_pid()", Integer.class));
                 mayPay.join();
                 return super.award(entry);
             }
@@ -151,9 +150,9 @@ class AccountDeletionRaceIT {
                     .review(submission, reviewer.id(), Role.CONTRIBUTOR, ReviewVerdict.APPROVED, Optional.empty()));
             Future<Result<DeletionError, Void>> deletion;
             try {
-                assertThat(moved.await(10, TimeUnit.SECONDS)).isTrue();
+                int reviewing = paying.get(10, TimeUnit.SECONDS);
                 deletion = executor.submit(() -> deletions.delete(author.id()));
-                awaitAnyLockWait(deletion);
+                awaitBlockedBy(reviewing, deletion);
             } finally {
                 mayPay.complete(null);
             }
@@ -165,12 +164,35 @@ class AccountDeletionRaceIT {
                 .isEqualTo(1);
     }
 
-    private void awaitAnyLockWait(Future<?> waiter) {
+    @ParameterizedTest
+    @EnumSource(ReviewVerdict.class)
+    void aReviewThatWaitsForTheDeletionOfItsAuthorFindsNothingToDecide(ReviewVerdict verdict) throws Exception {
+        User author = volunteer();
+        User reviewer = volunteer();
+        Submission submission = db.pendingSubmission(author.id(), NOW);
+
+        var result = whileHeld(
+                () -> deletions.delete(author.id()),
+                () -> reviews(new PointsRepo(db.jdbc()))
+                        .review(submission, reviewer.id(), Role.CONTRIBUTOR, verdict, Optional.empty()));
+
+        assertThat(result).isEqualTo(Result.err(new ReviewError.AlreadyDecided()));
+        assertThat(db.statusOf(submission.workItem())).isEqualTo("available");
+        assertThat(count("select count(*) from reviews where submission_id = ?", submission.id()))
+                .isZero();
+        assertThat(count("select count(*) from points_ledger where submission_id = ?", submission.id()))
+                .isZero();
+        assertThat(count(
+                        "select count(*) from work_items where id = ? and revision_submitter is not null",
+                        submission.workItem()))
+                .isZero();
+    }
+
+    private void awaitBlockedBy(int backend, Future<?> waiter) {
         Instant deadline = Instant.now().plusSeconds(10);
-        // Only the deletion can wait for a lock here: the review is paused in Java, holding its locks.
-        String waiting = "select exists (select 1 from pg_stat_activity "
-                + "where datname = current_database() and wait_event_type = 'Lock')";
-        while (!db.jdbc().queryForObject(waiting, Boolean.class)) {
+        String blocked =
+                "select exists (select 1 from pg_locks " + "where not granted and ? = any(pg_blocking_pids(pid)))";
+        while (!db.jdbc().queryForObject(blocked, Boolean.class, backend)) {
             assertThat(waiter.isDone() || Instant.now().isAfter(deadline)).isFalse();
             Thread.onSpinWait();
         }

@@ -53,10 +53,6 @@ class LeaseServiceTest {
         return new LeaseService(repo, accounts, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
-    private static Optional<WorkItem> leased(LeaseService service, List<WorkItem> candidates) {
-        return service.leaseNext(candidates, USER).fold(error -> Optional.empty(), item -> item);
-    }
-
     @Test
     void aDeletedAccountLeasesNothingAndNoFurtherCandidateIsTried() {
         StubRepo repo = new StubRepo(Set.of());
@@ -73,7 +69,7 @@ class LeaseServiceTest {
         WorkItem second = item();
         StubRepo repo = new StubRepo(Set.of(first.id(), second.id()));
 
-        assertThat(leased(service(repo), List.of(first, second))).contains(first);
+        assertThat(service(repo).leaseNext(List.of(first, second), USER)).isEqualTo(Result.ok(Optional.of(first)));
         assertThat(repo.attempted).containsExactly(first.id());
     }
 
@@ -83,7 +79,7 @@ class LeaseServiceTest {
         WorkItem free = item();
         StubRepo repo = new StubRepo(Set.of(free.id()));
 
-        assertThat(leased(service(repo), List.of(taken, free))).contains(free);
+        assertThat(service(repo).leaseNext(List.of(taken, free), USER)).isEqualTo(Result.ok(Optional.of(free)));
         assertThat(repo.attempted).containsExactly(taken.id(), free.id());
     }
 
@@ -91,7 +87,7 @@ class LeaseServiceTest {
     void returnsNothingWhenEveryCandidateWasTaken() {
         StubRepo repo = new StubRepo(Set.of());
 
-        assertThat(leased(service(repo), List.of(item(), item()))).isEmpty();
+        assertThat(service(repo).leaseNext(List.of(item(), item()), USER)).isEqualTo(Result.ok(Optional.empty()));
         assertThat(repo.attempted).hasSize(2);
     }
 
@@ -99,7 +95,7 @@ class LeaseServiceTest {
     void returnsNothingWithoutCandidates() {
         StubRepo repo = new StubRepo(Set.of());
 
-        assertThat(leased(service(repo), List.of())).isEmpty();
+        assertThat(service(repo).leaseNext(List.of(), USER)).isEqualTo(Result.ok(Optional.empty()));
         assertThat(repo.attempted).isEmpty();
     }
 
