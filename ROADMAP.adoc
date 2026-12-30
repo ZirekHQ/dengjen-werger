@@ -83,6 +83,7 @@ approved entries reach the eDeng pack through an automated pull request. Built i
 |3. Review (#166) |Second-speaker review and maintainer override with the "one speaker" mark, review rounds, race-tested |Done
 |4. Invitations (#167) |A speaker invites a second speaker by a single-use link, valid 14 days, race-tested |Done
 |5. eDeng pull request (#169) |Approved entries become one pull request per language with its pack; `POST /packs/render` |Done; publishing needs the GitHub App on `ZirekHQ/eDeng`
+|6. Base voice (#168) |A language without a voice is heard in an installed voice, picked by shared sounds; server only, the page is #170 |Done; needs a dengjen release later than 5.1.0
 |===
 
 == Then: Milestone 3 — Contributor-Facing Surface

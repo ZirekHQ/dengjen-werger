@@ -367,7 +367,7 @@ public class PackEntryController {
                         .body(EntryResponse.of(new EntryView(entry, PackEntryStatus.PENDING_REVIEW))));
     }
 
-    private static ResponseEntity<Object> refused(EntryError error) {
+    static ResponseEntity<Object> refused(EntryError error) {
         return switch (error) {
             case EntryError.Conflict _ ->
                 problem(

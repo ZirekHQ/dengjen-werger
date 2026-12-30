@@ -1,15 +1,10 @@
 package werger.adapters.dengjen;
 
-import io.grpc.CallOptions;
 import io.grpc.Channel;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
-import io.grpc.stub.ClientCalls;
-import java.io.ByteArrayOutputStream;
 import java.time.Duration;
-import java.util.Iterator;
 import java.util.Optional;
-import java.util.concurrent.TimeUnit;
 import werger.domain.Speech;
 import werger.ports.Result;
 import werger.ports.SpeechSynthesizer;
@@ -20,9 +15,8 @@ import werger.ports.SynthesisError;
  * again if the server restarts and forgets it.
  */
 public class DengjenGrpcSynthesizer implements SpeechSynthesizer {
-    private final Channel channel;
+    private final DengjenCalls calls;
     private final String voiceConfig;
-    private final Duration deadline;
     private Optional<DengjenProto.Voice> voice = Optional.empty();
 
     /**
@@ -33,9 +27,8 @@ public class DengjenGrpcSynthesizer implements SpeechSynthesizer {
      * @param deadline how long one call may take
      */
     public DengjenGrpcSynthesizer(Channel channel, String voiceConfig, Duration deadline) {
-        this.channel = channel;
+        this.calls = new DengjenCalls(channel, deadline);
         this.voiceConfig = voiceConfig.strip();
-        this.deadline = deadline;
     }
 
     /**
@@ -71,37 +64,20 @@ public class DengjenGrpcSynthesizer implements SpeechSynthesizer {
      */
     private synchronized DengjenProto.Voice loadedVoice(boolean reload) {
         if (reload || voice.isEmpty()) {
-            voice = Optional.of(
-                    ClientCalls.blockingUnaryCall(channel, DengjenProto.LOAD_VOICE, options(), voiceConfig));
+            voice = Optional.of(calls.load(voiceConfig));
         }
         return voice.get();
     }
 
-    /**
-     * Synthesizes {@code text} with {@code loaded} and joins the streamed chunks.
-     *
-     * @param loaded the voice
-     * @param text what to say
-     * @return the audio
-     */
     private Speech speakWith(DengjenProto.Voice loaded, String text) {
-        Iterator<byte[]> chunks = ClientCalls.blockingServerStreamingCall(
-                channel,
-                DengjenProto.SYNTHESIZE,
-                options(),
-                new DengjenProto.Utterance(loaded.key(), text, DengjenProto.MODE_LAZY));
-        ByteArrayOutputStream pcm = new ByteArrayOutputStream();
-        chunks.forEachRemaining(pcm::writeBytes);
-        return new Speech(pcm.toByteArray(), loaded.sampleRate(), loaded.channels(), loaded.sampleWidth());
+        return calls.synthesize(loaded, new DengjenProto.Utterance(loaded.key(), text, DengjenProto.MODE_LAZY));
     }
 
-    /**
-     * Call options with this synthesizer's deadline.
-     *
-     * @return the options
-     */
-    private CallOptions options() {
-        return CallOptions.DEFAULT.withDeadlineAfter(deadline.toMillis(), TimeUnit.MILLISECONDS);
+    static String detail(Status status) {
+        return status.getCode()
+                + Optional.ofNullable(status.getDescription())
+                        .map(description -> ": " + description)
+                        .orElse("");
     }
 
     /**
@@ -111,10 +87,7 @@ public class DengjenGrpcSynthesizer implements SpeechSynthesizer {
      * @return the error
      */
     static SynthesisError error(Status status) {
-        String detail = status.getCode()
-                + Optional.ofNullable(status.getDescription())
-                        .map(description -> ": " + description)
-                        .orElse("");
+        String detail = detail(status);
         return switch (status.getCode()) {
             case INVALID_ARGUMENT, FAILED_PRECONDITION, OUT_OF_RANGE, UNIMPLEMENTED ->
                 new SynthesisError.Rejected(detail);

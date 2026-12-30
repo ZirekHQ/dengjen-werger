@@ -1,0 +1,284 @@
+package werger.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import werger.adapters.db.PackEntryRepo;
+import werger.domain.BaseVoice;
+import werger.domain.EntryView;
+import werger.domain.PackEntryStatus;
+import werger.domain.Role;
+import werger.domain.Speech;
+import werger.domain.User;
+import werger.domain.UserStatus;
+import werger.ports.Result;
+import werger.ports.SynthesisError;
+
+class BaseVoiceServiceTest {
+    private static final Speech SPEECH = new Speech(new byte[] {1, 0}, 8000, 1, 2);
+    private static final User SPEAKER = user(Role.CONTRIBUTOR);
+    private static final User OTHER = user(Role.CONTRIBUTOR);
+    private static final User MAINTAINER = user(Role.MAINTAINER);
+    private static final BaseVoice ARABIC = new BaseVoice("ar-voice", "ar_JO", Set.of("a", "ʃ", "q"));
+    private static final BaseVoice FARSI = new BaseVoice("fa-voice", "fa_IR", Set.of("a", "ʃ"));
+    private static final BaseVoice ENGLISH = new BaseVoice("en-voice", "en_US", Set.of("a"));
+    private static final List<BaseVoice> VOICES = List.of(ENGLISH, FARSI, ARABIC);
+
+    private final List<String> events = new ArrayList<>();
+    private final List<String> spoken = new ArrayList<>();
+    private final StubEntries entries = new StubEntries();
+    private Result<SynthesisError, List<BaseVoice>> installed = Result.ok(VOICES);
+    private BaseVoiceService service;
+
+    private final class StubEntries extends PackEntryRepo {
+        final List<EntryView> rows = new ArrayList<>();
+        final Set<UUID> accepted = new LinkedHashSet<>(List.of(SPEAKER.id(), OTHER.id(), MAINTAINER.id()));
+        final Set<UUID> speakers = new LinkedHashSet<>();
+        Optional<String> stored = Optional.empty();
+
+        StubEntries() {
+            super(new JdbcTemplate());
+        }
+
+        @Override
+        public boolean hasLanguage(String code) {
+            return code.equals("zxx");
+        }
+
+        @Override
+        public List<EntryView> list(String language) {
+            return rows;
+        }
+
+        @Override
+        public Optional<String> baseVoice(String language) {
+            return stored;
+        }
+
+        @Override
+        public void setBaseVoice(String language, String key) {
+            events.add("store");
+            stored = Optional.of(key);
+        }
+
+        @Override
+        public boolean hasTerms(UUID user) {
+            return accepted.contains(user);
+        }
+
+        @Override
+        public boolean lockLanguage(String code) {
+            return hasLanguage(code);
+        }
+
+        @Override
+        public boolean hasSpeaker(String language) {
+            return !speakers.isEmpty();
+        }
+
+        @Override
+        public boolean isSpeaker(String language, UUID user) {
+            return speakers.contains(user);
+        }
+
+        @Override
+        public boolean addSpeaker(String language, UUID user) {
+            return speakers.add(user);
+        }
+    }
+
+    @BeforeEach
+    void wire() {
+        PackEntryService packEntries = new PackEntryService(
+                entries,
+                NoTransactions.accounts(NoTransactions.recording(events)),
+                Clock.fixed(Instant.EPOCH, ZoneOffset.UTC),
+                language -> events.add("publish"));
+        service = new BaseVoiceService(
+                entries,
+                packEntries,
+                () -> {
+                    events.add("voices");
+                    return installed;
+                },
+                (voice, phonemes) -> {
+                    spoken.add(voice + " " + phonemes);
+                    return Result.ok(SPEECH);
+                });
+    }
+
+    private static User user(Role role) {
+        return new User(
+                UUID.randomUUID(),
+                "subject",
+                role,
+                UserStatus.ACTIVE,
+                ZoneId.of("UTC"),
+                Optional.empty(),
+                Optional.empty(),
+                false);
+    }
+
+    private static <T> T ok(Result<BaseVoiceError, T> result) {
+        return result.fold(
+                error -> {
+                    throw new AssertionError(error.toString());
+                },
+                value -> value);
+    }
+
+    private static List<String> keys(List<BaseVoiceService.Ranked> ranked) {
+        return ranked.stream().map(r -> r.voice().key()).toList();
+    }
+
+    @Test
+    void voiceWithMostSharedSoundsRanksFirst() {
+        var ranked = BaseVoiceService.ranked(Set.of("a", "ʃ", "q", "x"), VOICES);
+
+        assertThat(keys(ranked)).containsExactly("ar-voice", "fa-voice", "en-voice");
+        assertThat(ranked.getFirst().shared()).isEqualTo(3);
+        assertThat(ranked.getFirst().total()).isEqualTo(4);
+    }
+
+    @Test
+    void tiesRankByKey() {
+        assertThat(keys(BaseVoiceService.ranked(Set.of("a"), VOICES)))
+                .containsExactly("ar-voice", "en-voice", "fa-voice");
+        assertThat(keys(BaseVoiceService.ranked(Set.of(), VOICES))).containsExactly("ar-voice", "en-voice", "fa-voice");
+    }
+
+    @Test
+    void theSoundsOfALanguageComeFromItsLiveEntries() {
+        entries.rows.add(new EntryView(PackEntries.consonant("ʃ"), PackEntryStatus.PENDING_REVIEW));
+        entries.rows.add(new EntryView(PackEntries.consonant("ʃ"), PackEntryStatus.APPROVED));
+        entries.rows.add(new EntryView(PackEntries.spelling("q", "q"), PackEntryStatus.LANDED));
+        entries.rows.add(new EntryView(PackEntries.vowel("a"), PackEntryStatus.ONE_SPEAKER));
+        entries.rows.add(new EntryView(PackEntries.vowel("o"), PackEntryStatus.REJECTED));
+        entries.rows.add(new EntryView(PackEntries.spelling("u", "u"), PackEntryStatus.SUPERSEDED));
+
+        var first = ok(service.choices("zxx")).getFirst();
+
+        assertThat(first.ranked().voice()).isEqualTo(ARABIC);
+        assertThat(first.ranked().shared()).isEqualTo(3);
+        assertThat(first.ranked().total()).isEqualTo(3);
+    }
+
+    @Test
+    void theFirstVoiceIsSelectedUntilOneIsStored() {
+        assertThat(ok(service.choices("zxx")))
+                .extracting(BaseVoiceService.Choice::selected)
+                .containsExactly(true, false, false);
+    }
+
+    @Test
+    void theStoredVoiceIsSelected() {
+        entries.stored = Optional.of("fa-voice");
+
+        assertThat(ok(service.choices("zxx")))
+                .filteredOn(BaseVoiceService.Choice::selected)
+                .extracting(choice -> choice.ranked().voice())
+                .containsExactly(FARSI);
+    }
+
+    @Test
+    void aStoredVoiceThatIsGoneLeavesTheFirstSelected() {
+        entries.stored = Optional.of("removed");
+
+        assertThat(ok(service.choices("zxx")))
+                .extracting(BaseVoiceService.Choice::selected)
+                .containsExactly(true, false, false);
+    }
+
+    @Test
+    void anUnknownLanguageHasNoChoicesAndNoSpeech() {
+        var unknown = Result.err(new BaseVoiceError.Refused(new EntryError.NotFound()));
+
+        assertThat(service.choices("qqq")).isEqualTo(unknown);
+        assertThat(service.speak("qqq", List.of("a"))).isEqualTo(unknown);
+        assertThat(events).isEmpty();
+    }
+
+    @Test
+    void choosingAsksTheEngineBeforeTheTransactionAndStartsNoPublishRun() {
+        assertThat(service.choose(SPEAKER, "zxx", "fa-voice")).isEqualTo(Result.ok(null));
+
+        assertThat(entries.stored).contains("fa-voice");
+        assertThat(events).containsExactly("voices", "begin", "store", "commit");
+        assertThat(entries.speakers).isEmpty();
+    }
+
+    @Test
+    void aVoiceThatIsNotInstalledCannotBeChosen() {
+        assertThat(service.choose(SPEAKER, "zxx", "removed")).isEqualTo(Result.err(new BaseVoiceError.UnknownVoice()));
+        assertThat(entries.stored).isEmpty();
+    }
+
+    @Test
+    void withTheEngineDownNothingIsChosen() {
+        var down = new SynthesisError.Unavailable("down");
+        installed = Result.err(down);
+
+        assertThat(service.choose(SPEAKER, "zxx", "fa-voice"))
+                .isEqualTo(Result.err(new BaseVoiceError.Speechless(down)));
+        assertThat(service.choices("zxx")).isEqualTo(Result.err(new BaseVoiceError.Speechless(down)));
+        assertThat(entries.stored).isEmpty();
+    }
+
+    @Test
+    void onceALanguageHasASpeakerOnlySpeakersAndMaintainersChoose() {
+        entries.speakers.add(SPEAKER.id());
+
+        assertThat(service.choose(OTHER, "zxx", "fa-voice"))
+                .isEqualTo(Result.err(new BaseVoiceError.Refused(new EntryError.NotASpeaker())));
+        assertThat(entries.stored).isEmpty();
+        assertThat(service.choose(MAINTAINER, "zxx", "fa-voice")).isEqualTo(Result.ok(null));
+        assertThat(service.choose(SPEAKER, "zxx", "ar-voice")).isEqualTo(Result.ok(null));
+    }
+
+    @Test
+    void choosingNeedsTheTerms() {
+        entries.accepted.clear();
+
+        assertThat(service.choose(SPEAKER, "zxx", "fa-voice"))
+                .isEqualTo(Result.err(new BaseVoiceError.Refused(new EntryError.TermsMissing())));
+    }
+
+    @Test
+    void speechIsInTheStoredVoice() {
+        entries.stored = Optional.of("fa-voice");
+
+        assertThat(service.speak("zxx", List.of("ʃ", " ", "a"))).isEqualTo(Result.ok(SPEECH));
+        assertThat(spoken).containsExactly("fa-voice [ʃ,  , a]");
+    }
+
+    @Test
+    void speechNeedsAStoredVoiceThatIsStillInstalled() {
+        assertThat(service.speak("zxx", List.of("a"))).isEqualTo(Result.err(new BaseVoiceError.NoBaseVoice()));
+        entries.stored = Optional.of("removed");
+        assertThat(service.speak("zxx", List.of("a"))).isEqualTo(Result.err(new BaseVoiceError.NoBaseVoice()));
+        assertThat(spoken).isEmpty();
+    }
+
+    @Test
+    void theFirstPhonemeOutsideTheSoundSetIsNamedAndTheEngineNotCalled() {
+        entries.stored = Optional.of("fa-voice");
+
+        assertThat(service.speak("zxx", List.of("a", "q", "x")))
+                .isEqualTo(Result.err(new BaseVoiceError.UnknownPhoneme("\"q\"")));
+        assertThat(service.speak("zxx", List.of("\n")))
+                .isEqualTo(Result.err(new BaseVoiceError.UnknownPhoneme("\"\\n\"")));
+        assertThat(spoken).isEmpty();
+    }
+}
