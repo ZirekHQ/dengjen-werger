@@ -59,7 +59,9 @@ src/main/java/werger/
 │              SignInRemoval         — deletes sign-in records, and retries until each is gone
 ├── http/      HealthController, MeController, PronunciationFixController, PackEntryController,
 │              PackRenderController, ListeningController — HTTP entrypoints;
-│              SupabaseAuth checks sign-in tokens, SignedInUser asks SignInService for the user
+│              SupabaseAuth checks sign-in tokens, SignedInUser asks SignInService for the user.
+│              PageController writes the Supabase address and publishable key into the page;
+│              SupabaseAuth sends a Content Security Policy that allows only this server and that address
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
 └── WergerApplication                — Spring Boot entrypoint
 ----

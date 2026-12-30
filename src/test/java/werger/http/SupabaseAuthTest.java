@@ -2,9 +2,11 @@ package werger.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.nimbusds.jose.JOSEException;
@@ -42,6 +44,9 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 class SupabaseAuthTest {
     private static final String ISSUER = "https://test-project.supabase.co/auth/v1";
+    private static final String POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+            + "media-src blob:; connect-src 'self' https://test-project.supabase.co; base-uri 'none'; "
+            + "form-action 'none'; frame-ancestors 'none'";
 
     @Autowired
     private MockMvc mvc;
@@ -72,14 +77,39 @@ class SupabaseAuthTest {
     }
 
     @Test
-    void thePageAndItsSignInSettingsNeedNoToken() throws Exception {
-        mvc.perform(get("/")).andExpect(status().isOk());
+    void thePagesFilesNeedNoToken() throws Exception {
         mvc.perform(get("/app.js")).andExpect(status().isOk());
         mvc.perform(get("/app.css")).andExpect(status().isOk());
-        mvc.perform(get("/page-config"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/", "/index.html"})
+    void thePageCarriesItsSignInSettingsAndPolicyWithoutAToken(String path) throws Exception {
+        mvc.perform(get(path))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.supabaseUrl").value("https://test-project.supabase.co"))
-                .andExpect(jsonPath("$.publishableKey").value("test-publishable-key"));
+                .andExpect(content().contentType("text/html;charset=UTF-8"))
+                .andExpect(content()
+                        .string(containsString(
+                                "<meta name=\"supabase-url\" content=\"https://test-project.supabase.co\">")))
+                .andExpect(content()
+                        .string(containsString(
+                                "<meta name=\"supabase-publishable-key\" content=\"test-publishable-key\">")))
+                .andExpect(content().string(containsString("/ˈwelat/")))
+                .andExpect(header().string("Content-Security-Policy", POLICY))
+                .andExpect(header().string("Cache-Control", containsString("no-store")));
+    }
+
+    @Test
+    void anApiAnswerCarriesThePolicyToo() throws Exception {
+        mvc.perform(get("/anything"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("Content-Security-Policy", POLICY));
+    }
+
+    @Test
+    void theOldSettingsRouteIsNeitherPublicNorServed() throws Exception {
+        mvc.perform(get("/page-config")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/page-config").with(jwt())).andExpect(status().isNotFound());
     }
 
     @Test
@@ -111,7 +141,9 @@ class SupabaseAuthTest {
                 "https://abcd.supabase.co/path",
                 "https://abcd.supabase.co:8443",
                 "https://a.b.supabase.co",
-                "https://ABCD.supabase.co"
+                "https://ABCD.supabase.co",
+                "https://abcd.supabase.co\n.example.org",
+                "https://abcd.supabase.co; script-src *"
             })
     void anAddressThatIsNotASupabaseProjectIsRefused(String address) {
         assertThatThrownBy(() -> SupabaseAuth.issuer(address)).isInstanceOf(IllegalArgumentException.class);

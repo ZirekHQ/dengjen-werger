@@ -129,8 +129,6 @@ class MeControllerTest {
 
     @Test
     void thePageSettingsDoNotHoldTheSecretKey() throws Exception {
-        mvc.perform(get("/page-config"))
-                .andExpect(status().isOk())
-                .andExpect(content().string(not(containsString(secretKey))));
+        mvc.perform(get("/")).andExpect(status().isOk()).andExpect(content().string(not(containsString(secretKey))));
     }
 }

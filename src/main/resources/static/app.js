@@ -1,7 +1,9 @@
 // Signs in through Supabase Auth's REST endpoints directly, so the page loads no third-party script.
 const STORE = "werger.session";
 const $ = (id) => document.getElementById(id);
-let config;
+// The server writes both into the page, and its Content Security Policy lets requests reach this address only.
+const setting = (name) => document.querySelector(`meta[name="${name}"]`)?.content;
+const config = { supabaseUrl: setting("supabase-url"), publishableKey: setting("supabase-publishable-key") };
 let fix;
 let sentences = [];
 let current = 0;
@@ -618,20 +620,6 @@ async function decide(verdict) {
 $("approve").addEventListener("click", () => decide("APPROVED"));
 $("reject").addEventListener("click", () => decide("REJECTED"));
 
-// The page sends tokens to this address, so only a Supabase project is accepted.
-const PROJECT_URL = /^https:\/\/([a-z0-9-]+)\.supabase\.co$/;
-
-function checkedSettings(settings) {
-  const project = PROJECT_URL.exec(settings?.supabaseUrl)?.[1];
-  if (!project || !settings.publishableKey) {
-    throw new SyntaxError("not the page settings");
-  }
-  return {
-    supabaseUrl: `https://${encodeURIComponent(project)}.supabase.co`,
-    publishableKey: settings.publishableKey,
-  };
-}
-
 $("delete-start").addEventListener("click", () => {
   askToDelete(true);
   $("delete-cancel").focus();
@@ -711,14 +699,6 @@ $("delete-yes").addEventListener("click", async () => {
   }
 });
 
-async function fetchConfig() {
-  const response = await fetch("/page-config");
-  if (!response.ok) {
-    return { message: `The page could not start: ${await problem(response)}. Reload the page.` };
-  }
-  return { settings: checkedSettings(await response.json()) };
-}
-
 async function openSession() {
   await takeSessionFromUrl();
   const session = saved();
@@ -730,10 +710,8 @@ async function openSession() {
   }
 }
 
-const answer = await fetchConfig().catch(unanswered);
-if (answer.settings) {
-  config = answer.settings;
+if (config.supabaseUrl && config.publishableKey) {
   await openSession();
 } else {
-  sayProblem("The page could not start", answer, " Reload the page.");
+  say("The page could not start: its sign-in settings are missing. Reload the page.");
 }

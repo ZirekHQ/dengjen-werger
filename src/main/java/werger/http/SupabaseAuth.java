@@ -28,27 +28,30 @@ public class SupabaseAuth {
     /** The audience Supabase puts on a signed-in user's token; anonymous and service tokens carry other roles. */
     static final String AUDIENCE = "authenticated";
 
-    // The page's script accepts the same addresses.
     private static final Pattern PROJECT_URL = Pattern.compile("https://[a-z0-9-]+\\.supabase\\.co");
 
     /** Paths served without a token. */
-    private static final String[] PUBLIC_PATHS = {"/healthz", "/", "/index.html", "/app.js", "/app.css", "/page-config"
-    };
+    private static final String[] PUBLIC_PATHS = {"/healthz", "/", "/index.html", "/app.js", "/app.css"};
 
     /**
      * Every route needs a valid token except the health check, which the platform probes without one, and the page
-     * itself with its sign-in settings, which a visitor loads before signing in.
+     * itself, which a visitor loads before signing in. Every answer carries a Content Security Policy that lets the
+     * page reach this server and the project's Supabase only.
      *
      * @param http the security builder Spring passes in
+     * @param projectUrl the Supabase project URL
      * @return the filter chain
      * @throws Exception if the builder rejects the configuration
      */
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, @Value("${werger.auth.supabase-url}") String projectUrl)
+            throws Exception {
+        String policy = contentSecurityPolicy(checkedProjectUrl(projectUrl));
         return http.authorizeHttpRequests(requests -> requests.requestMatchers(PUBLIC_PATHS)
                         .permitAll()
                         .anyRequest()
                         .authenticated())
+                .headers(headers -> headers.contentSecurityPolicy(csp -> csp.policyDirectives(policy)))
                 .oauth2ResourceServer(server -> server.jwt(Customizer.withDefaults()))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .build();
@@ -90,12 +93,29 @@ public class SupabaseAuth {
      * @throws IllegalArgumentException if the URL is not {@code https://<project>.supabase.co}
      */
     static String issuer(String projectUrl) {
+        return checkedProjectUrl(projectUrl) + "/auth/v1";
+    }
+
+    /**
+     * The project URL, refused unless it names a Supabase project.
+     *
+     * @param projectUrl the configured Supabase project URL
+     * @return the URL without surrounding spaces or trailing slashes
+     * @throws IllegalArgumentException if the URL is not {@code https://<project>.supabase.co}
+     */
+    static String checkedProjectUrl(String projectUrl) {
         String trimmed = projectUrl(projectUrl);
         if (!PROJECT_URL.matcher(trimmed).matches()) {
             throw new IllegalArgumentException(
                     "werger.auth.supabase-url must look like https://abcd.supabase.co, got: " + projectUrl);
         }
-        return trimmed + "/auth/v1";
+        return trimmed;
+    }
+
+    private static String contentSecurityPolicy(String supabaseUrl) {
+        return "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob:; "
+                + "connect-src 'self' " + supabaseUrl + "; base-uri 'none'; form-action 'none'; "
+                + "frame-ancestors 'none'";
     }
 
     /**
