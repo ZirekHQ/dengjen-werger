@@ -198,7 +198,9 @@ it's enforced by convention and PR review only.
  that is not Werger's settle nothing. An entry the pack cannot take displaces no
  other. A pull request body over its length limit cuts the lists of entries
  first and says how many lines it leaves out. Accepting the terms and deleting an
- account ask for a run in each language the person has entries in. A withdrawn entry that the file on main
+ account ask for a run in each language the person has entries in. A source that
+ the file does not name yet makes a pull request on its own, without an entry
+ change. A withdrawn entry that the file on main
  holds is the exception: it does not win, and the next pull request removes it or
  restores the entry before it. A landed entry that a merged change
  replaced never returns to the pack. While a later change of the landed entry is

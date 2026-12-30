@@ -66,7 +66,6 @@ public class PackPublisher {
         if (snapshot.content().isPresent() && existing.isEmpty()) {
             return nothingToPropose(language, new PackPublication.Foreign(snapshot.path()), held);
         }
-        // An absent file holds no entry.
         settle(language, rows, entry -> existing.map(pack -> pack.holds(entry)).orElse(false));
         return proposeChanges(language, snapshot, existing, held);
     }
@@ -83,20 +82,29 @@ public class PackPublisher {
         if (!PackFile.hasRule(kept)) {
             return nothingToPropose(language, new PackPublication.NoSpelling(), held);
         }
-        boolean unchanged = existing.map(
-                        pack -> PackFile.render(language, kept, pack.header()).equals(pack.text()))
-                .orElse(false);
-        if (unchanged) {
-            return nothingToPropose(language, new PackPublication.UpToDate(), held);
-        }
         Set<PackEntry> rendered = Set.copyOf(kept);
         List<PackRow> rows =
                 inPack.stream().filter(row -> rendered.contains(row.entry())).toList();
+        boolean unchanged =
+                existing.map(pack -> upToDate(language, pack, kept, rows)).orElse(false);
+        if (unchanged) {
+            return nothingToPropose(language, new PackPublication.UpToDate(), held);
+        }
         List<PackRow> dropped = inPack.stream()
                 .filter(row -> !rendered.contains(row.entry()))
                 .filter(row -> existing.map(pack -> pack.holds(row.entry())).orElse(false))
                 .toList();
         return propose(language, snapshot, existing, rows, dropped, held);
+    }
+
+    private boolean upToDate(String language, ExistingPack pack, List<PackEntry> kept, List<PackRow> rows) {
+        return PackFile.render(language, kept, pack.header()).equals(pack.text())
+                && namesEverySource(pack.header(), contributorsOf(language, rows));
+    }
+
+    /** Compares the parts of the source, so a hand-formatted line alone makes no pull request. */
+    private static boolean namesEverySource(PackFile.Header filed, List<Contributor> people) {
+        return filed.withSource(sourcesOf(people)).equals(filed.withSource(List.of()));
     }
 
     /** Closes the open pull request, if any: this run proposes nothing, so its content no longer stands. */
@@ -127,8 +135,12 @@ public class PackPublisher {
 
     /** An existing pack keeps its versions; only its source follows the people in it. */
     private static PackFile.Header header(Optional<ExistingPack> existing, List<Contributor> people) {
-        List<String> sources = people.stream().map(Contributor::sources).toList();
+        List<String> sources = sourcesOf(people);
         return existing.map(pack -> pack.header().withSource(sources)).orElseGet(() -> PackFile.Header.fresh(sources));
+    }
+
+    private static List<String> sourcesOf(List<Contributor> people) {
+        return people.stream().map(Contributor::sources).toList();
     }
 
     /** Only a draft is heard in a borrowed voice; a crate's pack has its own. */

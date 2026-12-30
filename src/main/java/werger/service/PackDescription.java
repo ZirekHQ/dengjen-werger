@@ -63,7 +63,7 @@ final class PackDescription {
             while (shown < lines.size() && lines.get(shown).length() < left) {
                 left -= lines.get(shown++).length() + 1;
             }
-            int others = lines.size() - shown;
+            long others = lines.stream().skip(shown).flatMap(String::lines).count();
             Stream<String> note = others == 0
                     ? Stream.empty()
                     : Stream.of("(" + others + " more lines left out: this text is too long)");

@@ -530,14 +530,39 @@ class PackPublisherTest {
     }
 
     @Test
-    void another_source_alone_makes_no_proposal() {
+    void a_source_the_file_does_not_name_is_proposed_without_an_entry_change() {
         PackEntry a = vowel("a");
         target.content = Optional.of(packOf(a).replace("Knowledge of volunteers on Werger", "an older source"));
         base();
         row(a, PackEntryStatus.LANDED, true);
         contributor(a, "a newer source", new Credit.None());
 
+        publish();
+
+        assertThat(target.proposed.getFirst()).contains("source = \"a newer source; an older source\"");
+    }
+
+    @Test
+    void a_hand_formatted_source_line_that_names_every_source_makes_no_proposal() {
+        PackEntry a = vowel("a");
+        target.content =
+                Optional.of(packOf(a).replace("\"Knowledge of volunteers on Werger\"", "'zeta; a newer source'"));
+        base();
+        row(a, PackEntryStatus.LANDED, true);
+        contributor(a, "a newer source", new Credit.None());
+
         assertThat(publish()).isEqualTo(new PackPublication.UpToDate());
+    }
+
+    @Test
+    void the_cut_note_counts_lines_not_entries() {
+        base();
+        PackEntry a = approved(vowel("a"));
+        contributor(a, "x".repeat(70_000) + "\nsecond\nthird", new Credit.None());
+
+        publish();
+
+        assertThat(target.descriptions.getFirst()).contains("(3 more lines left out");
     }
 
     @Test
