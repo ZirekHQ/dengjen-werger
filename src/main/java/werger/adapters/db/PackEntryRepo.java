@@ -180,7 +180,7 @@ public class PackEntryRepo {
                         """, Boolean.class, id).contains(true);
     }
 
-    /** True only while the entry still stands at {@code from},so a concurrent change is never overwritten. */
+    /** True only while the entry still stands at {@code from}, so a concurrent change is never overwritten. */
     public boolean move(UUID id, ReviewState from, ReviewState to) {
         return jdbc.update(
                         """

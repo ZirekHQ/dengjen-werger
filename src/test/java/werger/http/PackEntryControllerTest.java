@@ -256,6 +256,17 @@ class PackEntryControllerTest {
     }
 
     @Test
+    void aWithdrawalThatCannotBeCheckedAgainstEdengAsksToTryAgain() throws Exception {
+        when(service.withdraw(ACTIVE, SOUND.id())).thenReturn(Result.err(new EntryError.PackUnchecked()));
+
+        mvc.perform(signedIn(delete(ENTRY), ""))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error").value("pack-unchecked"))
+                .andExpect(jsonPath("$.detail")
+                        .value("eDeng could not be checked for a merge, so nothing changed; try again"));
+    }
+
+    @Test
     void withdrawingThroughAnotherLanguageIsNotFound() throws Exception {
         mvc.perform(signedIn(delete("/languages/abc/entries/" + SOUND.id()), ""))
                 .andExpect(status().isNotFound())

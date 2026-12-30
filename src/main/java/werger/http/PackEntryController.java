@@ -307,7 +307,7 @@ public class PackEntryController {
      * @param user the signed-in volunteer
      * @param code the language
      * @param id the entry
-     * @return 204, or 403, 404 or 409
+     * @return 204, or 403, 404, 409, or 503 when eDeng cannot be checked
      */
     @DeleteMapping("/languages/{code}/entries/{id}")
     public ResponseEntity<Object> withdraw(User user, @PathVariable String code, @PathVariable UUID id) {
@@ -406,6 +406,11 @@ public class PackEntryController {
             case EntryError.NotMaintainer _ ->
                 problem(HttpStatus.FORBIDDEN, "not-a-maintainer", "only a maintainer may do this");
             case EntryError.NotFound _ -> problem(HttpStatus.NOT_FOUND, "not-found", "no such language or entry");
+            case EntryError.PackUnchecked _ ->
+                problem(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "pack-unchecked",
+                        "eDeng could not be checked for a merge, so nothing changed; try again");
             case EntryError.NotYours _ ->
                 problem(HttpStatus.FORBIDDEN, "not-yours", "only the submitter or a maintainer may do this");
             case EntryError.NotASpeaker _ ->

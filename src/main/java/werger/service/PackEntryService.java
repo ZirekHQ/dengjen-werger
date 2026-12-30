@@ -31,6 +31,7 @@ public class PackEntryService {
     private final AccountGuard accounts;
     private final Clock clock;
     private final Consumer<String> changed;
+    private final LandingCheck landing;
 
     public PackEntryService(PackEntryRepo entries, AccountGuard accounts, Clock clock) {
         this(entries, accounts, clock, language -> {});
@@ -41,10 +42,17 @@ public class PackEntryService {
      * of them can change what the language's pack holds.
      */
     public PackEntryService(PackEntryRepo entries, AccountGuard accounts, Clock clock, Consumer<String> changed) {
+        this(entries, accounts, clock, changed, language -> true);
+    }
+
+    /** As above; {@code landing} is asked before a withdrawal of an entry that a pull request can have held. */
+    public PackEntryService(
+            PackEntryRepo entries, AccountGuard accounts, Clock clock, Consumer<String> changed, LandingCheck landing) {
         this.entries = entries;
         this.accounts = accounts;
         this.clock = clock;
         this.changed = changed;
+        this.landing = landing;
     }
 
     public Result<EntryError, Void> acceptTerms(User by, String sources, Credit credit) {
@@ -131,14 +139,30 @@ public class PackEntryService {
     /**
      * Takes entry {@code id} back. Only its submitter or a maintainer may, and never once it has landed. When the entry
      * stands in for a landed one, that one gets its earlier status back; if another entry holds its key by then, nothing
-     * changes and the answer is {@link EntryError.KeyTaken}.
+     * changes and the answer is {@link EntryError.KeyTaken}. An entry that a pull request can have held is first checked
+     * for a merge; when that fails, nothing changes and the answer is {@link EntryError.PackUnchecked}.
      */
     public Result<EntryError, Void> withdraw(User by, UUID id) {
         return switch (owned(by, id)) {
             case Result.Err<EntryError, EntryView>(EntryError error) -> Result.err(error);
-            case Result.Ok<EntryError, EntryView>(EntryView old) ->
-                announced(old.entry().language(), atomically(by.id(), () -> takeBack(id)));
+            case Result.Ok<EntryError, EntryView>(EntryView old) -> withdrawChecked(by.id(), old);
         };
+    }
+
+    private Result<EntryError, Void> withdrawChecked(UUID actor, EntryView old) {
+        String language = old.entry().language();
+        if (mayBeProposed(old) && !landing.recordLanded(language)) {
+            return Result.err(new EntryError.PackUnchecked());
+        }
+        return announced(language, atomically(actor, () -> takeBack(old.entry().id())));
+    }
+
+    /** False for an entry still waiting for its first verdict, which no pull request has held. */
+    private boolean mayBeProposed(EntryView view) {
+        return view.status() != PackEntryStatus.PENDING_REVIEW
+                || entries.reviewState(view.entry().id())
+                        .filter(state -> state.round() > 1 || state.landed())
+                        .isPresent();
     }
 
     /** The oldest entry waiting for {@code reviewer}; empty also when they do not speak the language. */

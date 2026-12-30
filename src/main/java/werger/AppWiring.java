@@ -38,6 +38,7 @@ import werger.service.AccountGuard;
 import werger.service.BaseVoiceService;
 import werger.service.HandRuleService;
 import werger.service.InviteService;
+import werger.service.LandingCheck;
 import werger.service.ListeningService;
 import werger.service.PackEntryService;
 import werger.service.PronunciationFixService;
@@ -267,12 +268,17 @@ public class AppWiring {
      * @param accounts keeps saves and account deletions apart
      * @param clock the wall clock
      * @param packPublishing hears the language of each change to an entry that can alter its pack
+     * @param landingCheck records what eDeng merged before a withdrawal
      * @return the service
      */
     @Bean
     PackEntryService packEntryService(
-            PackEntryRepo entries, AccountGuard accounts, Clock clock, Consumer<String> packPublishing) {
-        return new PackEntryService(entries, accounts, clock, packPublishing);
+            PackEntryRepo entries,
+            AccountGuard accounts,
+            Clock clock,
+            Consumer<String> packPublishing,
+            LandingCheck landingCheck) {
+        return new PackEntryService(entries, accounts, clock, packPublishing, landingCheck);
     }
 
     /**

@@ -9,6 +9,8 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.transaction.support.TransactionTemplate;
 import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.PackEntryRepo;
@@ -28,6 +30,7 @@ import werger.ports.SourceError;
  * where a maintainer has created one; otherwise it closes its open pull request.
  */
 public class PackPublisher {
+    private static final Logger LOG = LoggerFactory.getLogger(PackPublisher.class);
     // The code becomes part of a path and of a branch name.
     private static final Pattern LANGUAGE = Pattern.compile("[a-z]{3}");
 
@@ -62,25 +65,69 @@ public class PackPublisher {
                 .orElseGet(() -> Result.ok(new PackPublication.Busy()));
     }
 
-    private Result<SourceError, PackPublication> publishLocked(String language, BooleanSupplier held) {
-        return target.current(language)
-                .<Result<SourceError, PackPublication>>fold(
-                        Result::err, current -> publishOnto(language, current, held));
+    /**
+     * Records which entries of {@code language} are in the file on the default branch, and proposes and closes nothing.
+     * False when the file cannot be read or the lock stayed taken.
+     */
+    public boolean recordLanded(String language) {
+        if (!LANGUAGE.matcher(language).matches()) {
+            return true;
+        }
+        return lock.holding(language, _ -> recordLocked(language)).orElse(false);
     }
 
-    private Result<SourceError, PackPublication> publishOnto(
-            String language, PackTarget.Snapshot snapshot, BooleanSupplier held) {
+    private boolean recordLocked(String language) {
+        return settleFromMain(language)
+                .fold(
+                        error -> {
+                            LOG.warn("The pack of {} could not be checked: {}", language, error);
+                            return false;
+                        },
+                        _ -> true);
+    }
+
+    private Result<SourceError, PackPublication> publishLocked(String language, BooleanSupplier held) {
+        return settleFromMain(language)
+                .<Result<SourceError, PackPublication>>fold(Result::err, main -> proposeFrom(language, main, held));
+    }
+
+    private Result<SourceError, PackPublication> proposeFrom(String language, Main main, BooleanSupplier held) {
+        return switch (main) {
+            case Main.Foreign(String file) -> nothingToPropose(language, new PackPublication.Foreign(file), held);
+            case Main.Words(PackTarget.Snapshot words, WordRules rules) -> proposeWords(language, words, rules, held);
+            case Main.Manifest(PackTarget.Snapshot file, Optional<ExistingPack> existing) -> {
+                handRules.clear(language);
+                yield proposeChanges(language, file, existing, held);
+            }
+        };
+    }
+
+    /** What the default branch holds of a language, once the entries are settled against it. */
+    private sealed interface Main {
+        record Manifest(PackTarget.Snapshot file, Optional<ExistingPack> existing) implements Main {}
+
+        record Words(PackTarget.Snapshot words, WordRules rules) implements Main {}
+
+        /** Nothing was settled, because {@code file} holds what Werger did not write. */
+        record Foreign(String file) implements Main {}
+    }
+
+    private Result<SourceError, Main> settleFromMain(String language) {
+        return target.current(language)
+                .<Result<SourceError, Main>>fold(Result::err, current -> settleAgainst(language, current));
+    }
+
+    private Result<SourceError, Main> settleAgainst(String language, PackTarget.Snapshot snapshot) {
         List<PackRow> rows = entries.packRows(language);
         Optional<ExistingPack> existing =
                 snapshot.content().flatMap(text -> ExistingPack.read(text, language, entriesOf(rows)));
         if (snapshot.content().isPresent() && existing.isEmpty()) {
-            return publishBeside(language, rows, snapshot, held);
+            return settleBeside(language, rows, snapshot);
         }
         Predicate<PackEntry> holds =
                 entry -> existing.map(pack -> pack.holds(entry)).orElse(false);
         settle(() -> PackSettlement.changes(rows, entries.lockRows(language), holds));
-        handRules.clear(language);
-        return proposeChanges(language, snapshot, existing, held);
+        return Result.ok(new Main.Manifest(snapshot, existing));
     }
 
     private void settle(Supplier<List<PackRow>> changes) {
@@ -88,30 +135,25 @@ public class PackPublisher {
     }
 
     /** The manifest holds hand-written parts, so only the word file beside it may change. */
-    private Result<SourceError, PackPublication> publishBeside(
-            String language, List<PackRow> rows, PackTarget.Snapshot manifest, BooleanSupplier held) {
+    private Result<SourceError, Main> settleBeside(String language, List<PackRow> rows, PackTarget.Snapshot manifest) {
         return target.beside(manifest, WordFile.NAME)
-                .<Result<SourceError, PackPublication>>fold(
-                        Result::err, words -> publishWords(language, rows, manifest, words, held));
+                .<Result<SourceError, Main>>fold(
+                        Result::err, words -> Result.ok(settleWords(language, rows, manifest, words)));
     }
 
-    private Result<SourceError, PackPublication> publishWords(
-            String language,
-            List<PackRow> rows,
-            PackTarget.Snapshot manifest,
-            PackTarget.Snapshot words,
-            BooleanSupplier held) {
+    private Main settleWords(
+            String language, List<PackRow> rows, PackTarget.Snapshot manifest, PackTarget.Snapshot words) {
         Optional<String> file = words.content();
         Optional<WordRules> rules = file.flatMap(_ -> manifest.content()).flatMap(WordRules::of);
         if (rules.isEmpty()) {
-            return nothingToPropose(language, new PackPublication.Foreign(manifest.path()), held);
+            return new Main.Foreign(manifest.path());
         }
         if (!WordFile.wrote(file.orElseThrow(), entriesOf(rows))) {
-            return nothingToPropose(language, new PackPublication.Foreign(words.path()), held);
+            return new Main.Foreign(words.path());
         }
         PackSettlement.Holding holding = WordFile.holding(file.orElseThrow(), rules.orElseThrow());
         settle(() -> PackSettlement.changes(rows, entries.lockRows(language), holding));
-        return proposeWords(language, words, rules.orElseThrow(), held);
+        return new Main.Words(words, rules.orElseThrow());
     }
 
     private Result<SourceError, PackPublication> proposeWords(

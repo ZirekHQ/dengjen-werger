@@ -25,6 +25,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -69,10 +70,15 @@ class PackPublisherIT {
         final List<String> proposed = new CopyOnWriteArrayList<>();
         Runnable onCurrent = () -> {};
         Runnable onPropose = () -> {};
+        boolean unreadable;
+        final AtomicInteger withdrawals = new AtomicInteger();
 
         @Override
         public Result<SourceError, Snapshot> current(String language) {
             onCurrent.run();
+            if (unreadable) {
+                return Result.err(new SourceError.Transient("down"));
+            }
             return Result.ok(new Snapshot(content, "main-sha", "drafts/" + language + "/language.toml"));
         }
 
@@ -94,6 +100,7 @@ class PackPublisherIT {
 
         @Override
         public Result<SourceError, Void> withdraw(String language, BooleanSupplier held) {
+            withdrawals.incrementAndGet();
             return Result.ok(null);
         }
 
@@ -430,6 +437,101 @@ class PackPublisherIT {
 
     private Result<SourceError, PackPublication> publish() {
         return publisher.publish(language);
+    }
+
+    private PackEntryService checkingWith(LandingCheck landing) {
+        return new PackEntryService(
+                entries,
+                new AccountGuard(new UserRepo(fixture.jdbc()), fixture.transactions()),
+                Clock.systemUTC(),
+                _ -> {},
+                landing);
+    }
+
+    @Test
+    void an_entry_merged_since_the_last_run_is_recorded_as_landed_and_not_withdrawn() {
+        User author = author();
+        PackEntry a = confirmed(vowel("a"));
+        publish();
+        target.merge();
+        int proposals = target.proposed.size();
+
+        assertThat(checkingWith(publisher::recordLanded).withdraw(author, a.id()))
+                .isEqualTo(Result.err(new EntryError.Conflict()));
+
+        assertLanded(a);
+        assertThat(target.proposed).hasSize(proposals);
+        assertThat(target.withdrawals).hasValue(0);
+    }
+
+    @Test
+    void a_word_merged_since_the_last_run_is_recorded_as_landed_and_not_withdrawn() {
+        target.content = Optional.of(HAND_WRITTEN);
+        target.words = Optional.of(WordFile.HEADER + "om\t/m/\t\n");
+        User author = author();
+        PackEntry x = confirmed(saved(author, example("x", "ox")));
+        publish();
+        target.merge();
+
+        assertThat(checkingWith(publisher::recordLanded).withdraw(author, x.id()))
+                .isEqualTo(Result.err(new EntryError.Conflict()));
+
+        assertLanded(x);
+    }
+
+    @Test
+    void a_withdrawal_changes_nothing_while_edeng_cannot_be_read() {
+        User author = author();
+        PackEntry a = confirmed(vowel("a"));
+        target.unreadable = true;
+
+        assertThat(checkingWith(publisher::recordLanded).withdraw(author, a.id()))
+                .isEqualTo(Result.err(new EntryError.PackUnchecked()));
+
+        assertThat(state(a).status()).isEqualTo(PackEntryStatus.ONE_SPEAKER);
+    }
+
+    @Test
+    void a_withdrawal_changes_nothing_while_another_server_holds_the_publish_lock() {
+        User author = author();
+        PackEntry a = confirmed(vowel("a"));
+        PackEntryService checking = checkingWith(publisher(target, Duration.ofMillis(200))::recordLanded);
+
+        var result = new AdvisoryPackLock(fixture.pool(), Duration.ofSeconds(1))
+                .holding(language, _ -> checking.withdraw(author, a.id()));
+
+        assertThat(result).contains(Result.err(new EntryError.PackUnchecked()));
+        assertThat(state(a).status()).isEqualTo(PackEntryStatus.ONE_SPEAKER);
+    }
+
+    @Test
+    void a_pack_werger_did_not_write_leaves_a_withdrawal_as_it_was() {
+        User author = author();
+        PackEntry a = confirmed(vowel("a"));
+        target.content = Optional.of(HAND_WRITTEN);
+
+        assertThat(checkingWith(publisher::recordLanded).withdraw(author, a.id()))
+                .isInstanceOf(Result.Ok.class);
+    }
+
+    @Test
+    void a_merge_between_the_check_and_the_withdrawal_is_taken_out_by_the_next_run() {
+        User author = author();
+        PackEntry a = confirmed(vowel("a"));
+        publish();
+        PackEntryService checking = checkingWith(code -> {
+            boolean checked = publisher.recordLanded(code);
+            target.merge();
+            return checked;
+        });
+
+        assertThat(checking.withdraw(author, a.id())).isInstanceOf(Result.Ok.class);
+        Result<SourceError, PackPublication> next = publish();
+
+        assertThat(next).isEqualTo(Result.ok(new PackPublication.Proposed(PULL, List.of())));
+        assertThat(target.proposed.getLast()).doesNotContain("\"a\"");
+        assertThat(state(a).status()).isEqualTo(PackEntryStatus.SUPERSEDED);
+        assertThat(state(a).landed()).isFalse();
     }
 
     private User account(UUID id, Role role) {
