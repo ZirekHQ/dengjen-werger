@@ -327,6 +327,15 @@ class DengjenBaseVoicesTest {
     }
 
     @Test
+    void anAskedForKeyIsNeverReadAsAPath() throws IOException {
+        DengjenBaseVoices voices = engine();
+
+        assertThat(List.of("", " ", "../fa-voice", "x/../fa-voice", "./fa-voice", "/etc/passwd", "fa-voice\0"))
+                .allSatisfy(key -> assertThat(voices.voice(key)).isEqualTo(Result.ok(Optional.empty())));
+        assertThat(loaded).isEmpty();
+    }
+
+    @Test
     void aSingleVoiceThatIsGoneOrHasNoSoundsIsAbsent() throws IOException {
         DengjenBaseVoices voices = engine();
         voices.voice("fa-voice");
