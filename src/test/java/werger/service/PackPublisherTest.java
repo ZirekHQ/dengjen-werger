@@ -75,8 +75,11 @@ class PackPublisherTest {
             return baseVoice;
         }
 
+        Runnable beforeLock = () -> {};
+
         @Override
         public List<PackRow> lockRows(String language) {
+            beforeLock.run();
             events.add("lock");
             return List.copyOf(rows);
         }
@@ -251,6 +254,25 @@ class PackPublisherTest {
             assertThat(row.state().landed()).isFalse();
             assertThat(row.state().status()).isEqualTo(PackEntryStatus.APPROVED);
         });
+    }
+
+    @Test
+    void an_entry_reviewed_during_the_check_says_it_was_not_checked() {
+        PackEntry a = vowel("a");
+        target.content = Optional.of(packOf(a));
+        base();
+        approved(a);
+        entries.beforeLock =
+                () -> entries.rows.replaceAll(old -> old.entry().id().equals(a.id())
+                        ? new PackRow(
+                                a,
+                                new ReviewState(PackEntryStatus.PENDING_REVIEW, Optional.empty(), 2, false),
+                                old.replaces(),
+                                old.supersedes(),
+                                old.supersededFrom())
+                        : old);
+
+        assertThat(publisher.recordLanded("zxx")).isFalse();
     }
 
     @Test

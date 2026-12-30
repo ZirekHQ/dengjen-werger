@@ -135,7 +135,8 @@ it's enforced by convention and PR review only.
  applies, and settles the entries under the publish lock, proposing and closing
  nothing. When eDeng cannot be read, the lock stays taken or
  the database fails during the check, nothing changes and
- the call answers 503 `pack-unchecked`. An entry still waiting for its first
+ the call answers 503 `pack-unchecked`. It answers the same when an entry
+ changed during the check and the settlement left it for a later run. An entry still waiting for its first
  verdict is not checked, because no pull request has held it. Neither is one
  already withdrawn or recorded as landed: the stored record alone refuses it. So
  when eDeng no longer holds a landed entry, a withdrawal answers 409 until a

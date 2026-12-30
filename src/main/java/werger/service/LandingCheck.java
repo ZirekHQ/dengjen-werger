@@ -4,8 +4,8 @@ package werger.service;
 @FunctionalInterface
 public interface LandingCheck {
     /**
-     * Records which entries of {@code language} eDeng's default branch holds. False when it could not be checked, and
-     * then nothing was recorded.
+     * Records which entries of {@code language} eDeng's default branch holds. False when that could not be checked or
+     * not all of it was recorded.
      */
     boolean recordLanded(String language);
 }

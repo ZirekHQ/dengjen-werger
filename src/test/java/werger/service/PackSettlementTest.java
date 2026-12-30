@@ -111,6 +111,25 @@ class PackSettlementTest {
     }
 
     @Test
+    void a_settlement_says_whether_it_left_anything_for_a_later_run() {
+        PackRow read = row(vowel("a"), PackEntryStatus.APPROVED, false);
+        PackRow reviewed =
+                row(read.entry(), new ReviewState(PackEntryStatus.PENDING_REVIEW, Optional.empty(), 2, false));
+        PackRow gone = row(vowel("e"), PackEntryStatus.APPROVED, true);
+        PackRow reopened = row(gone.entry(), PackEntryStatus.PENDING_REVIEW, true);
+
+        assertThat(complete(read, read, file(read))).isTrue();
+        assertThat(complete(read, reviewed, entry -> true)).isFalse();
+        assertThat(complete(gone, gone, entry -> false)).isTrue();
+        assertThat(complete(gone, reopened, entry -> false)).isFalse();
+    }
+
+    private static boolean complete(PackRow read, PackRow now, Predicate<PackEntry> file) {
+        var holding = new PackSettlement.Holding(file, PackRows.Key::of, PackSettlement.PREFERENCE, _ -> false);
+        return PackSettlement.settled(List.of(read), List.of(now), holding).complete();
+    }
+
+    @Test
     void a_live_entry_is_preferred_to_a_replaced_one_the_file_names_too() {
         PackRow a = superseded(vowel("a"), PackEntryStatus.APPROVED, false);
         PackRow b = replacing(a, row(vowel("a"), PackEntryStatus.APPROVED, false));
