@@ -37,6 +37,7 @@ public class GitHubClient {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Pull(long number, @JsonProperty("html_url") URI htmlUrl, GitObject head) {}
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     private record PullState(String state) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -143,7 +144,7 @@ public class GitHubClient {
         return commit(sha).parents().stream().findFirst().map(GitObject::sha);
     }
 
-    /** The open pull request from {@code branch} in this repository, if there is one. */
+    /** Only a branch of this repository counts, not a fork's. */
     public Optional<Pull> openPull(String branch) {
         List<Pull> pulls = http.get()
                 .uri(at("pulls")
@@ -157,7 +158,6 @@ public class GitHubClient {
         return pulls == null ? Optional.empty() : pulls.stream().findFirst();
     }
 
-    /** Opens a pull request from {@code branch} into {@code base}. */
     public Pull createPull(String title, String branch, String base, String body) {
         Pull pull = http.post()
                 .uri(at("pulls").build().toUri())
@@ -173,7 +173,7 @@ public class GitHubClient {
      * Replaces the description of pull request {@code number} and points it back at {@code base}, in case someone
      * retargeted it: one call, so the pull request never says one thing while targeting another branch.
      *
-     * @return whether the pull request is still open; one merged or closed meanwhile takes the change too
+     * @return false when the pull request is closed or merged, whether or not GitHub applied the change to it
      */
     public boolean updatePull(long number, String base, String body) {
         URI pull = at("pulls/" + number).build().toUri();
@@ -204,12 +204,11 @@ public class GitHubClient {
                 .orElse(true);
     }
 
-    /** Closes pull request {@code number} and leaves its branch. */
+    /** Closes pull request {@code number}. Its branch is not deleted. */
     public void closePull(long number) {
         send(HttpMethod.PATCH, at("pulls/" + number).build().toUri(), Map.of("state", "closed"));
     }
 
-    /** Reads commit {@code sha}. */
     private Commit commit(String sha) {
         Commit commit = http.get()
                 .uri(at("git/commits/" + sha).build().toUri())
@@ -219,7 +218,7 @@ public class GitHubClient {
         return Objects.requireNonNull(commit);
     }
 
-    /** POSTs {@code body} to {@code path} and returns the SHA of the Git object GitHub created. */
+    /** Returns the SHA of the Git object GitHub created. */
     private String create(String path, Map<String, Object> body) {
         Created created = http.post()
                 .uri(at(path).build().toUri())
@@ -231,7 +230,6 @@ public class GitHubClient {
         return Objects.requireNonNull(created).sha();
     }
 
-    /** Sends {@code body} as JSON and ignores the response body. */
     private void send(HttpMethod method, URI uri, Map<String, Object> body) {
         http.method(method)
                 .uri(uri)

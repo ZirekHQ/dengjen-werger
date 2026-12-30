@@ -15,7 +15,6 @@ public class GitHubPackTarget implements PackTarget {
     private final GitHubClient github;
     private final String base;
 
-    /** Proposes changes through {@code github} against the branch {@code base}. */
     public GitHubPackTarget(GitHubClient github, String base) {
         this.github = github;
         this.base = base;

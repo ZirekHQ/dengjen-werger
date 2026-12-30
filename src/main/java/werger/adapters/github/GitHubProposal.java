@@ -84,7 +84,6 @@ record GitHubProposal(String branch, String path, String title) {
                 && github.findFile(path, branch).equals(Optional.of(content));
     }
 
-    /** Runs {@code call}, turning a failed request into a {@link SourceError}. */
     static <A> Result<SourceError, A> attempt(Supplier<A> call) {
         try {
             return Result.ok(call.get());

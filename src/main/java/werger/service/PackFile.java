@@ -52,7 +52,7 @@ public final class PackFile {
             return new Header(quoted("0.2.0-alpha.1"), "1", PackSource.merged(Optional.empty(), sources));
         }
 
-        /** Keeps every part of the current source and adds {@code sources}. */
+        /** Keeps every part of the current source. */
         Header withSource(List<String> sources) {
             return new Header(minEngine, inventoryVersion, PackSource.merged(Optional.of(source), sources));
         }
