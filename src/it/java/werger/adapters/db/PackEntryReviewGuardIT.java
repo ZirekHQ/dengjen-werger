@@ -176,7 +176,7 @@ class PackEntryReviewGuardIT {
         db.jdbc().update("update pack_entries set supersedes = ? where id = ?", old, entry);
     }
 
-    /** Starts {@code write}on its own connection and returns once Postgres reports it waiting for a lock. */
+    /** Starts {@code write} on its own connection and returns once Postgres reports it waiting for a lock. */
     private CompletableFuture<Void> assertBlocked(Runnable write) {
         CompletableFuture<Integer> backend = new CompletableFuture<>();
         CompletableFuture<Void> running =

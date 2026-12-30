@@ -40,7 +40,7 @@ public sealed interface EntryError {
     /** eDeng could not be checked for a merge, so nothing changed. The call can be tried again. */
     record PackUnchecked() implements EntryError {}
 
-    /** Nobody reviews an entry they submitted, or one that replaced an entry they submitted. */
+    /** Nobody reviews an entry they submitted, or one that replaced such an entry, directly or through others. */
     record OwnEntry() implements EntryError {}
 
     record TermsMissing() implements EntryError {}

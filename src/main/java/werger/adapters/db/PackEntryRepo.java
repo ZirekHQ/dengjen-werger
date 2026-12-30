@@ -162,7 +162,7 @@ public class PackEntryRepo {
 
     /**
      * Records a verdict on one round of an entry. Returns false when the round already has a verdict or the reviewer has
-     * reviewed the entry before. Throws if the reviewer submitted the entry: a trigger is the backstop.
+     * reviewed the entry before. Throws if the reviewer is an author of it: a trigger is the backstop.
      */
     public boolean addReview(UUID id, int round, UUID reviewer, ReviewVerdict verdict, Optional<String> comment) {
         return jdbc.update("""
