@@ -186,6 +186,20 @@ class GitHubLexiconTargetTest {
     }
 
     @Test
+    void aPullRequestClosedDuringTheRunAsksForAnotherRun() {
+        expectOpenPulls(PULL);
+        expectProposalParent("main-sha");
+        expectRawFile(BRANCH, LEXICON);
+        server.expect(requestTo(REPO + "pulls/7"))
+                .andExpect(method(HttpMethod.PATCH))
+                .andRespond(withSuccess("{\"state\":\"closed\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(target.propose("kmr", SNAPSHOT, LEXICON, "the rows"))
+                .isEqualTo(Result.err(new SourceError.Transient("the pull request was closed during the run")));
+        server.verify();
+    }
+
+    @Test
     void anOpenPullRequestOnAnOlderBaseIsRebuiltEvenWithTheSameFile() {
         expectOpenPulls(PULL);
         expectProposalParent("older-main-sha");

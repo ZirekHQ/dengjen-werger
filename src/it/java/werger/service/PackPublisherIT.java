@@ -515,14 +515,16 @@ class PackPublisherIT {
     }
 
     private void terminateTheLockHolder() {
-        Integer ended = fixture.jdbc().queryForObject("""
-                        select count(*) from (
-                            select pg_terminate_backend(pid, 5000) from pg_locks
-                            where locktype = 'advisory' and granted
-                              and database = (select oid from pg_database where datname = current_database())
-                        ) ended
-                        """, Integer.class);
-        assertThat(ended).isEqualTo(1);
+        // pg_locks shows the two keys of AdvisoryPackLock as classid and objid, with objsubid 2.
+        List<Boolean> ended = fixture.jdbc().queryForList("""
+                        select pg_terminate_backend(pid, 5000) from pg_locks
+                        where locktype = 'advisory' and granted
+                          and database = (select oid from pg_database where datname = current_database())
+                          and classid = hashtext(?)::oid and objid = hashtext(?)::oid and objsubid = 2
+                        """, Boolean.class, ItFixture.packLockNamespace(), language);
+        assertThat(ended)
+                .as("sessions ended that held the lock of %s", language)
+                .containsExactly(true);
     }
 
     private PackLock lock() {

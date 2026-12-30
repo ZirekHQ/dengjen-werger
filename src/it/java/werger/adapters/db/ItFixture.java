@@ -46,6 +46,10 @@ public final class ItFixture implements AutoCloseable {
         return new TransactionTemplate(new DataSourceTransactionManager(pool));
     }
 
+    public static String packLockNamespace() {
+        return AdvisoryPackLock.NAMESPACE;
+    }
+
     public DataSource pool() {
         return pool;
     }

@@ -22,7 +22,7 @@ public class AdvisoryPackLock implements PackLock {
     // Hashed into the first of the lock's two keys; the language's hash is the second. Two languages can therefore
     // share
     // a key, and then they only wait for each other.
-    private static final String NAMESPACE = "werger.pack";
+    static final String NAMESPACE = "werger.pack";
     private static final String LOCK_NOT_AVAILABLE = "55P03";
     private static final int CHECK_SECONDS = 10;
     private static final Logger LOG = LoggerFactory.getLogger(AdvisoryPackLock.class);
