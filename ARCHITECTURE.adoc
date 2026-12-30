@@ -42,7 +42,7 @@ dengjen's lexicon.
 src/main/java/werger/
 ├── domain/    records, enums, sealed WorkItemStatus — pure data + state machine, zero I/O
 ├── ports/     TranslationSource, MachineTranslationSource, LexiconTarget, PackTarget, SpeechSynthesizer,
-│              Result, SourceError, MtError, SynthesisError
+│              SignInRecords, Result, SourceError, MtError, SynthesisError, SignInRecordError
 │                                    — interfaces the domain depends on
 ├── adapters/
 │   ├── crowdin/         CrowdinClient + response records (RestClient) — implements TranslationSource
@@ -51,10 +51,12 @@ src/main/java/werger/
 │   ├── github/          GitHubClient, GitHubLexiconTarget, GitHubPackTarget, GitHubAppToken (RestClient)
 │   │                    — implements LexiconTarget and PackTarget
 │   ├── dengjen/         DengjenGrpcSynthesizer, DengjenProto (gRPC to dengjen-tts-grpc) — implements SpeechSynthesizer
+│   ├── supabase/        SupabaseAdmin (RestClient, Auth admin API) — implements SignInRecords
 │   └── db/              Db, DbConfig, *Repo (UserRepo, PronunciationFixRepo, ...) — HikariCP pool over pgjdbc
 ├── service/   DraftCredit           — pure: scores a submission against its machine-translated draft
 │              ListeningService      — test sentences and their audio, cached once spoken
-│              SignInService         — finds or creates the user, refuses sign-ins from before a deletion
+│              SignInService         — finds or creates the user, refuses a subject that deleted an account
+│              SignInRemoval         — deletes sign-in records, and retries until each is gone
 ├── http/      HealthController, MeController, PronunciationFixController, PackEntryController,
 │              PackRenderController, ListeningController — HTTP entrypoints;
 │              SupabaseAuth checks sign-in tokens, SignedInUser asks SignInService for the user
@@ -240,35 +242,39 @@ it's enforced by convention and PR review only.
  `postgres` on Supabase). A new table needs `ENABLE ROW LEVEL SECURITY` in its
  own migration, and an integration test names one that lacks it.
 * *Deleting an account keeps a hash of the sign-in subject.* `DELETE /me`
- deletes the caller's own account through `AccountDeletionService` and answers
- 204; the page asks for a confirmation first. A new pack run is asked for each
- language the person has pack entries in. A deletion removes the email and the
- Supabase subject from the `users` row, sets the credit to none, and keeps the
- row, so approved contributions and their sources stay attributed. It does not
- delete the Supabase Auth user: Supabase keeps the sign-in email, and signing in
- with it again creates a new Werger account. A deletion also writes the SHA-256 hash of
- the subject and the time of the deletion to `account_deletions` (`V12`),
- which has no reference to the deleted row. Without that record, a token
- issued before the deletion would create a new account on its next request.
- The record has no end date, because a Supabase refresh token does not expire.
- `SignInService` refuses, with 401, a token whose sign-in is not more than one
- second later than the deletion. The sign-in time is the earliest one in the
- token's `amr` claim, which a refresh keeps; `iat` stands in only when `amr` is
- absent or an empty list. An `amr` that is not a list, or that holds a method
- without a readable time, gives no sign-in time. Such a token is refused only
- for a subject that deleted an account. A new sign-in creates a new account; one
- made within about two seconds of the deletion has to be repeated. A request
- that creates an account inserts the row first and reads `account_deletions`
- afterwards, in one transaction: if an uncommitted deletion has already cleared
- the subject from its row, the insert waits for it to end, and the later read
- then sees the deletion if it was committed.
+ deletes the caller's own account through `AccountDeletionService`; the page
+ asks for a confirmation first. A new pack run is asked for each language the
+ person has pack entries in. A deletion removes the email and the Supabase
+ subject from the `users` row, sets the credit to none, and keeps the row, so
+ approved contributions and their sources stay attributed.
++
+The same transaction writes the subject to `sign_in_removals` (`V14`). After
+the commit, the request tries once to delete the Supabase Auth user. It answers
+204 when that record is gone and 202 when it still waits. `SignInRemoval` then
+retries in the background, and every server start tries all waiting rows,
+because a shutdown drops the retries. A row is removed once Supabase no longer
+has the user.
++
+A deletion also writes the SHA-256 hash of the subject and the time of the
+deletion to `account_deletions` (`V12`), which has no reference to the deleted
+row. `SignInService` always refuses, with 401, a subject recorded there:
+without that record, a token issued before the deletion would create a new
+account on its next request. A later sign-in with the same email, once the
+Supabase user is gone, gets a new subject and a new account. A request that
+creates an account inserts the row first and reads `account_deletions`
+afterwards, in one transaction: if an uncommitted deletion has already cleared
+the subject from its row, the insert waits for it to end, and the later read
+then sees the deletion if it was committed.
++
+Supabase's audit log can keep the email. The setting "Write audit logs to the
+database" (Authentication, Audit Logs) controls the copy in the database.
 * *A save and a deletion of the same account cannot cross.* A request can sign
  in before a deletion commits and save after it. Every save of a volunteer
  therefore runs through `AccountGuard`: one transaction that first takes a
  share lock on the account's row and refuses a deleted account. The deletion
  waits for running saves, then removes the personal details and returns
  unfinished work to the queue; contributions stay. A save that reaches
- the guard after the deletion is answered like an old sign-in; a check made
+ the guard after the deletion is answered with 401; a check made
  before the guard, such as whether the volunteer speaks the language, can
  answer 403 or 404 instead. A translation review locks the author's row too,
  in id order, because it pays the author while holding the work item that the
