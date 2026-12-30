@@ -22,7 +22,9 @@ class NoWaitingSignIns {
             }
 
             @Override
-            public void remove(String subject) {}
+            public void remove(String subject) {
+                // Nothing waits here, so there is no row to remove.
+            }
         });
     }
 }

@@ -1,7 +1,8 @@
 // Signs in through Supabase Auth's REST endpoints directly, so the page loads no third-party script.
 const STORE = "werger.session";
 const $ = (id) => document.getElementById(id);
-// The server writes both into the page, and its Content Security Policy lets requests reach this address only.
+// The server writes both into the page. Its Content Security Policy allows requests to this server and to the
+// Supabase project only.
 const setting = (name) => document.querySelector(`meta[name="${name}"]`)?.content;
 const config = { supabaseUrl: setting("supabase-url"), publishableKey: setting("supabase-publishable-key") };
 let fix;
@@ -661,7 +662,8 @@ async function deleteAccount() {
   const unsure = "It is not clear if your account was deleted";
   // A reload shows the account saved now, or only the sign-in form.
   const gone = saved()?.account !== account;
-  // Signing in to a removed account creates a new one, so the advice deletes whatever the sign-in finds.
+  // A sign-in to a deleted account is refused (401) while its Supabase record exists. Once that record
+  // is gone, the sign-in creates a new account, so the advice deletes whatever the sign-in finds.
   const check = gone
     ? " To make sure, sign in to the account you tried to delete and delete it again."
     : " Reload the page to check.";

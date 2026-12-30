@@ -25,12 +25,15 @@ public class PageController {
      * @param supabaseUrl the Supabase project URL
      * @param publishableKey the project's publishable (anon) key
      * @throws IOException if the page cannot be read
-     * @throws IllegalArgumentException if the URL is not {@code https://<project>.supabase.co}
+     * @throws IllegalArgumentException if the URL is not {@code https://<project>.supabase.co} or the key is blank
      */
     public PageController(
             @Value("${werger.auth.supabase-url}") String supabaseUrl,
             @Value("${werger.auth.supabase-publishable-key}") String publishableKey)
             throws IOException {
+        if (publishableKey.isBlank()) {
+            throw new IllegalArgumentException("werger.auth.supabase-publishable-key is blank");
+        }
         this.page = new ClassPathResource(TEMPLATE)
                 .getContentAsString(StandardCharsets.UTF_8)
                 .replace("{{supabaseUrl}}", escaped(SupabaseAuth.checkedProjectUrl(supabaseUrl)))
@@ -41,11 +44,6 @@ public class PageController {
         return HtmlUtils.htmlEscape(value, StandardCharsets.UTF_8.name());
     }
 
-    /**
-     * The page.
-     *
-     * @return the HTML with the sign-in settings
-     */
     @GetMapping(
             path = {"/", "/index.html"},
             produces = "text/html;charset=UTF-8")

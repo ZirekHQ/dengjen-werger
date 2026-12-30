@@ -28,6 +28,7 @@ public class SupabaseAuth {
     /** The audience Supabase puts on a signed-in user's token; anonymous and service tokens carry other roles. */
     static final String AUDIENCE = "authenticated";
 
+    // Strict, because the value goes into the policy header and must not hold ";" or whitespace.
     private static final Pattern PROJECT_URL = Pattern.compile("https://[a-z0-9-]+\\.supabase\\.co");
 
     /** Paths served without a token. */

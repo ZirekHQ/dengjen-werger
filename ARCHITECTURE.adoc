@@ -61,7 +61,8 @@ src/main/java/werger/
 │              PackRenderController, ListeningController — HTTP entrypoints;
 │              SupabaseAuth checks sign-in tokens, SignedInUser asks SignInService for the user.
 │              PageController writes the Supabase address and publishable key into the page;
-│              SupabaseAuth sends a Content Security Policy that allows only this server and that address
+│              SupabaseAuth sends a Content Security Policy under which the page's requests go only to
+│              this server and to the Supabase project address
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
 └── WergerApplication                — Spring Boot entrypoint
 ----

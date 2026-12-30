@@ -23,7 +23,7 @@ class NoSignInProviderTest {
     @MockitoBean(reset = MockReset.NONE)
     private JdbcTemplate jdbc;
 
-    // The catch-up runs on its own thread, so the check waits for it.
+    // The catch-up runs on its own thread, so the check watches it for one second; it cannot wait for its end.
     @Test
     void theCatchUpAtStartReadsNoDatabase() {
         verify(jdbc, after(1000).never()).queryForList(anyString(), eq(String.class));
