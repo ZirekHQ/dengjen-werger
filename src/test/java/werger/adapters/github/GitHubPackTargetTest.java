@@ -16,6 +16,7 @@ import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
@@ -230,6 +231,37 @@ class GitHubPackTargetTest {
         assertThat(propose(Optional.of("old"), CRATE, () -> true))
                 .isEqualTo(Result.err(new SourceError.Transient("the pull request was closed during the run")));
         server.verify();
+    }
+
+    @Test
+    void a_refused_update_of_a_pull_request_that_closed_asks_for_another_run() {
+        expectRefusedUpdate("closed");
+
+        assertThat(propose(Optional.of("old"), CRATE, () -> true))
+                .isEqualTo(Result.err(new SourceError.Transient("the pull request was closed during the run")));
+        server.verify();
+    }
+
+    @Test
+    void a_refused_update_of_an_open_pull_request_stays_refused() {
+        expectRefusedUpdate("open");
+
+        assertThat(propose(Optional.of("old"), CRATE, () -> true))
+                .isEqualTo(
+                        Result.err(new SourceError.Rejected("GitHub rejected the request: 422 UNPROCESSABLE_CONTENT")));
+        server.verify();
+    }
+
+    private void expectRefusedUpdate(String stateAfter) {
+        expectOpenPulls(PULL);
+        server.expect(requestTo(REPO + "git/commits/old-proposal"))
+                .andRespond(withSuccess(
+                        "{\"sha\":\"old-proposal\",\"tree\":{\"sha\":\"t\"},\"parents\":[{\"sha\":\"main-sha\"}]}",
+                        MediaType.APPLICATION_JSON));
+        expectFile(CRATE, BRANCH, "pack");
+        server.expect(requestTo(REPO + "pulls/7")).andRespond(withStatus(HttpStatusCode.valueOf(422)));
+        server.expect(requestTo(REPO + "pulls/7"))
+                .andRespond(withSuccess("{\"state\":\"" + stateAfter + "\"}", MediaType.APPLICATION_JSON));
     }
 
     @Test

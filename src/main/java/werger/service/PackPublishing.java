@@ -138,6 +138,11 @@ public class PackPublishing implements Consumer<String>, AutoCloseable {
                 LOG.warn("Publishing the pack of {} failed: {}", language, error);
             case Result.Ok<SourceError, PackPublication>(PackPublication.Foreign(String file)) ->
                 LOG.warn("Pack of {} not published: {} holds what Werger did not write", language, file);
+            case Result.Ok<SourceError, PackPublication>(PackPublication.NoSpelling _) ->
+                LOG.warn(
+                        "Pack of {} not proposed: it has no spelling. Any rejected entry on main stays on main until a"
+                                + " spelling is accepted",
+                        language);
             case Result.Ok<SourceError, PackPublication>(PackPublication outcome) ->
                 LOG.info("Pack of {}: {}", language, outcome);
         }

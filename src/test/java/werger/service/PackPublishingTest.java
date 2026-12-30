@@ -2,6 +2,10 @@ package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import werger.ports.Result;
 import werger.ports.SourceError;
 
@@ -205,6 +210,34 @@ class PackPublishingTest {
             stale.task().run();
             publishing.accept("end");
             assertThat(take(runs)).isEqualTo("end");
+        }
+    }
+
+    @Test
+    void a_run_without_a_spelling_warns_that_rejected_entries_stay_on_main() {
+        Logger log = (Logger) LoggerFactory.getLogger(PackPublishing.class);
+        ListAppender<ILoggingEvent> heard = new ListAppender<>();
+        heard.start();
+        log.addAppender(heard);
+        BlockingQueue<String> runs = new LinkedBlockingQueue<>();
+        try (PackPublishing publishing = new PackPublishing(
+                language -> {
+                    runs.add(language);
+                    return Result.ok(new PackPublication.NoSpelling());
+                },
+                new Later())) {
+            publishing.accept("zxx");
+            take(runs);
+            // The one worker starts this run only after it has logged the one before.
+            publishing.accept("end");
+            take(runs);
+
+            ILoggingEvent first = heard.list.getFirst();
+            assertThat(first.getLevel()).isEqualTo(Level.WARN);
+            assertThat(first.getFormattedMessage())
+                    .contains("zxx", "rejected entry", "stays on main until a spelling is accepted");
+        } finally {
+            log.detachAppender(heard);
         }
     }
 

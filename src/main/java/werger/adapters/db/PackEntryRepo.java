@@ -234,8 +234,9 @@ public class PackEntryRepo {
     }
 
     /**
-     * The rows of {@link #packRows}, locked until the transaction ends. The newest come first, the order in which a
-     * review or a withdrawal locks a change and the entry it replaced.
+     * The rows of {@link #packRows}, locked until the transaction ends. The newest submitted come first: a review or a
+     * withdrawal of a change locks the change before the landed entry it stands in for, and the same order here avoids
+     * a deadlock.
      */
     public List<PackRow> lockRows(String language) {
         return jdbc.query(

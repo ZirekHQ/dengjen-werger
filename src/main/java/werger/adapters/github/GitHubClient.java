@@ -15,6 +15,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.util.UriComponentsBuilder;
 
 /** The few calls of GitHub's REST API that a pull request on one repository needs. */
@@ -22,6 +23,7 @@ public class GitHubClient {
     private static final String API = "https://api.github.com/repos/";
     private static final MediaType JSON = MediaType.parseMediaType("application/vnd.github+json");
     private static final MediaType RAW = MediaType.parseMediaType("application/vnd.github.raw+json");
+    private static final int UNPROCESSABLE = 422;
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Ref(GitObject object) {}
@@ -166,13 +168,29 @@ public class GitHubClient {
      * @return whether the pull request is still open; one merged or closed meanwhile takes the change too
      */
     public boolean updatePull(long number, String base, String body) {
-        PullState pull = http.patch()
-                .uri(at("pulls/" + number).build().toUri())
-                .headers(h -> headers(h, JSON))
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("base", base, "body", body))
-                .retrieve()
-                .body(PullState.class);
+        URI pull = at("pulls/" + number).build().toUri();
+        try {
+            return isOpen(http.patch()
+                    .uri(pull)
+                    .headers(h -> headers(h, JSON))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("base", base, "body", body))
+                    .retrieve()
+                    .body(PullState.class));
+        } catch (RestClientResponseException refused) {
+            // GitHub may refuse to set the base of a pull request that is no longer open.
+            if (refused.getStatusCode().value() != UNPROCESSABLE || isOpen(state(pull))) {
+                throw refused;
+            }
+            return false;
+        }
+    }
+
+    private PullState state(URI pull) {
+        return http.get().uri(pull).headers(h -> headers(h, JSON)).retrieve().body(PullState.class);
+    }
+
+    private static boolean isOpen(PullState pull) {
         return Optional.ofNullable(pull)
                 .map(answer -> !"closed".equals(answer.state()))
                 .orElse(true);

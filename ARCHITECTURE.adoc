@@ -149,31 +149,41 @@ it's enforced by convention and PR review only.
  The lock belongs to a transaction on a connection of its own, which stays open
  for the whole run, so it works through the transaction pooler and the run's own
  writes commit at once. A run waits 30 seconds for the lock and then asks for
- itself again. Before each change on GitHub (commit, open, update, close), a run
- checks that its lock transaction still holds the lock. A run that has lost the
- lock changes nothing more and is asked for again. The check and the change are
- two steps, so a lock lost between them does not stop that one change. A run that
- ends in a transient error or an exception is asked for again, after 30 seconds
- at first and twice as long after each further failure of that language, up to
- one hour. A run that ends otherwise resets the delay, and a new request runs at
- once. An answer that would not change, such as a refused request or a file
+ itself again. Before it moves the branch, and before it opens, updates or closes
+ a pull request, a run checks that its lock transaction still holds the lock. The
+ commit is created before that check; no branch holds it until the branch moves.
+ A run that has lost the lock changes nothing more and ends in a transient error.
+ The check and the change are two steps, so a lock lost between them does not
+ stop that one change. A run that ends in a transient error or an exception is
+ asked for again, after 30 seconds at first and twice as long after each further
+ failure of that language, up to one hour. A pull request that is merged or
+ closed while a run updates it is such an error. A run that found the lock taken
+ asks for itself at once and keeps the delay. Any other end resets the delay and
+ cancels the retry that waits. A new request runs at once. An answer that would
+ not change, such as a refused request or a file
  Werger did not write, is not retried. On start, every language with an entry
  gets a run, and reading that list is retried the same way. The file is
  `crates/edeng-<code>/pack/language.toml` when eDeng has it, otherwise
  `drafts/<code>/language.toml`. It holds confirmed entries, and landed ones
  until a confirmed change or a rejection takes them out. An entry eDeng's
  loader would refuse stays out, as does a spelling with a sound the pack lacks,
- and an entry that holds an email address. Saving and changing an entry refuse an
- address in any text field (symbol, letters, sounds, both examples), with 422
- `email-address`. An address needs a dot after the `@`, so spellings that use `@`
- as a letter pass.
- eDeng lowercases the
+ and an entry that holds an email address in a text the pack would carry. The
+ pull request lists the entries that the file on main holds and the new one
+ leaves out. Saving and changing an entry refuse an address in any text field
+ (symbol, letters, sounds, both examples, the note), and accepting the terms
+ refuses one in the sources and the credit name. Each answers 422
+ `email-address` and names the field. An address needs a dot after the `@`, so
+ spellings that use `@` as a letter pass. eDeng lowercases the
  letters of a rule, so of spellings that differ in case only, the one submitted
  last counts. Nothing is proposed without a spelling, because eDeng refuses a
- pack without a rule. When there is nothing to propose, Werger closes its open
+ pack without a rule. This is the one exception to the removal of rejected
+ entries: with no spelling left, they stay on main until a spelling is accepted,
+ and the run logs a warning. When there is nothing to propose, Werger closes its open
  pull request for the language and leaves the branch.
  As for the lexicon, the default branch is the truth: the file there decides
- which entry of each key is `landed`. A landed entry that a merged change
+ which entry of each key is `landed`. A withdrawn entry that the file on main
+ holds is the exception: it does not win, and the next pull request removes it or
+ restores the entry before it. A landed entry that a merged change
  replaced never returns to the pack. While a later change of the landed entry is
  open, the newest one stands in for it, and the pack keeps the landed entry until
  that change is confirmed. When every later change is rejected or withdrawn, the

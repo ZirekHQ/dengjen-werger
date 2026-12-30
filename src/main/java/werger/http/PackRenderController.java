@@ -27,7 +27,8 @@ public class PackRenderController {
     public record RenderRequest(String language, List<PackEntryController.EntryForm> entries) {}
 
     /**
-     * Renders the entries of {@code request} and stores nothing. An entry eDeng would refuse is left out.
+     * Renders the entries of {@code request} and stores nothing. One incomplete or too long entry refuses the whole
+     * request. An entry eDeng would refuse, such as a spelling with an unknown sound, is left out.
      *
      * @param user the signed-in volunteer
      * @param request a language and its entries
