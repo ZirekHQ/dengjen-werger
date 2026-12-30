@@ -134,8 +134,9 @@ it's enforced by convention and PR review only.
  holds: `PackPublisher` reads `language.toml`, and the word file where that
  applies, and settles the entries under the publish lock, proposing and closing
  nothing. When eDeng cannot be read, the lock stays taken or the database fails
- during the check, nothing is recorded. When an entry changed during the check,
- the settlement leaves it for a later run and may record the rest. In both cases
+ during the check, nothing is recorded. When an entry that the file holds,
+ replaces or drops changed during the check, the settlement leaves it for a
+ later run and may record the rest. In both cases
  the withdrawal does not happen and the call answers 503 `pack-unchecked`. An
  entry still waiting for its first verdict is not checked, because no pull
  request has held it. Neither is one
