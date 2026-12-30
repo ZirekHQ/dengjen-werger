@@ -167,7 +167,7 @@ class PackEntryRepoIT {
         repo.addSpeaker(twins.getLast(), db.newUser());
 
         List<String> mine = List.of(first, twins.getFirst(), twins.getLast());
-        assertThat(repo.languages(user).stream().filter(language -> mine.contains(language.code())))
+        assertThat(repo.languages(user).stream().filter(listed -> mine.contains(listed.code())))
                 .containsExactly(
                         new ListedLanguage(first, "it-a", false),
                         new ListedLanguage(twins.getFirst(), "it-b", true),
