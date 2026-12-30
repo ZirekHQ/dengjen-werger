@@ -236,7 +236,9 @@ written	say	note
 ----
 +
 The maintainer also adds its `[[data]]` entry to `language.toml`, with
-`licence = "CC0-1.0"` and a `source`. Without the file, nothing is published, as
+`licence = "CC0-1.0"` and a `source`, through a pull request of their own: a
+commit on Werger's branch is lost with the next run that proposes. The body of
+Werger's pull request says so. Without the file, nothing is published, as
 above. Werger owns the file while it is byte for byte the header and the sorted
 rows of its own entries, without notes. A spelling gives one row: its written
 example, and its reading between slashes. Letter rules and sounds have no place
@@ -293,7 +295,9 @@ because the file names none.
  stored voice, or else the first, is marked selected. The language's sounds are
  those of its live sound and spelling entries. `PUT
  /languages/{code}/base-voice` stores the choice under the rules for adding an
- entry. `POST /languages/{code}/speech` takes phonemes and returns WAV audio in
+ entry, and a change of the stored voice asks for a publish run, so that an
+ open pull request names the new voice. `POST /languages/{code}/speech` takes
+ phonemes and returns WAV audio in
  the stored voice. A voice accepts a symbol that its sound set holds, or whose
  every code point the set holds, as the engine reads phonemes by the longest
  key; the ranking uses the same rule. Any other symbol is refused with 422,

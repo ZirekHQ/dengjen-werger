@@ -238,12 +238,21 @@ class BaseVoiceServiceTest {
     }
 
     @Test
-    void choosingAsksTheEngineBeforeTheTransactionAndStartsNoPublishRun() {
+    void choosingAsksTheEngineBeforeTheTransactionAndStartsAPublishRunAfterTheCommit() {
         assertThat(service.choose(SPEAKER, "zxx", "fa-voice")).isEqualTo(Result.ok(null));
 
         assertThat(entries.stored).contains("fa-voice");
-        assertThat(events).containsExactly("voices", "begin", "store", "commit");
+        assertThat(events).containsExactly("voices", "begin", "store", "commit", "publish");
         assertThat(entries.speakers).isEmpty();
+    }
+
+    @Test
+    void choosingTheStoredVoiceAgainStartsNoPublishRun() {
+        entries.stored = Optional.of("fa-voice");
+
+        assertThat(service.choose(SPEAKER, "zxx", "fa-voice")).isEqualTo(Result.ok(null));
+
+        assertThat(events).doesNotContain("publish");
     }
 
     @Test

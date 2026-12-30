@@ -309,18 +309,26 @@ public class PackEntryService {
 
     /**
      * Stores the voice the language is heard in. Whoever may add an entry may choose it, and choosing makes nobody a
-     * speaker and publishes nothing.
+     * speaker. A change of the stored voice is announced, because an open pull request names it.
      */
     public Result<EntryError, Void> chooseBaseVoice(User by, String language, String key) {
         if (!entries.hasTerms(by.id())) {
             return Result.err(new EntryError.TermsMissing());
         }
-        return atomically(by.id(), () -> asContributor(by, language, _ -> storeBaseVoice(language, key)));
+        Result<EntryError, Boolean> stored =
+                atomically(by.id(), () -> asContributor(by, language, _ -> storeBaseVoice(language, key)));
+        return switch (stored) {
+            case Result.Err<EntryError, Boolean>(EntryError error) -> Result.err(error);
+            case Result.Ok<EntryError, Boolean>(Boolean differs) ->
+                differs ? announced(language, Result.ok(null)) : Result.ok(null);
+        };
     }
 
-    private Result<EntryError, Void> storeBaseVoice(String language, String key) {
+    /** True when {@code key} differs from the voice stored before. */
+    private Result<EntryError, Boolean> storeBaseVoice(String language, String key) {
+        boolean differs = !entries.baseVoice(language).equals(Optional.of(key));
         entries.setBaseVoice(language, key);
-        return Result.ok(null);
+        return Result.ok(differs);
     }
 
     /** The old entry goes first, which frees its key and lets only one of two racing changes through. */

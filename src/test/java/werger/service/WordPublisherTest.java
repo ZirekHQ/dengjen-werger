@@ -379,6 +379,31 @@ class WordPublisherTest {
     }
 
     @Test
+    void only_the_authors_of_words_in_the_file_are_credited() {
+        PackEntry written = approved(word("k", "ka", "k", "a"));
+        PackEntry leftOut = approved(word("x", "ko", "o"));
+        contributor(written, "a book", new Credit.Named("@written"));
+        contributor(leftOut, "a song", new Credit.Named("@leftout"));
+
+        publish();
+
+        assertThat(target.descriptions.getFirst())
+                .contains("@written", "a book", "spelling x (ko)")
+                .doesNotContain("@leftout", "a song");
+    }
+
+    @Test
+    void the_body_says_how_a_missing_data_entry_gets_in() {
+        approved(word("k", "ka", "k", "a"));
+
+        publish();
+
+        assertThat(target.descriptions.getFirst())
+                .contains("When `language.toml` has no `[[data]]` entry for `volunteers.tsv`, a maintainer adds it"
+                        + " with `licence = \"CC0-1.0\"` in a pull request of its own and merges that first");
+    }
+
+    @Test
     void a_row_of_a_sound_the_manifest_no_longer_has_is_removed_and_listed() {
         row(word("k", "ko", "o"), PackEntryStatus.LANDED, true);
         target.words = Optional.of(HEADER + "ko\t/o/\t\n");
@@ -403,7 +428,7 @@ class WordPublisherTest {
                 .contains(
                         "Licence: CC0-1.0",
                         "Credits:\n@octocat",
-                        "Sources:\nmy grandmother\na book",
+                        "Sources:\nmy grandmother",
                         "One speaker only:\nsound e (example of e)",
                         "Letter rules to check against the hand-written rules:\nkk -> ka (ka /ka/)",
                         "Sounds to check against the hand-written rules:\nvowel e (example of e)",

@@ -20,7 +20,9 @@ final class PackDescription {
 
     private static final String WORDS_INTRO = "Words from volunteers on Werger. A second speaker approved each one,"
             + " except those listed under \"One speaker only\". eDeng's check stops when a word is also in `words.tsv`,"
-            + " and its error names the word and both files.";
+            + " and its error names the word and both files. When `language.toml` has no `[[data]]` entry for"
+            + " `volunteers.tsv`, a maintainer adds it with `licence = \"CC0-1.0\"` in a pull request of its own and"
+            + " merges that first: Werger overwrites commits on this branch.";
 
     private PackDescription() {}
 

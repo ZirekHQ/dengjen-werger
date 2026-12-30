@@ -122,7 +122,7 @@ public class PackPublisher {
             return nothingToPropose(language, new PackPublication.UpToDate(), held);
         }
         String description = PackDescription.ofWords(
-                list.rows(), list.leftOut(), contributorsOf(language, list.rows()), borrowedVoice(language, words));
+                list.rows(), list.leftOut(), contributorsOf(language, list.written()), borrowedVoice(language, words));
         return send(language, words, list.content(), description, list.waiting(), held);
     }
 

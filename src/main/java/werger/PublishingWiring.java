@@ -65,6 +65,7 @@ public class PublishingWiring {
 
     /**
      * Asks on start for a run of each language with entries, because a shutdown drops the runs that were waiting.
+     * Without the GitHub App settings nothing runs.
      *
      * @param entries the stored entries
      * @param packPublishing what takes the language to publish

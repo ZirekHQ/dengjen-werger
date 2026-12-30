@@ -12,8 +12,15 @@ import werger.domain.PackRow;
 /**
  * The word file a language's entries give. {@code rows} are the entries in the pack, sounds included, which the file
  * cannot hold. {@code ruled} are those whose hand rules count: the sounds and the spellings the file renders.
+ * {@code written} are the spellings whose word is in the file, {@code leftOut} those whose word is not.
  */
-record WordList(String content, List<PackRow> rows, List<PackRow> ruled, List<PackRow> leftOut, List<UUID> waiting) {
+record WordList(
+        String content,
+        List<PackRow> rows,
+        List<PackRow> ruled,
+        List<PackRow> written,
+        List<PackRow> leftOut,
+        List<UUID> waiting) {
     static WordList of(List<PackRow> stored, WordRules rules) {
         List<PackRow> rows = PackRows.inWords(
                 stored,
@@ -32,21 +39,21 @@ record WordList(String content, List<PackRow> rows, List<PackRow> ruled, List<Pa
     }
 
     private static WordList of(String content, List<PackRow> rows, List<PackRow> ruled) {
-        Set<String> written = content.lines().collect(Collectors.toSet());
+        Set<String> lines = content.lines().collect(Collectors.toSet());
         List<PackRow> words = rows.stream()
                 .filter(row -> row.entry() instanceof PackEntry.Spelling)
                 .toList();
-        List<PackRow> leftOut =
-                words.stream().filter(row -> !holds(written, row)).toList();
-        List<UUID> waiting = words.stream()
-                .filter(row -> holds(written, row) && !row.state().landed())
+        List<PackRow> written = words.stream().filter(row -> holds(lines, row)).toList();
+        List<PackRow> leftOut = words.stream().filter(row -> !holds(lines, row)).toList();
+        List<UUID> waiting = written.stream()
+                .filter(row -> !row.state().landed())
                 .map(row -> row.entry().id())
                 .toList();
-        return new WordList(content, rows, ruled, leftOut, waiting);
+        return new WordList(content, rows, ruled, written, leftOut, waiting);
     }
 
-    private static boolean holds(Set<String> written, PackRow row) {
-        return row.entry() instanceof PackEntry.Spelling spelling && written.contains(WordFile.row(spelling));
+    private static boolean holds(Set<String> lines, PackRow row) {
+        return row.entry() instanceof PackEntry.Spelling spelling && lines.contains(WordFile.row(spelling));
     }
 
     /** Of the readings of one word, the one submitted last. */

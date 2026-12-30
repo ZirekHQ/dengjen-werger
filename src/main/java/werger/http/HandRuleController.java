@@ -136,6 +136,9 @@ public class HandRuleController {
         return switch (error) {
             case EntryError.NotFound _ ->
                 ResponseEntity.status(HttpStatus.NOT_FOUND).body(new Problem("not-found", "no such rule"));
+            case EntryError.Conflict _ ->
+                ResponseEntity.status(HttpStatus.CONFLICT)
+                        .body(new Problem("conflict", "this rule is being changed; try again"));
             default -> PackEntryController.refused(error);
         };
     }

@@ -16,8 +16,8 @@ import werger.ports.SourceError;
 
 /**
  * One file proposed through the one open pull request of a branch Werger owns: each new proposal is one commit on top of
- * the base revision it was built from, and the branch is moved straight to it, so an edit pushed to the branch by hand
- * is replaced by the next proposal that changes the file.
+ * the base revision it was built from, and the branch is moved straight to it, so a commit pushed to the branch by hand
+ * is replaced by the next proposal.
  */
 record GitHubProposal(String branch, String path, String title) {
     // Each of these can clear by itself: 408 a timeout, 409 a lost race with another write to the branch, after which
