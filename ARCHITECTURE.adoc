@@ -335,8 +335,8 @@ because the file names none.
  sent as the canonically equal symbol of the set, or else as its decomposed
  characters, so `ĩ` reaches a voice that has `i` and U+0303. That form counts
  only if the engine, which reads phonemes by the longest key, gets the same
- symbols from it. Any other symbol is refused with 422 and named as posted,
- never dropped. The ranking uses the same rule. A request is also refused,
+ symbols from it. The ranking uses the same rule. Any other symbol is refused
+ with 422 and named as posted, never dropped. A request is also refused,
  naming the symbol, when the engine would read one key across the start or end
  of a symbol that is sent in another form than posted; a request with no such
  symbol is sent even if neighbouring symbols merge. The server holds no sound
