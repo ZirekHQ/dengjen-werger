@@ -3,8 +3,10 @@ package werger.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.QueryTimeoutException;
@@ -12,11 +14,26 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.UserRepo;
 import werger.adapters.db.WorkItemRepo;
+import werger.domain.Role;
+import werger.domain.User;
+import werger.domain.UserStatus;
+import werger.ports.Result;
 
 class AccountDeletionServiceTest {
+    private static final User USER = new User(
+            UUID.randomUUID(),
+            "subject-1",
+            Role.CONTRIBUTOR,
+            UserStatus.ACTIVE,
+            ZoneId.of("UTC"),
+            Optional.empty(),
+            Optional.empty(),
+            false);
+
     private final List<String> events = new ArrayList<>();
     private boolean known = true;
     private boolean readable = true;
+    private boolean recordGone = true;
 
     private final AccountDeletionService service = new AccountDeletionService(
             new UserRepo(new JdbcTemplate()) {
@@ -41,31 +58,41 @@ class AccountDeletionServiceTest {
                     return List.of("kmr", "zxx");
                 }
             },
-            events::add);
+            events::add,
+            subject -> {
+                events.add("remove " + subject);
+                return recordGone;
+            });
 
     @Test
-    void a_deletion_asks_for_a_pack_run_in_each_language_after_it_commits() {
-        service.delete(UUID.randomUUID());
+    void a_deletion_asks_for_pack_runs_and_removes_the_sign_in_record_after_it_commits() {
+        assertThat(service.delete(USER)).isEqualTo(Result.ok(SignInRecordState.REMOVED));
 
-        assertThat(events).containsExactly("begin", "commit", "kmr", "zxx");
+        assertThat(events).containsExactly("begin", "commit", "kmr", "zxx", "remove subject-1");
+    }
+
+    @Test
+    void a_record_that_is_not_removed_is_reported_as_pending() {
+        recordGone = false;
+
+        assertThat(service.delete(USER)).isEqualTo(Result.ok(SignInRecordState.PENDING));
     }
 
     @Test
     void a_deletion_whose_languages_cannot_be_read_is_rolled_back() {
         readable = false;
-        UUID user = UUID.randomUUID();
 
-        assertThatThrownBy(() -> service.delete(user)).isInstanceOf(QueryTimeoutException.class);
+        assertThatThrownBy(() -> service.delete(USER)).isInstanceOf(QueryTimeoutException.class);
 
         assertThat(events).containsExactly("begin", "rollback");
     }
 
     @Test
-    void deleting_an_unknown_account_asks_for_no_run() {
+    void deleting_an_unknown_account_asks_for_no_run_and_no_removal() {
         known = false;
 
-        service.delete(UUID.randomUUID());
+        service.delete(USER);
 
-        assertThat(events).doesNotContain("kmr", "zxx");
+        assertThat(events).containsExactly("begin", "rollback");
     }
 }

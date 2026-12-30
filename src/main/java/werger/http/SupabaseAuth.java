@@ -1,8 +1,6 @@
 package werger.http;
 
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -18,7 +16,6 @@ import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
-import org.springframework.security.oauth2.jwt.MappedJwtClaimSetConverter;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
 
@@ -33,9 +30,6 @@ public class SupabaseAuth {
 
     // The page's script accepts the same addresses.
     private static final Pattern PROJECT_URL = Pattern.compile("https://[a-z0-9-]+\\.supabase\\.co");
-
-    private static final MappedJwtClaimSetConverter DEFAULT_CLAIM_TYPES =
-            MappedJwtClaimSetConverter.withDefaults(Map.of());
 
     /** Paths served without a token. */
     private static final String[] PUBLIC_PATHS = {"/healthz", "/", "/index.html", "/app.js", "/app.css", "/page-config"
@@ -85,23 +79,7 @@ public class SupabaseAuth {
                 })
                 .build();
         decoder.setJwtValidator(validator(issuer));
-        decoder.setClaimSetConverter(SupabaseAuth::typedClaims);
         return decoder;
-    }
-
-    /**
-     * Spring's default claim types, without the {@code iat} Spring derives from {@code exp} when a token has none: that
-     * made-up time lies in the future and would pass for a recent sign-in.
-     *
-     * @param claims the claims as the token carries them
-     * @return the claims as {@link Jwt} expects them
-     */
-    private static Map<String, Object> typedClaims(Map<String, Object> claims) {
-        Map<String, Object> typed = new HashMap<>(DEFAULT_CLAIM_TYPES.convert(claims));
-        if (claims.get(JwtClaimNames.IAT) == null) {
-            typed.remove(JwtClaimNames.IAT);
-        }
-        return typed;
     }
 
     /**
@@ -126,7 +104,7 @@ public class SupabaseAuth {
      * @param projectUrl the configured Supabase project URL
      * @return the URL as the issuer and the page expect it
      */
-    static String projectUrl(String projectUrl) {
+    public static String projectUrl(String projectUrl) {
         String trimmed = projectUrl.strip();
         int end = trimmed.length();
         while (end > 0 && trimmed.charAt(end - 1) == '/') {

@@ -3,7 +3,7 @@ package werger.adapters.db;
 import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** The sign-in records still to delete. {@link UserRepo#purge} is meant to add them. */
+/** The sign-in records still to delete. {@link UserRepo#purge} adds them. */
 public class SignInRemovalRepo {
     private final JdbcTemplate jdbc;
 

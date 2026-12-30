@@ -68,6 +68,7 @@ class TableAccessIT {
             insert into volunteer_terms (user_id, sources, credit_kind)
               values ('00000000-0000-0000-0000-000000000001', 'x', 'none');
             insert into account_deletions (subject_hash, deleted_at) values (sha256('access'), now());
+            insert into sign_in_removals (subject) values ('access');
             """;
 
     // The roles Supabase's Data API signs in as; a plain Postgres has neither.

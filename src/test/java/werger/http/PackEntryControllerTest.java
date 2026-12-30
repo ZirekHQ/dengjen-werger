@@ -89,7 +89,7 @@ class PackEntryControllerTest {
 
     @BeforeEach
     void signIn() {
-        when(signIns.signIn(eq(SUBJECT), any())).thenReturn(Result.ok(ACTIVE));
+        when(signIns.signIn(SUBJECT)).thenReturn(Result.ok(ACTIVE));
         when(entries.find(SOUND.id())).thenReturn(Optional.of(new EntryView(SOUND, PackEntryStatus.PENDING_REVIEW)));
     }
 

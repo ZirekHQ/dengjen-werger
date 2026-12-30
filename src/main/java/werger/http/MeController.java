@@ -3,14 +3,16 @@ package werger.http;
 import java.util.Locale;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 import werger.domain.User;
 import werger.ports.Result;
 import werger.service.AccountDeletionService;
 import werger.service.DeletionError;
+import werger.service.SignInRecordState;
 
 /** The signed-in volunteer's own account: who they are, and its deletion. */
 @RestController
@@ -49,15 +51,25 @@ public class MeController {
      * @param user the signed-in user
      */
     @DeleteMapping("/me")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(User user) {
-        switch (deletions.delete(user.id())) {
-            case Result.Ok<DeletionError, Void> _ -> {}
-            case Result.Err<DeletionError, Void>(DeletionError reason) -> {
-                switch (reason) {
-                    case DeletionError.UnknownUser _ -> throw SignedInUser.accountDeleted();
-                }
-            }
-        }
+    public ResponseEntity<Void> delete(User user) {
+        return switch (deletions.delete(user)) {
+            case Result.Ok<DeletionError, SignInRecordState>(SignInRecordState record) -> deleted(record);
+            case Result.Err<DeletionError, SignInRecordState>(DeletionError reason) -> throw refused(reason);
+        };
+    }
+
+    private static ResponseStatusException refused(DeletionError reason) {
+        return switch (reason) {
+            case DeletionError.UnknownUser _ -> SignedInUser.accountDeleted();
+        };
+    }
+
+    /** 204 once the sign-in record is gone too, 202 while it still waits. */
+    private static ResponseEntity<Void> deleted(SignInRecordState record) {
+        HttpStatus status = switch (record) {
+            case REMOVED -> HttpStatus.NO_CONTENT;
+            case PENDING -> HttpStatus.ACCEPTED;
+        };
+        return ResponseEntity.status(status).build();
     }
 }

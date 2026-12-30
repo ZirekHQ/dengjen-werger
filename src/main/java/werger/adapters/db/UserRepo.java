@@ -91,7 +91,8 @@ public class UserRepo {
     /**
      * Strips the personal details and marks the account deleted, keeping the row so contributions stay attributed.
      * The volunteer's credit becomes none; their sources stay, because a published pack names them. Also records a hash
-     * of the provider subject with the time, for {@link #findDeletion}. Purging twice is harmless.
+     * of the provider subject with the time, for {@link #findDeletion}, and the subject itself until its sign-in record
+     * is deleted. Purging twice is harmless.
      *
      * <p>Call it in a transaction, so that no request sees one change without the others.
      *
@@ -100,6 +101,7 @@ public class UserRepo {
      */
     public boolean purge(UUID id) {
         recordDeletion(id);
+        recordSignInRemoval(id);
         int rows = jdbc.update("""
                 update users
                 set email = null, email_opt_in = false, auth_provider_ref = null, status = 'deleted'
@@ -107,6 +109,15 @@ public class UserRepo {
                 """, id);
         jdbc.update("update volunteer_terms set credit_kind = 'none', credit_text = null where user_id = ?", id);
         return rows == 1;
+    }
+
+    private void recordSignInRemoval(UUID id) {
+        jdbc.update("""
+                insert into sign_in_removals (subject)
+                select auth_provider_ref from users
+                where id = ? and auth_provider_ref is not null
+                on conflict (subject) do nothing
+                """, id);
     }
 
     private void recordDeletion(UUID id) {

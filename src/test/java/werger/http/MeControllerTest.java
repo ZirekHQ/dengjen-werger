@@ -1,14 +1,16 @@
 package werger.http;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.ZoneId;
@@ -16,6 +18,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -28,6 +31,7 @@ import werger.ports.Result;
 import werger.service.AccountDeletionService;
 import werger.service.DeletionError;
 import werger.service.SignInError;
+import werger.service.SignInRecordState;
 import werger.service.SignInService;
 
 @SpringBootTest
@@ -37,6 +41,9 @@ class MeControllerTest {
 
     @Autowired
     private MockMvc mvc;
+
+    @Value("${werger.auth.supabase-secret-key}")
+    private String secretKey;
 
     @MockitoBean
     private SignInService signIns;
@@ -58,7 +65,7 @@ class MeControllerTest {
 
     private User signedIn(UserStatus status) {
         User user = user(status);
-        when(signIns.signIn(eq(SUBJECT), any())).thenReturn(Result.ok(user));
+        when(signIns.signIn(SUBJECT)).thenReturn(Result.ok(user));
         return user;
     }
 
@@ -70,17 +77,25 @@ class MeControllerTest {
     @Test
     void deletesTheAccountOfTheCallerAndAnswersNoContent() throws Exception {
         User user = signedIn(UserStatus.ACTIVE);
-        when(deletions.delete(user.id())).thenReturn(Result.ok(null));
+        when(deletions.delete(user)).thenReturn(Result.ok(SignInRecordState.REMOVED));
 
         deleteMe().andExpect(status().isNoContent()).andExpect(content().string(""));
 
-        verify(deletions).delete(user.id());
+        verify(deletions).delete(user);
+    }
+
+    @Test
+    void answersAcceptedWhileTheSignInRecordStillWaits() throws Exception {
+        User user = signedIn(UserStatus.ACTIVE);
+        when(deletions.delete(user)).thenReturn(Result.ok(SignInRecordState.PENDING));
+
+        deleteMe().andExpect(status().isAccepted()).andExpect(content().string(""));
     }
 
     @Test
     void answersUnauthorizedWhenTheAccountIsAlreadyGone() throws Exception {
         User user = signedIn(UserStatus.ACTIVE);
-        when(deletions.delete(user.id())).thenReturn(Result.err(new DeletionError.UnknownUser()));
+        when(deletions.delete(user)).thenReturn(Result.err(new DeletionError.UnknownUser()));
 
         deleteMe().andExpect(status().isUnauthorized());
     }
@@ -95,10 +110,12 @@ class MeControllerTest {
     }
 
     @Test
-    void refusesASignInFromBeforeTheDeletion() throws Exception {
-        when(signIns.signIn(eq(SUBJECT), any())).thenReturn(Result.err(new SignInError.SignedInBeforeDeletion()));
+    void refusesTheSignInOfADeletedAccount() throws Exception {
+        when(signIns.signIn(SUBJECT)).thenReturn(Result.err(new SignInError.DeletedSubject()));
 
-        deleteMe().andExpect(status().isUnauthorized());
+        deleteMe()
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail").value("this sign-in belongs to a deleted account"));
 
         verifyNoInteractions(deletions);
     }
@@ -108,5 +125,12 @@ class MeControllerTest {
         mvc.perform(delete("/me").with(csrf())).andExpect(status().isUnauthorized());
 
         verifyNoInteractions(deletions);
+    }
+
+    @Test
+    void thePageSettingsDoNotHoldTheSecretKey() throws Exception {
+        mvc.perform(get("/page-config"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString(secretKey))));
     }
 }

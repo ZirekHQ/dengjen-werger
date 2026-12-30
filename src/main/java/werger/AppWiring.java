@@ -26,12 +26,16 @@ import werger.adapters.db.DbConfig;
 import werger.adapters.db.InviteRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.PronunciationFixRepo;
+import werger.adapters.db.SignInRemovalRepo;
 import werger.adapters.db.UserRepo;
 import werger.adapters.db.WorkItemRepo;
 import werger.adapters.dengjen.DengjenGrpcSynthesizer;
 import werger.adapters.github.GitHubAppToken;
 import werger.adapters.github.GitHubClient;
 import werger.adapters.github.GitHubPackTarget;
+import werger.adapters.supabase.SupabaseAdmin;
+import werger.http.SupabaseAuth;
+import werger.ports.SignInRecords;
 import werger.ports.SpeechSynthesizer;
 import werger.service.AccountDeletionService;
 import werger.service.AccountGuard;
@@ -41,6 +45,7 @@ import werger.service.PackEntryService;
 import werger.service.PackPublisher;
 import werger.service.PackPublishing;
 import werger.service.PronunciationFixService;
+import werger.service.SignInRemoval;
 import werger.service.SignInService;
 
 /** The one place that picks concrete adapters for the services the HTTP layer calls. */
@@ -145,6 +150,7 @@ public class AppWiring {
      * @param transactions transactions over the pool
      * @param entries the pack entry repository
      * @param packPublishing hears each language the person has pack entries in
+     * @param signInRemoval deletes the sign-in record
      * @return the service
      */
     @Bean
@@ -153,8 +159,49 @@ public class AppWiring {
             WorkItemRepo workItems,
             TransactionTemplate transactions,
             PackEntryRepo entries,
-            Consumer<String> packPublishing) {
-        return new AccountDeletionService(users, workItems, transactions, entries, packPublishing);
+            Consumer<String> packPublishing,
+            SignInRemoval signInRemoval) {
+        return new AccountDeletionService(
+                users, workItems, transactions, entries, packPublishing, signInRemoval::remove);
+    }
+
+    /**
+     * The sign-in records at Supabase Auth.
+     *
+     * @param projectUrl the Supabase project URL
+     * @param secretKey the project's secret key, which bypasses row level security
+     * @return the client, with timeouts short enough to wait for within a request
+     */
+    @Bean
+    SignInRecords signInRecords(
+            @Value("${werger.auth.supabase-url}") String projectUrl,
+            @Value("${werger.auth.supabase-secret-key}") String secretKey) {
+        RestClient.Builder http =
+                HttpTimeouts.apply(RestClient.builder(), Duration.ofSeconds(2), Duration.ofSeconds(3));
+        return new SupabaseAdmin(http, SupabaseAuth.projectUrl(projectUrl), secretKey);
+    }
+
+    /**
+     * Deleting sign-in records, again and again until each is gone.
+     *
+     * @param records the provider's records
+     * @param jdbc JDBC access
+     * @return the service, closed by Spring on shutdown
+     */
+    @Bean
+    SignInRemoval signInRemoval(SignInRecords records, JdbcTemplate jdbc) {
+        return new SignInRemoval(records, new SignInRemovalRepo(jdbc));
+    }
+
+    /**
+     * Tries on start every record still waiting, because a shutdown drops the retries.
+     *
+     * @param signInRemoval deletes sign-in records
+     * @return the runner, which does not wait for the deletions
+     */
+    @Bean
+    ApplicationRunner signInRemovalCatchUp(SignInRemoval signInRemoval) {
+        return _ -> signInRemoval.catchUp();
     }
 
     /**

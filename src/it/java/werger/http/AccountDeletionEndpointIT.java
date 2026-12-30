@@ -2,13 +2,14 @@ package werger.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,21 +25,26 @@ import org.springframework.web.client.RestClient;
 import werger.WergerApplication;
 import werger.adapters.db.ItFixture;
 import werger.adapters.db.PackEntryRepo;
+import werger.adapters.db.SignInRemovalRepo;
 import werger.domain.PackEntry;
 import werger.domain.SoundClass;
+import werger.ports.Result;
+import werger.ports.SignInRecordError;
+import werger.ports.SignInRecords;
 
-/** Deletes an account through the running application. Only the check of the token's signature is replaced. */
+/**
+ * Deletes an account through the running application. The check of the token's signature and the sign-in provider are
+ * replaced.
+ */
 class AccountDeletionEndpointIT {
-    /** Reads the token value as the subject, signed in an hour ago. */
+    /** Reads the token value as the subject. */
     static class UnsignedTokens {
         @Bean
         @Primary
         JwtDecoder unsignedDecoder() {
-            Instant signedIn = Instant.now().minus(1, ChronoUnit.HOURS);
             return value -> Jwt.withTokenValue(value)
                     .header("alg", "none")
                     .subject(value)
-                    .issuedAt(signedIn)
                     .build();
         }
     }
@@ -61,6 +67,24 @@ class AccountDeletionEndpointIT {
         }
     }
 
+    /** Stands in for the sign-in provider, so that no test reaches Supabase. */
+    static class Provider implements SignInRecords {
+        private volatile boolean down;
+
+        @Override
+        public Result<SignInRecordError, Void> delete(String subject) {
+            return down ? Result.err(new SignInRecordError.Unavailable("down")) : Result.ok(null);
+        }
+    }
+
+    static class FakeProvider {
+        @Bean
+        @Primary
+        Provider provider() {
+            return new Provider();
+        }
+    }
+
     private ItFixture db;
     private ConfigurableApplicationContext app;
     private RestClient http;
@@ -68,11 +92,19 @@ class AccountDeletionEndpointIT {
     @BeforeEach
     void start() {
         db = ItFixture.open("account-deletion-endpoint-it");
+        startApp();
+    }
+
+    private void startApp() {
         app = SpringApplication.run(
-                new Class<?>[] {WergerApplication.class, UnsignedTokens.class, RecordedPublishing.class}, new String[] {
+                new Class<?>[] {
+                    WergerApplication.class, UnsignedTokens.class, RecordedPublishing.class, FakeProvider.class
+                },
+                new String[] {
                     "--server.port=0",
-                    "--werger.auth.supabase-url=https://it.invalid",
-                    "--werger.auth.supabase-publishable-key=it"
+                    "--werger.auth.supabase-url=https://it-project.supabase.co",
+                    "--werger.auth.supabase-publishable-key=it",
+                    "--werger.auth.supabase-secret-key=it"
                 });
         http = RestClient.create("http://localhost:" + app.getEnvironment().getProperty("local.server.port"));
     }
@@ -105,8 +137,20 @@ class AccountDeletionEndpointIT {
         return db.jdbc().queryForObject("select status::text from users where id = ?", String.class, user);
     }
 
+    private boolean waiting(String subject) {
+        return new SignInRemovalRepo(db.jdbc()).subjects().contains(subject);
+    }
+
+    private static boolean soon(BooleanSupplier condition) throws InterruptedException {
+        Instant deadline = Instant.now().plus(Duration.ofSeconds(10));
+        while (!condition.getAsBoolean() && Instant.now().isBefore(deadline)) {
+            Thread.sleep(50);
+        }
+        return condition.getAsBoolean();
+    }
+
     @Test
-    void deletingPurgesOnlyTheCallerAndRefusesTheOldSignInAfterwards() {
+    void deletingPurgesOnlyTheCallerAndRefusesTheSubjectAfterwards() {
         String subject = db.newSubject();
         UUID caller = signUp(subject);
         UUID bystander = signUp(db.newSubject());
@@ -116,9 +160,25 @@ class AccountDeletionEndpointIT {
         assertThat(statusOf(caller)).isEqualTo("deleted");
         assertThat(db.jdbc().queryForObject("select auth_provider_ref from users where id = ?", String.class, caller))
                 .isNull();
+        assertThat(waiting(subject)).isFalse();
         assertThat(statusOf(bystander)).isEqualTo("active");
         assertThat(status(HttpMethod.GET, subject)).isEqualTo(401);
         assertThat(status(HttpMethod.DELETE, subject)).isEqualTo(401);
+    }
+
+    @Test
+    void aRecordTheProviderKeepsIsRemovedAfterARestart() throws InterruptedException {
+        String subject = db.newSubject();
+        signUp(subject);
+        app.getBean(Provider.class).down = true;
+
+        assertThat(status(HttpMethod.DELETE, subject)).isEqualTo(202);
+        assertThat(waiting(subject)).isTrue();
+        assertThat(status(HttpMethod.GET, subject)).isEqualTo(401);
+        app.close();
+        startApp();
+
+        assertThat(soon(() -> !waiting(subject))).isTrue();
     }
 
     @Test

@@ -89,7 +89,7 @@ class AccountDeletionRaceIT {
         accounts = new AccountGuard(new UserRepo(db.jdbc()), db.transactions());
         packs = new PackEntryService(entries, accounts, CLOCK);
         deletions = new AccountDeletionService(
-                new UserRepo(db.jdbc()), workItems, db.transactions(), entries, changed -> {});
+                new UserRepo(db.jdbc()), workItems, db.transactions(), entries, changed -> {}, subject -> true);
         language = db.newLanguage();
     }
 
@@ -107,7 +107,7 @@ class AccountDeletionRaceIT {
         Attempt attempt = attempt(family, user);
         Map<String, Object> before = history(user);
 
-        Result<?, ?> result = whileHeld(() -> deletions.delete(user.id()), attempt.save());
+        Result<?, ?> result = whileHeld(() -> deletions.delete(user), attempt.save());
 
         assertThat(result).isEqualTo(Result.err(attempt.refusal()));
         assertThat(history(user)).isEqualTo(before);
@@ -120,11 +120,10 @@ class AccountDeletionRaceIT {
         User user = volunteer();
         Attempt attempt = attempt(family, user);
 
-        Result<DeletionError, Void> deleted = whileHeld(
-                () -> assertThat(call(attempt.save())).isInstanceOf(Result.Ok.class),
-                () -> deletions.delete(user.id()));
+        Result<DeletionError, SignInRecordState> deleted = whileHeld(
+                () -> assertThat(call(attempt.save())).isInstanceOf(Result.Ok.class), () -> deletions.delete(user));
 
-        assertThat(deleted).isEqualTo(Result.ok(null));
+        assertThat(deleted).isEqualTo(Result.ok(SignInRecordState.REMOVED));
         assertNothingLeftOf(user);
     }
 
@@ -147,16 +146,16 @@ class AccountDeletionRaceIT {
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             var review = executor.submit(() -> reviews(slow)
                     .review(submission, reviewer.id(), Role.CONTRIBUTOR, ReviewVerdict.APPROVED, Optional.empty()));
-            Future<Result<DeletionError, Void>> deletion;
+            Future<Result<DeletionError, SignInRecordState>> deletion;
             try {
                 int reviewing = paying.get(10, TimeUnit.SECONDS);
-                deletion = executor.submit(() -> deletions.delete(author.id()));
+                deletion = executor.submit(() -> deletions.delete(author));
                 awaitBlockedBy(reviewing, deletion);
             } finally {
                 mayPay.complete(null);
             }
             assertThat(review.get(10, TimeUnit.SECONDS)).isInstanceOf(Result.Ok.class);
-            assertThat(deletion.get(10, TimeUnit.SECONDS)).isEqualTo(Result.ok(null));
+            assertThat(deletion.get(10, TimeUnit.SECONDS)).isEqualTo(Result.ok(SignInRecordState.REMOVED));
         }
         assertThat(db.statusOf(submission.workItem())).isEqualTo("awaiting_countersign");
         assertThat(count("select count(*) from points_ledger where user_id = ?", author.id()))
@@ -171,7 +170,7 @@ class AccountDeletionRaceIT {
         Submission submission = db.pendingSubmission(author.id(), NOW);
 
         var result = whileHeld(
-                () -> deletions.delete(author.id()),
+                () -> deletions.delete(author),
                 () -> reviews(new PointsRepo(db.jdbc()))
                         .review(submission, reviewer.id(), Role.CONTRIBUTOR, verdict, Optional.empty()));
 

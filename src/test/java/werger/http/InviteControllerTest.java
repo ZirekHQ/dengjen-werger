@@ -1,7 +1,5 @@
 package werger.http;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -57,7 +55,7 @@ class InviteControllerTest {
 
     @BeforeEach
     void signIn() {
-        when(signIns.signIn(eq(SUBJECT), any())).thenReturn(Result.ok(ACTIVE));
+        when(signIns.signIn(SUBJECT)).thenReturn(Result.ok(ACTIVE));
     }
 
     private static MockHttpServletRequestBuilder signedIn(String path) {

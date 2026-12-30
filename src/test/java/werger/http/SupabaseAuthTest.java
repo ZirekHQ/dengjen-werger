@@ -23,10 +23,8 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -153,31 +151,6 @@ class SupabaseAuthTest {
         Jwt decoded = SupabaseAuth.decoder(issuer).decode(sign(key, issuer, "authenticated"));
 
         assertThat(decoded.getSubject()).isEqualTo("user-1");
-    }
-
-    @Test
-    void theDecoderInventsNoIssueTimeForATokenWithoutOne() throws Exception {
-        ECKey key = new ECKeyGenerator(Curve.P_256).keyID("k1").generate();
-        String issuer = serveKeys(new JWKSet(key.toPublicJWK()));
-
-        Jwt decoded = SupabaseAuth.decoder(issuer).decode(sign(key, issuer, "authenticated"));
-
-        assertThat(decoded.getIssuedAt()).isNull();
-    }
-
-    @Test
-    void theDecoderReadsTheSignInTimeOfARefreshedToken() throws Exception {
-        ECKey key = new ECKeyGenerator(Curve.P_256).keyID("k1").generate();
-        String issuer = serveKeys(new JWKSet(key.toPublicJWK()));
-        Instant signedInAt = Instant.now().minusSeconds(7200).truncatedTo(ChronoUnit.SECONDS);
-        JWTClaimsSet claims = claims(issuer, "authenticated")
-                .issueTime(new Date())
-                .claim("amr", List.of(Map.of("method", "otp", "timestamp", signedInAt.getEpochSecond())))
-                .build();
-
-        Jwt decoded = SupabaseAuth.decoder(issuer).decode(sign(key, claims));
-
-        assertThat(SignInTime.of(decoded)).contains(signedInAt);
     }
 
     @Test
