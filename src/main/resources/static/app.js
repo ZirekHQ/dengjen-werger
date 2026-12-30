@@ -182,16 +182,20 @@ async function api(path, init = {}) {
 
 // Returns only when another tab has saved a different session, which the refusal says nothing about.
 async function dropRefusedSession(response, token) {
-  const { detail } = await problemBody(response);
-  const current = saved()?.accessToken;
-  if (current && current !== token) {
+  // A clone, so that the caller can still read the reason when the session stays.
+  const { detail } = await problemBody(response.clone());
+  const savedToken = saved()?.accessToken;
+  if (savedToken && savedToken !== token) {
     return;
   }
+  // The visible sign-in form means this tab has already said why.
+  const told = !$("sign-in").hidden;
   showSignIn();
-  // Without a session the volunteer has already been told why.
-  if (current) {
+  if (savedToken) {
     localStorage.removeItem(STORE);
     say(`Werger no longer accepts your sign-in${detail ? `: ${detail}` : ". Sign in again"}.`);
+  } else if (!told) {
+    say("You are signed out. Sign in again.");
   }
   throw new SignedOut();
 }
@@ -625,7 +629,20 @@ $("delete-start").addEventListener("click", () => {
   $("delete-cancel").focus();
 });
 
+let deleting = false;
+
+// aria-disabled rather than disabled, which would drop the focus.
+function setDeleting(busy) {
+  deleting = busy;
+  for (const id of ["delete-yes", "delete-cancel"]) {
+    $(id).setAttribute("aria-disabled", String(busy));
+  }
+}
+
 $("delete-cancel").addEventListener("click", () => {
+  if (deleting) {
+    return;
+  }
   askToDelete(false);
   $("delete-start").focus();
 });
@@ -636,7 +653,9 @@ async function requestDeletion() {
     return { done: true };
   }
   const why = await problem(response);
-  return response.status >= 400 && response.status < 500 ? { rejected: why } : { unclear: why };
+  // A 401 that gets here refused a replaced session, so the account may already be gone.
+  const refused = response.status >= 400 && response.status < 500 && response.status !== 401;
+  return refused ? { rejected: why } : { unclear: why };
 }
 
 async function deleteAccount() {
@@ -654,10 +673,24 @@ async function deleteAccount() {
     say(`${unsure}: ${answer.unclear}.${check}`);
   } else {
     sayUnsaved(answer.error, "Your account was not deleted", unsure, check);
+    if (answer.error instanceof SignedOut) {
+      $("email").focus();
+    }
   }
 }
 
-$("delete-yes").addEventListener("click", () => deleteAccount());
+$("delete-yes").addEventListener("click", async () => {
+  if (deleting) {
+    return;
+  }
+  setDeleting(true);
+  say("Deleting your account.");
+  try {
+    await deleteAccount();
+  } finally {
+    setDeleting(false);
+  }
+});
 async function fetchConfig() {
   const response = await fetch("/page-config");
   if (!response.ok) {

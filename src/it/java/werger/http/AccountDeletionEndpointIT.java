@@ -5,8 +5,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +23,9 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.web.client.RestClient;
 import werger.WergerApplication;
 import werger.adapters.db.ItFixture;
+import werger.adapters.db.PackEntryRepo;
+import werger.domain.PackEntry;
+import werger.domain.SoundClass;
 
 /** Deletes an account through the running application. Only the check of the token's signature is replaced. */
 class AccountDeletionEndpointIT {
@@ -37,6 +43,24 @@ class AccountDeletionEndpointIT {
         }
     }
 
+    /** Stands in for pack publishing and keeps the languages it is asked to publish. */
+    static class Published implements Consumer<String> {
+        private final List<String> languages = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void accept(String language) {
+            languages.add(language);
+        }
+    }
+
+    static class RecordedPublishing {
+        @Bean
+        @Primary
+        Published published() {
+            return new Published();
+        }
+    }
+
     private ItFixture db;
     private ConfigurableApplicationContext app;
     private RestClient http;
@@ -44,11 +68,12 @@ class AccountDeletionEndpointIT {
     @BeforeEach
     void start() {
         db = ItFixture.open("account-deletion-endpoint-it");
-        app = SpringApplication.run(new Class<?>[] {WergerApplication.class, UnsignedTokens.class}, new String[] {
-            "--server.port=0",
-            "--werger.auth.supabase-url=https://it.invalid",
-            "--werger.auth.supabase-publishable-key=it"
-        });
+        app = SpringApplication.run(
+                new Class<?>[] {WergerApplication.class, UnsignedTokens.class, RecordedPublishing.class}, new String[] {
+                    "--server.port=0",
+                    "--werger.auth.supabase-url=https://it.invalid",
+                    "--werger.auth.supabase-publishable-key=it"
+                });
         http = RestClient.create("http://localhost:" + app.getEnvironment().getProperty("local.server.port"));
     }
 
@@ -94,6 +119,27 @@ class AccountDeletionEndpointIT {
         assertThat(statusOf(bystander)).isEqualTo("active");
         assertThat(status(HttpMethod.GET, subject)).isEqualTo(401);
         assertThat(status(HttpMethod.DELETE, subject)).isEqualTo(401);
+    }
+
+    @Test
+    void deletingAsksForANewPackOfEachLanguageWithTheCallersEntries() {
+        String subject = db.newSubject();
+        UUID caller = signUp(subject);
+        String language = db.newLanguage();
+        PackEntry sound = new PackEntry.Sound(
+                UUID.randomUUID(),
+                language,
+                caller,
+                Instant.now(),
+                Optional.empty(),
+                "a",
+                SoundClass.values()[0],
+                "av");
+        assertThat(new PackEntryRepo(db.jdbc()).insertIfFree(sound)).isTrue();
+
+        assertThat(status(HttpMethod.DELETE, subject)).isEqualTo(204);
+
+        assertThat(app.getBean(Published.class).languages).containsExactly(language);
     }
 
     @Test
