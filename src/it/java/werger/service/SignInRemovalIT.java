@@ -2,6 +2,8 @@ package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -88,9 +90,15 @@ class SignInRemovalIT {
     @Test
     void aRestartedServerRemovesTheWaitingRecord() throws InterruptedException {
         delete(FAILS);
+        Map<String, Boolean> waitingWhenAsked = new ConcurrentHashMap<>();
+        SignInRecords records = asked -> {
+            waitingWhenAsked.put(asked, pending.subjects().contains(asked));
+            return Result.ok(null);
+        };
 
-        removal(REMOVES).catchUp().join();
+        removal(records).catchUp().join();
 
+        assertThat(waitingWhenAsked).containsEntry(subject, true);
         assertThat(pending.subjects()).doesNotContain(subject);
     }
 

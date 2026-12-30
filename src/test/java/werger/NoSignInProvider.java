@@ -6,10 +6,7 @@ import werger.ports.Result;
 import werger.ports.SignInRecordError;
 import werger.ports.SignInRecords;
 
-/**
- * Keeps every unit-test context away from Supabase: the catch-up at start reads whatever database {@code DB_*} names. It
- * answers unavailable, so that a waiting row stays in that database.
- */
+/** Keeps every unit-test context away from Supabase. */
 @Component
 @Primary
 class NoSignInProvider implements SignInRecords {
