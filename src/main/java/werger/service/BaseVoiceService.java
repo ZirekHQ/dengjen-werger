@@ -119,15 +119,19 @@ public class BaseVoiceService {
     }
 
     private Result<BaseVoiceError, Speech> speak(BaseVoice voice, List<String> phonemes) {
-        Optional<String> unknown = phonemes.stream()
-                .filter(symbol -> !symbol.equals(WORD_BREAK) && !voice.accepts(symbol))
-                .findFirst();
-        if (unknown.isPresent()) {
-            return Result.err(new BaseVoiceError.UnknownPhoneme(PackFile.quoted(unknown.get())));
+        List<Optional<String>> forms =
+                phonemes.stream().map(symbol -> form(voice, symbol)).toList();
+        int unread = forms.indexOf(Optional.<String>empty());
+        if (unread >= 0) {
+            return Result.err(new BaseVoiceError.UnknownPhoneme(PackFile.quoted(phonemes.get(unread))));
         }
         return synthesizer
-                .speak(voice.key(), phonemes)
+                .speak(voice.key(), forms.stream().map(Optional::orElseThrow).toList())
                 .fold(error -> Result.err(new BaseVoiceError.Speechless(error)), Result::ok);
+    }
+
+    private static Optional<String> form(BaseVoice voice, String symbol) {
+        return symbol.equals(WORD_BREAK) ? Optional.of(symbol) : voice.formOf(symbol);
     }
 
     private static Optional<BaseVoice> find(List<BaseVoice> voices, String key) {
@@ -135,7 +139,8 @@ public class BaseVoiceService {
     }
 
     private static int shared(Set<String> sounds, BaseVoice voice) {
-        return (int) sounds.stream().filter(voice::accepts).count();
+        return (int)
+                sounds.stream().filter(sound -> voice.formOf(sound).isPresent()).count();
     }
 
     private static Set<String> sounds(List<EntryView> views) {

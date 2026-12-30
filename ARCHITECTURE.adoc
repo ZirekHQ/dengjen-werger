@@ -308,11 +308,13 @@ because the file names none.
  entry, and a change of the stored voice asks for a publish run, so that an
  open pull request names the new voice. `POST /languages/{code}/speech` takes
  phonemes and returns WAV audio in
- the stored voice. A voice accepts a symbol that its sound set holds, or whose
- every code point the set holds, as the engine reads phonemes by the longest
- key; the ranking uses the same rule. Any other symbol is refused with 422,
- never dropped. Werger does not change the Unicode form of a posted phoneme.
- The server holds no sound table and the engine gets no text.
+ the stored voice. A voice reads a symbol as given when its sound set holds it,
+ or holds every code point of it. Otherwise each character of the NFC form is
+ sent as the canonically equal symbol of the set, or else as its decomposed
+ characters, so `ĩ` reaches a voice that has `i` and U+0303. That form counts
+ only if the engine, which reads phonemes by the longest key, gets the same
+ symbols from it. The ranking uses the same rule. Any other symbol is refused
+ with 422 and named as posted, never dropped. The server holds no sound table and the engine gets no text.
  `DengjenBaseVoices` loads each installed voice once to read its sound set and
  keeps the descriptor. A voice that fails to load is logged and left out of the
  list, which fails only when nothing can be listed. No transaction is open

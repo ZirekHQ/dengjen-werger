@@ -336,12 +336,57 @@ class BaseVoiceServiceTest {
         assertThat(spoken).isEmpty();
     }
 
-    @Test
-    void theUnicodeFormOfASymbolIsKept() {
-        var voice = new BaseVoice("v", "kmr", Set.of("i", "\u0303"));
+    private static BaseVoice voiceOf(String... soundSet) {
+        return new BaseVoice("v", "kmr", Set.of(soundSet));
+    }
 
-        assertThat(voice.accepts("i\u0303")).isTrue();
-        assertThat(voice.accepts("\u0129")).isFalse();
+    @Test
+    void aSymbolTheVoiceHasAsGivenIsKept() {
+        assertThat(voiceOf("\u0129", "i", "\u0303").formOf("\u0129")).contains("\u0129");
+        assertThat(voiceOf("\u0129", "i", "\u0303").formOf("i\u0303")).contains("i\u0303");
+    }
+
+    @Test
+    void anAccentedLetterIsReadInTheFormTheVoiceHas() {
+        assertThat(voiceOf("\u0129").formOf("i\u0303")).contains("\u0129");
+        assertThat(voiceOf("i", "\u0303").formOf("\u0129")).contains("i\u0303");
+        assertThat(voiceOf("i\u0303", "ː").formOf("\u0129ː")).contains("i\u0303ː");
+    }
+
+    @Test
+    void aVoiceWithOnlyTheBaseLetterDoesNotReadTheAccentedOne() {
+        assertThat(voiceOf("i").formOf("\u0129")).isEmpty();
+    }
+
+    @Test
+    void aFormThatTheLongestMatchReadsAsOtherSymbolsIsRefused() {
+        assertThat(voiceOf("a", "i", "\u0303", "ai").formOf("a\u0129")).isEmpty();
+    }
+
+    @Test
+    void speechSendsTheFormTheVoiceReads() {
+        entries.stored = Optional.of("fa-voice");
+        single = _ -> Result.ok(Optional.of(voiceOf("i", "\u0303")));
+
+        assertThat(service.speak("zxx", List.of("\u0129", " ", "i"))).isEqualTo(Result.ok(SPEECH));
+        assertThat(spoken).containsExactly("v [i\u0303,  , i]");
+    }
+
+    @Test
+    void aRefusedLetterIsNamedAsTheCallerSentIt() {
+        entries.stored = Optional.of("fa-voice");
+        single = _ -> Result.ok(Optional.of(voiceOf("i")));
+
+        assertThat(service.speak("zxx", List.of("\u0129")))
+                .isEqualTo(Result.err(new BaseVoiceError.UnknownPhoneme("\"\u0129\"")));
+        assertThat(spoken).isEmpty();
+    }
+
+    @Test
+    void anAccentedLetterTheVoiceHasInPartsCountsAsShared() {
+        var ranked = BaseVoiceService.ranked(Set.of("\u0129"), List.of(voiceOf("i", "\u0303")));
+
+        assertThat(ranked.getFirst().shared()).isEqualTo(1);
     }
 
     @Test
