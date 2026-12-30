@@ -112,16 +112,20 @@ class DengjenBaseVoicesTest {
         return new DengjenBaseVoices(channel, " /voices ", Duration.ofSeconds(5));
     }
 
-    /** Returns once another caller waits for a lock of this one, or has started a load of its own. */
-    private void awaitSecondCaller() {
+    /**
+     * Returns true once a second caller blocks on the monitor that the loading thread holds, or starts its own load.
+     * Returns false when neither happens within two seconds, which is shorter than the client deadline.
+     */
+    private boolean secondCallerArrives() {
         long loader = Thread.currentThread().threadId();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
         while (loaded.size() < 2 && !blocksAThread(loader)) {
             if (System.nanoTime() > deadline) {
-                throw new IllegalStateException("the second caller never reached the load");
+                return false;
             }
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
         }
+        return true;
     }
 
     private static boolean blocksAThread(long owner) {
@@ -159,20 +163,26 @@ class DengjenBaseVoicesTest {
     void twoThreadsThatAskAtOnceLoadEachVoiceOnce() throws IOException {
         DengjenBaseVoices voices = engine();
         AtomicBoolean firstLoad = new AtomicBoolean(true);
+        var arrived = new CompletableFuture<Boolean>();
         whileLoading = () -> {
             if (firstLoad.getAndSet(false)) {
-                awaitSecondCaller();
+                arrived.complete(secondCallerArrives());
             }
         };
+        // Not closed: close() waits without a bound, and a deadlocked caller ignores interrupts.
+        var threads =
+                Executors.newFixedThreadPool(2, Thread.ofPlatform().daemon().factory());
 
-        try (var threads = Executors.newFixedThreadPool(2)) {
-            var first = CompletableFuture.supplyAsync(voices::voices, threads);
-            var second = CompletableFuture.supplyAsync(voices::voices, threads);
+        var first = CompletableFuture.supplyAsync(voices::voices, threads);
+        var second = CompletableFuture.supplyAsync(voices::voices, threads);
+        threads.shutdown();
 
-            assertBothVoices(first);
-            assertBothVoices(second);
-        }
-
+        assertThat(arrived)
+                .succeedsWithin(Duration.ofSeconds(10))
+                .as("the second caller reached the load")
+                .isEqualTo(true);
+        assertBothVoices(first);
+        assertBothVoices(second);
         assertThat(loaded).containsExactlyInAnyOrder(path("fa-voice"), path("ar-voice"));
     }
 

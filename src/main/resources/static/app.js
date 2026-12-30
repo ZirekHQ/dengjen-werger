@@ -566,6 +566,7 @@ async function confirmRule(id, text, item, button) {
     say(`Confirmed: ${text}.`);
     dropRule(item, button);
   } else if (ruleButtons.includes(button)) {
+    // An unlisted rule is already confirmed, so a late failure must not replace that message.
     sayUnconfirmed(answer);
   }
 }
