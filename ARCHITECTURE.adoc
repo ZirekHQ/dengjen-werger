@@ -115,7 +115,10 @@ it's enforced by convention and PR review only.
  would close the open pull request, and a change that reached the default
  branch after the read survives the merge. Edits pushed to that branch by hand
  do not survive the next change. Nothing calls the publisher yet; the jobs
- endpoint (task 18) will.
+ endpoint (task 18) will. Saving a fix refuses an email address in its note or
+ phonemes, and reviewing one refuses an address in the comment. Each answers 422
+ `email-address`, names the field and stores nothing. The written word and a
+ respelling allow no `@`.
 * *Volunteer pack entries are never edited in place* (#164, #165). A
  `PackEntry` is a Sound or a Spelling of one language, stored in `pack_entries`
  (`V11`). The database allows one live entry per language, kind and key (the

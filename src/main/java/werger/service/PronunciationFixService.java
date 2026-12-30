@@ -66,6 +66,9 @@ public class PronunciationFixService {
         if (fix.submitter().equals(reviewer)) {
             return Result.err(new ReviewError.OwnSubmission());
         }
+        if (comment.filter(Emails::in).isPresent()) {
+            return Result.err(new ReviewError.EmailAddress("comment"));
+        }
         PronunciationFixReview review =
                 new PronunciationFixReview(fix.id(), reviewer, verdict, comment, clock.instant());
         return accounts.save(reviewer, new ReviewError.AccountDeleted(), () -> decide(review));

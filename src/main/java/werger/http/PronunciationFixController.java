@@ -91,7 +91,8 @@ public class PronunciationFixController {
      * @param user the signed-in reviewer
      * @param id the fix
      * @param verdict the decision
-     * @return 204, 404 for an unknown fix, 403 for one's own, 409 if another reviewer decided first
+     * @return 204, 404 for an unknown fix, 403 for one's own, 409 if another reviewer decided first, 422 for an email
+     *     address in the comment
      */
     @PostMapping("/pronunciation-fixes/{id}/review")
     public ResponseEntity<Object> review(User user, @PathVariable UUID id, @RequestBody Verdict verdict) {
@@ -125,7 +126,7 @@ public class PronunciationFixController {
      * The response for a review the service refused.
      *
      * @param error why
-     * @return 403 for one's own suggestion, 409 if already decided
+     * @return 403 for one's own suggestion, 409 if already decided, 422 for an email address in the comment
      */
     private static ResponseEntity<Object> refused(ReviewError error) {
         return switch (error) {
@@ -135,8 +136,14 @@ public class PronunciationFixController {
             case ReviewError.AlreadyDecided _ ->
                 ResponseEntity.status(HttpStatus.CONFLICT)
                         .body(new Problem("already-decided", "another reviewer decided this suggestion first"));
+            case ReviewError.EmailAddress(String field) ->
+                ResponseEntity.unprocessableContent().body(emailAddress(field));
             case ReviewError.AccountDeleted _ -> throw SignedInUser.accountDeleted();
         };
+    }
+
+    private static Problem emailAddress(String field) {
+        return new Problem("email-address", "the " + field + " must not hold an email address");
     }
 
     /**
@@ -158,6 +165,7 @@ public class PronunciationFixController {
                 new Problem("forbidden-characters", "remove these characters: " + characters);
             case LexiconRowError.TooLong(LexiconRowError.Column column, int limit) ->
                 new Problem("too-long", "the " + label(column) + " can have at most " + limit + " characters");
+            case LexiconRowError.EmailAddress(LexiconRowError.Column column) -> emailAddress(label(column));
             case LexiconRowError.AccountDeleted _ -> throw SignedInUser.accountDeleted();
         };
     }

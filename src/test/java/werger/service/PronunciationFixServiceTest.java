@@ -113,6 +113,29 @@ class PronunciationFixServiceTest {
     }
 
     @Test
+    void aSuggestionWithAnEmailAddressInTheNoteIsNotStored() {
+        assertThat(service.submit("kmr", "AB", "ab", Optional.of("ask a@example.com"), SUBMITTER))
+                .isEqualTo(Result.err(new LexiconRowError.EmailAddress(LexiconRowError.Column.NOTE)));
+        assertThat(fixes.inserted).isEmpty();
+    }
+
+    @Test
+    void aSuggestionWithAnEmailAddressInThePhonemesIsNotStored() {
+        assertThat(service.submit("kmr", "AB", "/ab a@example.com/", Optional.empty(), SUBMITTER))
+                .isEqualTo(Result.err(new LexiconRowError.EmailAddress(LexiconRowError.Column.SAY)));
+        assertThat(fixes.inserted).isEmpty();
+    }
+
+    @Test
+    void aReviewWithAnEmailAddressInTheCommentRecordsNoVerdict() {
+        var result = service.review(FIX, REVIEWER, ReviewVerdict.REJECTED, Optional.of("write to a@example.com"));
+
+        assertThat(result).isEqualTo(Result.err(new ReviewError.EmailAddress("comment")));
+        assertThat(fixes.decided).isEmpty();
+        assertThat(fixes.reviews).isEmpty();
+    }
+
+    @Test
     void nextForReviewNeverServesTheReviewersOwnSuggestion() {
         fixes.insert(FIX);
 
