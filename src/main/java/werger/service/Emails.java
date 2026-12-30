@@ -15,7 +15,7 @@ final class Emails {
         return ADDRESS.matcher(text).find();
     }
 
-    static String mask(String text) {
+    static String masked(String text) {
         return ADDRESS.matcher(text).replaceAll(MASK);
     }
 }

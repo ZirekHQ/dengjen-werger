@@ -129,12 +129,20 @@ public class InviteService {
         try {
             URI uri = new URI(trimmed);
             if (isSiteAddress(uri)) {
-                return trimmed.replaceFirst("/+$", "");
+                return withoutTrailingSlashes(trimmed);
             }
         } catch (URISyntaxException _) {
             throw new IllegalArgumentException(BAD_BASE_URL);
         }
         throw new IllegalArgumentException(BAD_BASE_URL);
+    }
+
+    private static String withoutTrailingSlashes(String url) {
+        int end = url.length();
+        while (end > 0 && url.charAt(end - 1) == '/') {
+            end--;
+        }
+        return url.substring(0, end);
     }
 
     private static boolean isSiteAddress(URI uri) {

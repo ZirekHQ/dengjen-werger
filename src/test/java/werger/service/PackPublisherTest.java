@@ -127,16 +127,6 @@ class PackPublisherTest {
         return entry;
     }
 
-    private PackEntry superseded(PackEntry entry, PackEntryStatus from, boolean landed) {
-        entries.rows.add(new PackRow(
-                entry,
-                new ReviewState(PackEntryStatus.SUPERSEDED, Optional.empty(), 1, landed),
-                Optional.empty(),
-                Optional.empty(),
-                Optional.of(from)));
-        return entry;
-    }
-
     /** Two landed entries, and a file that holds them unless the test has given one. */
     private void base() {
         row(BASE_SOUND, PackEntryStatus.LANDED, true);

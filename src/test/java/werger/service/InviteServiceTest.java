@@ -52,7 +52,9 @@ class InviteServiceTest {
         }
 
         @Override
-        public void lockSpeaker(String language, UUID user) {}
+        public void lockSpeaker(String language, UUID user) {
+            // These tests run on one thread, so nothing competes for the lock.
+        }
 
         @Override
         public int openLinks(String language, UUID inviter, Instant now) {
@@ -150,7 +152,8 @@ class InviteServiceTest {
 
     @Test
     void a_slash_at_the_end_of_the_base_url_changes_nothing() {
-        for (String base : List.of("https://example.org/werger", "https://example.org/werger/")) {
+        for (String base :
+                List.of("https://example.org/werger", "https://example.org/werger/", "https://example.org/werger//")) {
             assertThat(link(service(NOW, base).invite(SPEAKER, "kmr")).toString())
                     .startsWith("https://example.org/werger/?invite=");
         }

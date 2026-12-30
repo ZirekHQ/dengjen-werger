@@ -90,12 +90,14 @@ record PackInventory(List<String> vowels, List<String> consonants) {
 
     private OptionalInt split(String text, Set<String> all) {
         int count = 0;
-        for (int at = 0; at < text.length(); count++) {
+        int at = 0;
+        while (at < text.length()) {
             int next = after(text, at, all);
             if (next == at) {
                 return OptionalInt.empty();
             }
             at = next;
+            count++;
         }
         return OptionalInt.of(count);
     }

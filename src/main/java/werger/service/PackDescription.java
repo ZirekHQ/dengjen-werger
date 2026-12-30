@@ -80,9 +80,9 @@ final class PackDescription {
 
     private static String line(PackEntry entry) {
         return switch (entry) {
-            case PackEntry.Sound sound -> "sound " + sound.symbol() + " (" + Emails.mask(sound.exampleWord()) + ")";
+            case PackEntry.Sound sound -> "sound " + sound.symbol() + " (" + Emails.masked(sound.exampleWord()) + ")";
             case PackEntry.Spelling spelling ->
-                "spelling " + spelling.letters() + " (" + Emails.mask(spelling.exampleWritten()) + ")";
+                "spelling " + spelling.letters() + " (" + Emails.masked(spelling.exampleWritten()) + ")";
         };
     }
 

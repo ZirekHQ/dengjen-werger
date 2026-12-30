@@ -141,14 +141,14 @@ public class PackPublisher {
         Set<UUID> submitters = rows.stream().map(row -> row.entry().submitter()).collect(Collectors.toSet());
         return entries.contributors(language).stream()
                 .filter(person -> submitters.contains(person.user()))
-                .map(person -> new Contributor(person.user(), Emails.mask(person.sources()), masked(person.credit())))
+                .map(person -> new Contributor(person.user(), Emails.masked(person.sources()), masked(person.credit())))
                 .toList();
     }
 
     private static Credit masked(Credit credit) {
         return switch (credit) {
-            case Credit.Named(String name) -> new Credit.Named(Emails.mask(name));
-            case Credit.Alias(String alias) -> new Credit.Alias(Emails.mask(alias));
+            case Credit.Named(String name) -> new Credit.Named(Emails.masked(name));
+            case Credit.Alias(String alias) -> new Credit.Alias(Emails.masked(alias));
             case Credit.None none -> none;
         };
     }

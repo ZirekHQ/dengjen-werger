@@ -16,7 +16,7 @@ final class PackSource {
     // eDeng's audit refuses a source that starts with "replace", and any file that holds PLACEHOLDER.
     private static final Pattern BEFORE_FIRST_WORD = Pattern.compile("^[^\\p{IsAlphabetic}\\p{N}]+");
     private static final Pattern PLACEHOLDER_START =
-            Pattern.compile("^(REPLACE|(?i:replace)(?![\\p{IsAlphabetic}\\p{N}]))");
+            Pattern.compile("REPLACE|(?i:replace)(?![\\p{IsAlphabetic}\\p{N}])");
     static final String PLACEHOLDER = "REPLACE:";
 
     private PackSource() {}
@@ -42,7 +42,7 @@ final class PackSource {
     private static boolean namesASource(String part) {
         String unmasked = part.replace(Emails.MASK, "");
         String words = BEFORE_FIRST_WORD.matcher(unmasked).replaceFirst("");
-        return !words.isEmpty() && !PLACEHOLDER_START.matcher(words).find() && !part.contains(PLACEHOLDER);
+        return !words.isEmpty() && !PLACEHOLDER_START.matcher(words).lookingAt() && !part.contains(PLACEHOLDER);
     }
 
     /** The text of a TOML basic or literal string. */
