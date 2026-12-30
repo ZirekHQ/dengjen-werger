@@ -444,9 +444,12 @@ class PackPublisherIT {
     }
 
     private boolean aSessionWaitsOnAnAdvisoryLock() {
-        Integer waiting = fixture.jdbc()
-                .queryForObject(
-                        "select count(*) from pg_locks where locktype = 'advisory' and not granted", Integer.class);
+        Integer waiting = fixture.jdbc().queryForObject("""
+                        select count(*) from pg_locks
+                        where locktype = 'advisory' and not granted
+                          and database = (select oid from pg_database where datname = current_database())
+                          and classid = hashtext(?)::oid and objid = hashtext(?)::oid and objsubid = 2
+                        """, Integer.class, ItFixture.packLockNamespace(), language);
         return waiting != null && waiting > 0;
     }
 
@@ -736,6 +739,36 @@ class PackPublisherIT {
         assertThat(state(entry).landed()).isTrue();
     }
 
+    @Test
+    void an_approval_of_an_entry_that_is_unlanded_meanwhile_is_a_conflict() {
+        PackEntry entry = approvedVowel("a");
+        assertThat(settle(row(entry))).isTrue();
+        assertThat(entries.move(entry.id(), state(entry), state(entry).reopened()))
+                .isTrue();
+        UUID reviewer = fixture.newUser();
+        entries.addSpeaker(language, reviewer);
+
+        assertThat(changingAfterRead(() -> unland(entry))
+                        .review(
+                                account(reviewer, Role.CONTRIBUTOR),
+                                entry.id(),
+                                ReviewVerdict.APPROVED,
+                                Optional.empty()))
+                .isEqualTo(Result.err(new EntryError.Conflict()));
+
+        assertThat(state(entry).status()).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+        assertThat(state(entry).landed()).isFalse();
+    }
+
+    /** Settles as a run does that finds a file naming no entry of the language. */
+    private void unland(PackEntry entry) {
+        PackRow read = row(entry);
+        fixture.transactions()
+                .executeWithoutResult(
+                        status -> PackSettlement.changes(List.of(read), entries.lockRows(language), named -> false)
+                                .forEach(entries::store));
+    }
+
     private PackEntry reopenedVowel(String symbol) {
         PackEntry entry = approvedVowel(symbol);
         assertThat(entries.move(entry.id(), state(entry), state(entry).reopened()))
@@ -745,11 +778,15 @@ class PackPublisherIT {
 
     /** A service that decides on a state read just before a run settles {@code entry} as landed. */
     private PackEntryService landingAfterRead(PackEntry entry) {
+        return changingAfterRead(() -> assertThat(settle(row(entry))).isTrue());
+    }
+
+    private PackEntryService changingAfterRead(Runnable change) {
         PackEntryRepo repo = new PackEntryRepo(fixture.jdbc()) {
             @Override
             public Optional<ReviewState> reviewState(UUID id) {
                 Optional<ReviewState> read = super.reviewState(id);
-                assertThat(settle(row(entry))).isTrue();
+                change.run();
                 return read;
             }
         };
