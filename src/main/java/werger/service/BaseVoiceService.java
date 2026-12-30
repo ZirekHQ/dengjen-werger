@@ -34,7 +34,10 @@ public class BaseVoiceService {
      */
     public record Ranked(BaseVoice voice, int shared, int total) {}
 
-    /** A ranked voice; {@code selected} marks the one the page starts with. */
+    /**
+     * A ranked voice; {@code selected} marks the stored one, or the first when none is stored. No voice is marked when
+     * the stored one is not listed.
+     */
     public record Choice(Ranked ranked, boolean selected) {}
 
     public BaseVoiceService(
@@ -103,7 +106,6 @@ public class BaseVoiceService {
     private List<Choice> choices(String language, List<BaseVoice> voices) {
         List<Ranked> ranked = ranked(sounds(entries.list(language)), voices);
         Optional<String> selected = entries.baseVoice(language)
-                .filter(key -> find(voices, key).isPresent())
                 .or(() -> ranked.stream().findFirst().map(first -> first.voice().key()));
         return ranked.stream()
                 .map(r -> new Choice(r, selected.equals(Optional.of(r.voice().key()))))

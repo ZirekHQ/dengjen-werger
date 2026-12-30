@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  DOWN, FRESH, ME, NO_SENTENCES, SUPABASE, UNREAD, expired, load, newer, page, session,
+  DOWN, FRESH, ME, NO_SENTENCES, SUPABASE, UNREAD, expired, held, load, newer, page, session, tick,
 } from "./page.mjs";
 
 const signedIn = { "/me": ME, "/listening/sentences": NO_SENTENCES };
@@ -100,6 +100,25 @@ for (const [name, answer, why] of [
     assert.equal(p.element("sentence").textContent, "av");
     assert.equal(p.status(), "Sentences loaded.");
     assert.equal(p.focused(), p.element("sentence"));
+  });
+}
+
+for (const [name, focused, expected] of [
+  ["stays on a field the person moved to", "written", "written"],
+  ["leaves the retry control for the sentence", "retry", "sentence"],
+]) {
+  test(`after a retry that works, focus ${name}`, async () => {
+    const p = await load({ "/me": ME, "/listening/sentences": "offline" });
+    const answer = held();
+    p.routes["/listening/sentences"] = answer.route;
+    const pressed = p.press("retry");
+    // The page asks for the token before it asks for the sentences.
+    await tick();
+    p.element(focused).focus();
+    answer.release([200, [{ index: 1, text: "av" }]]);
+    await pressed;
+    assert.equal(p.status(), "Sentences loaded.");
+    assert.equal(p.focused(), p.element(expected));
   });
 }
 

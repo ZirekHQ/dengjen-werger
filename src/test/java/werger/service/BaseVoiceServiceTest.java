@@ -220,12 +220,12 @@ class BaseVoiceServiceTest {
     }
 
     @Test
-    void aStoredVoiceThatIsGoneLeavesTheFirstSelected() {
+    void aStoredVoiceThatIsNotListedLeavesNoneSelected() {
         entries.stored = Optional.of("removed");
 
         assertThat(ok(service.choices("zxx")))
                 .extracting(BaseVoiceService.Choice::selected)
-                .containsExactly(true, false, false);
+                .containsExactly(false, false, false);
     }
 
     @Test

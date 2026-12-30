@@ -292,7 +292,9 @@ because the file names none.
 * *A language without a voice is heard in a base voice* (#168). `GET
  /languages/{code}/base-voices` lists the installed voices that name a sound
  set, ordered by how many of the language's sounds each shares, then by key; the
- stored voice, or else the first, is marked selected. The language's sounds are
+ stored voice is marked selected, or the first voice when none is stored. A
+ stored voice that is not listed leaves no voice selected, so that sending the
+ selection back cannot replace it. The language's sounds are
  those of its live sound and spelling entries. `PUT
  /languages/{code}/base-voice` stores the choice under the rules for adding an
  entry, and a change of the stored voice asks for a publish run, so that an

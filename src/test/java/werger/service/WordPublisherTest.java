@@ -428,13 +428,12 @@ class WordPublisherTest {
                 .contains(
                         "Licence: CC0-1.0",
                         "Credits:\n@octocat",
-                        "Sources:\nmy grandmother",
                         "One speaker only:\nsound e (example of e)",
                         "Letter rules to check against the hand-written rules:\nkk -> ka (ka /ka/)",
                         "Sounds to check against the hand-written rules:\nvowel e (example of e)",
                         "eDeng's check stops when a word is also in `words.tsv`");
         assertThat(body.indexOf("\n```\n")).isLessThan(body.indexOf("@octocat"));
-        assertThat(body).endsWith("\n```\n");
+        assertThat(body).endsWith("\nSources:\nmy grandmother\n```\n");
     }
 
     @Test

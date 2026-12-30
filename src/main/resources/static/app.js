@@ -402,11 +402,19 @@ async function loadSentences() {
 $("retry").addEventListener("click", async () => {
   say("");
   if (await loadSentences()) {
-    $("sentence").setAttribute("tabindex", "-1");
-    $("sentence").focus();
+    focusIfNotMoved($("retry"), $("sentence"));
     say("Sentences loaded.");
   }
 });
+
+// A browser gives the focus to body when the focused control is hidden.
+function focusIfNotMoved(from, to) {
+  const focused = document.activeElement;
+  if (!focused || focused === document.body || focused === from) {
+    to.setAttribute("tabindex", "-1");
+    to.focus();
+  }
+}
 
 function showSentence() {
   $("words").hidden = true;
