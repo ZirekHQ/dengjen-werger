@@ -281,6 +281,10 @@ async function fetchAccount() {
   if (response.status === 403) {
     return { message: "This account is suspended." };
   }
+  // api() returns a 401 only when another tab has replaced the refused session.
+  if (response.status === 401) {
+    return { message: "Your sign-in changed in another tab. Reload the page." };
+  }
   if (!response.ok) {
     return { message: `Sign-in check failed: ${await problem(response)}.`, offerSignIn: true };
   }
@@ -649,8 +653,8 @@ $("delete-cancel").addEventListener("click", () => {
 
 async function requestDeletion() {
   const response = await api("/me", { method: "DELETE" });
-  if (response.status === 204) {
-    return { done: true };
+  if (response.status === 204 || response.status === 202) {
+    return { done: true, waiting: response.status === 202 };
   }
   const why = await problem(response);
   // A 401 that gets here refused a replaced session, so the account may already be gone.
@@ -663,9 +667,14 @@ async function deleteAccount() {
   const unsure = "It is not clear if your account was deleted";
   const check = " Reload the page to check.";
   if (answer.done) {
-    localStorage.removeItem(STORE);
+    // Another tab may have signed in another account while the request ran.
+    if (saved()?.account === account) {
+      localStorage.removeItem(STORE);
+    }
     showSignIn();
-    say("Your account is deleted.");
+    say(answer.waiting
+      ? "Your account is deleted. Your sign-in email is not removed yet. Werger keeps trying."
+      : "Your account and your sign-in email are deleted.");
     $("email").focus();
   } else if (answer.rejected) {
     say(`Your account was not deleted: ${answer.rejected}.`);
