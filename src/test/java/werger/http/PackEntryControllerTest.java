@@ -441,6 +441,17 @@ class PackEntryControllerTest {
     }
 
     @Test
+    void anOverrideOfARejectedEntrySaysWhy() throws Exception {
+        when(service.override(ACTIVE, SOUND.id())).thenReturn(Result.err(new EntryError.RejectedBySpeaker()));
+
+        mvc.perform(signedIn(post(ENTRY + "/override"), ""))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("rejected-by-speaker"))
+                .andExpect(jsonPath("$.detail")
+                        .value("a speaker rejected this entry; a maintainer can save a corrected one"));
+    }
+
+    @Test
     void reviewingThroughAnotherLanguageIsNotFound() throws Exception {
         String elsewhere = "/languages/abc/entries/" + SOUND.id();
         for (var request : List.of(

@@ -150,8 +150,10 @@ it's enforced by convention and PR review only.
  reviewed the entry. The status changes only while the entry still has the status, mark
  and round the request read, in the transaction that stores the review. A
  reopened entry that is in the pack stays `landed = true`: approving it lands
- it again, overriding it lands it with the mark, and a second rejection makes
- it `rejected` until the pack drops it.
+ it again, and a second rejection makes it `rejected` until the pack drops it.
+ While the latest verdict on an entry is a rejection, `override` changes
+ nothing and answers 409 `rejected-by-speaker`: a second speaker approves the
+ entry, or a maintainer saves a corrected one in its place.
 * *Volunteer pack entries reach eDeng through one pull request per language*
  (`PackPublisher` against the `PackTarget` port, #169). A verdict, override,
  change or withdrawal asks `PackPublishing` for a run after it has committed.

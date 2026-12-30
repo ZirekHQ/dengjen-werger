@@ -45,6 +45,7 @@ class PackEntryReviewTest {
         final List<String> reviews = new ArrayList<>();
         final List<String> comments = new ArrayList<>();
         final List<UUID> restored = new ArrayList<>();
+        final Map<UUID, ReviewVerdict> latest = new LinkedHashMap<>();
         final Map<UUID, UUID> standIns = new LinkedHashMap<>();
         final Map<UUID, PackEntryStatus> supersededFrom = new LinkedHashMap<>();
         Optional<UUID> holder = Optional.empty();
@@ -76,8 +77,14 @@ class PackEntryReviewTest {
                 reviews.add(id + " round " + round);
                 reviews.add(id + " by " + reviewer);
                 comment.ifPresent(comments::add);
+                latest.put(id, verdict);
             }
             return !taken;
+        }
+
+        @Override
+        public boolean lastVerdictRejects(UUID id) {
+            return latest.get(id) == ReviewVerdict.REJECTED;
         }
 
         @Override
@@ -281,11 +288,13 @@ class PackEntryReviewTest {
     }
 
     @Test
-    void overriding_a_reopened_landed_entry_lands_it_with_the_mark() {
-        UUID id = reopenedLanded();
+    void a_maintainer_does_not_confirm_alone_a_rejected_entry() {
+        UUID id = entry(PackEntryStatus.PENDING_REVIEW, false);
+        service.override(MAINTAINER, id);
+        reject(SECOND, id);
 
-        assertThat(service.override(MAINTAINER, id)).isEqualTo(Result.ok(PackEntryStatus.LANDED));
-        assertThat(repo.states.get(id)).isEqualTo(state(PackEntryStatus.LANDED, Optional.of(MAINTAINER.id()), 2, true));
+        assertThat(service.override(MAINTAINER, id)).isEqualTo(Result.err(new EntryError.RejectedBySpeaker()));
+        assertThat(repo.states.get(id)).isEqualTo(unmarked(PackEntryStatus.PENDING_REVIEW, 2, false));
     }
 
     @Test

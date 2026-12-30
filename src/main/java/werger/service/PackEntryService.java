@@ -182,7 +182,8 @@ public class PackEntryService {
 
     /**
      * Lets a maintainer confirm a waiting entry without a second speaker, which marks it. An entry already in the pack
-     * becomes {@code LANDED}, any other {@code ONE_SPEAKER}.
+     * becomes {@code LANDED}, any other {@code ONE_SPEAKER}. While the latest verdict on the entry is a rejection, the
+     * answer is {@link EntryError.RejectedBySpeaker}.
      */
     public Result<EntryError, PackEntryStatus> override(User maintainer, UUID id) {
         if (maintainer.role() != Role.MAINTAINER) {
@@ -197,7 +198,11 @@ public class PackEntryService {
                 language.get(), atomically(maintainer.id(), () -> confirmAlone(id, read.get(), maintainer.id())));
     }
 
+    // A rejection that commits after this check also changes the status or the round, so move() refuses.
     private Result<EntryError, PackEntryStatus> confirmAlone(UUID id, ReviewState from, UUID maintainer) {
+        if (entries.lastVerdictRejects(id)) {
+            return Result.err(new EntryError.RejectedBySpeaker());
+        }
         PackEntryStatus confirmed = from.landed() ? PackEntryStatus.LANDED : PackEntryStatus.ONE_SPEAKER;
         ReviewState to = new ReviewState(confirmed, Optional.of(maintainer), from.round(), from.landed());
         return from.status() == PackEntryStatus.PENDING_REVIEW && entries.move(id, from, to)

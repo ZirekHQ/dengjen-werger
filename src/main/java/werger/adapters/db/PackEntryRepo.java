@@ -171,7 +171,15 @@ public class PackEntryRepo {
                         """, id, round, reviewer, sqlName(verdict), comment.orElse(null)) == 1;
     }
 
-    /** True only while the entry still stands at {@code from}, so a concurrent change is never overwritten. */
+    /** True when the verdict of the newest reviewed round of the entry is a rejection. */
+    public boolean lastVerdictRejects(UUID id) {
+        return jdbc.queryForList("""
+                        select verdict = 'rejected' from pack_entry_reviews
+                        where entry_id = ? order by review_round desc limit 1
+                        """, Boolean.class, id).contains(true);
+    }
+
+    /** True only while the entry still stands at {@code from},so a concurrent change is never overwritten. */
     public boolean move(UUID id, ReviewState from, ReviewState to) {
         return jdbc.update(
                         """

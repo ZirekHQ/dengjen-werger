@@ -41,4 +41,7 @@ public sealed interface EntryError {
     record OwnEntry() implements EntryError {}
 
     record TermsMissing() implements EntryError {}
+
+    /** A speaker rejected the entry, and nobody has judged it since, so one maintainer alone cannot confirm it. */
+    record RejectedBySpeaker() implements EntryError {}
 }

@@ -397,6 +397,11 @@ public class PackEntryController {
                         HttpStatus.CONFLICT,
                         "key-taken",
                         "entry " + holder + " holds the key of the landed entry this one changes");
+            case EntryError.RejectedBySpeaker _ ->
+                problem(
+                        HttpStatus.CONFLICT,
+                        "rejected-by-speaker",
+                        "a speaker rejected this entry; a maintainer can save a corrected one");
             case EntryError.OwnEntry _ -> problem(HttpStatus.FORBIDDEN, "own-entry", "nobody reviews their own entry");
             case EntryError.NotMaintainer _ ->
                 problem(HttpStatus.FORBIDDEN, "not-a-maintainer", "only a maintainer may do this");
