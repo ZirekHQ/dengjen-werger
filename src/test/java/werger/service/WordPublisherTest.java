@@ -1,6 +1,7 @@
 package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 import static werger.service.PackEntries.spelling;
 import static werger.service.PackEntries.vowel;
 
@@ -13,6 +14,7 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Contributor;
 import werger.domain.Credit;
@@ -114,7 +116,7 @@ class WordPublisherTest {
     private final StubEntries entries = new StubEntries();
     private final StubTarget target = new StubTarget();
     private final PackPublisher publisher =
-            new PackPublisher(entries, new NoHandRules(), target, NoTransactions.template(), new StubLock());
+            new PackPublisher(entries, mock(HandRuleRepo.class), target, NoTransactions.template(), new StubLock());
     private int minute;
 
     private PackEntry.Spelling word(String letters, String written, String... sounds) {

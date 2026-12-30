@@ -17,7 +17,8 @@ record DengjenCalls(Channel channel, Duration deadline) {
     }
 
     List<DengjenProto.Installed> installed() {
-        return ClientCalls.blockingUnaryCall(channel, DengjenProto.LIST_INSTALLED, options(), new DengjenProto.Empty());
+        return ClientCalls.blockingUnaryCall(
+                channel, DengjenProto.LIST_INSTALLED, options(), DengjenProto.Empty.INSTANCE);
     }
 
     /** Synthesizes with {@code voice}'s format and joins the streamed chunks. */

@@ -26,7 +26,7 @@ record WordRules(PackInventory inventory, Optional<String> alphabet, Map<Integer
     static Optional<WordRules> of(String manifest) {
         try {
             return rules(new TomlMapper().readTree(manifest));
-        } catch (JacksonException e) {
+        } catch (JacksonException _) {
             return Optional.empty();
         }
     }
@@ -129,9 +129,12 @@ record WordRules(PackInventory inventory, Optional<String> alphabet, Map<Integer
         boolean kept = c == '\''
                 || alphabet.map(letters -> letters.indexOf(c) >= 0)
                         .orElseGet(() -> Character.isAlphabetic(c) || isMark(c));
-        int base = Normalizer.normalize(own, Normalizer.Form.NFD).codePointAt(0);
-        String fallback = kept ? own : base >= 'a' && base <= 'z' ? Character.toString(base) : "";
-        return folds.getOrDefault(c, fallback);
+        return folds.getOrDefault(c, kept ? own : asciiBase(own));
+    }
+
+    private static String asciiBase(String text) {
+        int base = Normalizer.normalize(text, Normalizer.Form.NFD).codePointAt(0);
+        return base >= 'a' && base <= 'z' ? Character.toString(base) : "";
     }
 
     // One code point at a time, as the loader does: lowercasing a whole text treats a final sigma differently.

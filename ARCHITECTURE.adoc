@@ -67,6 +67,7 @@ src/main/java/werger/
 │              SupabaseAuth sends a Content Security Policy under which the page's requests go only to
 │              this server and to the Supabase project address
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
+├── PublishingWiring                 — the part of the composition root that publishes packs to eDeng
 └── WergerApplication                — Spring Boot entrypoint
 ----
 

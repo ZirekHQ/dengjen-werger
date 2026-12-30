@@ -45,7 +45,7 @@ final class DengjenProto {
             MethodDescriptor.<Empty, List<Installed>>newBuilder()
                     .setType(MethodDescriptor.MethodType.UNARY)
                     .setFullMethodName("dengjen_grpc.DengjenGrpc/ListInstalledVoices")
-                    .setRequestMarshaller(marshaller((_, _) -> {}, _ -> new Empty()))
+                    .setRequestMarshaller(marshaller((_, _) -> {}, _ -> Empty.INSTANCE))
                     .setResponseMarshaller(marshaller(DengjenProto::encodeInstalled, DengjenProto::decodeInstalled))
                     .build();
 
@@ -87,7 +87,9 @@ final class DengjenProto {
     }
 
     /** {@code google.protobuf.Empty}, or the engine's own empty message: no fields. */
-    record Empty() {}
+    enum Empty {
+        INSTANCE
+    }
 
     /**
      * An {@code InstalledVoiceInfo}: the key a voice is installed under, not the key {@code LoadVoice} returns.

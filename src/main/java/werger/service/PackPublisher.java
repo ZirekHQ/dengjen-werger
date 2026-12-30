@@ -79,12 +79,12 @@ public class PackPublisher {
         }
         Predicate<PackEntry> holds =
                 entry -> existing.map(pack -> pack.holds(entry)).orElse(false);
-        settle(language, () -> PackSettlement.changes(rows, entries.lockRows(language), holds));
+        settle(() -> PackSettlement.changes(rows, entries.lockRows(language), holds));
         handRules.clear(language);
         return proposeChanges(language, snapshot, existing, held);
     }
 
-    private void settle(String language, Supplier<List<PackRow>> changes) {
+    private void settle(Supplier<List<PackRow>> changes) {
         transactions.executeWithoutResult(status -> changes.get().forEach(entries::store));
     }
 
@@ -111,7 +111,7 @@ public class PackPublisher {
             return nothingToPropose(language, new PackPublication.Foreign(words.path()), held);
         }
         PackSettlement.Holding holding = WordFile.holding(file.orElseThrow(), rules.orElseThrow());
-        settle(language, () -> PackSettlement.changes(rows, entries.lockRows(language), holding));
+        settle(() -> PackSettlement.changes(rows, entries.lockRows(language), holding));
         return proposeWords(language, words, rules.orElseThrow(), held);
     }
 

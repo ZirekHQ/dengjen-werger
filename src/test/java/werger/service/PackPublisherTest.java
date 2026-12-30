@@ -1,6 +1,7 @@
 package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 import static werger.service.PackEntries.sound;
 import static werger.service.PackEntries.spelling;
 import static werger.service.PackEntries.vowel;
@@ -14,6 +15,7 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Contributor;
 import werger.domain.Credit;
@@ -117,7 +119,7 @@ class PackPublisherTest {
     private final StubTarget target = new StubTarget();
     private final StubLock lock = new StubLock();
     private final PackPublisher publisher =
-            new PackPublisher(entries, new NoHandRules(), target, NoTransactions.template(), lock);
+            new PackPublisher(entries, mock(HandRuleRepo.class), target, NoTransactions.template(), lock);
 
     private PackEntry row(PackEntry entry, PackEntryStatus status, boolean landed) {
         return row(entry, status, landed, 1, Optional.empty());
@@ -173,7 +175,8 @@ class PackPublisherTest {
                     Optional.empty(),
                     Optional.empty()));
         }
-        new PackPublisher(held, new NoHandRules(), written, NoTransactions.template(), new StubLock()).publish("zxx");
+        new PackPublisher(held, mock(HandRuleRepo.class), written, NoTransactions.template(), new StubLock())
+                .publish("zxx");
         return written.proposed.getFirst();
     }
 
@@ -210,7 +213,7 @@ class PackPublisherTest {
         base();
         approved(a);
 
-        new PackPublisher(entries, new NoHandRules(), target, NoTransactions.recording(entries.events), lock)
+        new PackPublisher(entries, mock(HandRuleRepo.class), target, NoTransactions.recording(entries.events), lock)
                 .publish("zxx");
 
         assertThat(entries.events).containsExactly("begin", "lock", "store", "commit");
