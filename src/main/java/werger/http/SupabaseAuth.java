@@ -36,8 +36,8 @@ public class SupabaseAuth {
 
     /**
      * Every route needs a valid token except the health check, which the platform probes without one, and the page
-     * itself, which a visitor loads before signing in. Every answer carries a Content Security Policy that lets the
-     * page reach this server and the project's Supabase only.
+     * itself, which a visitor loads before signing in. Every answer to a request that Spring's firewall accepts carries
+     * a Content Security Policy that lets the page reach this server and the project's Supabase only.
      *
      * @param http the security builder Spring passes in
      * @param projectUrl the Supabase project URL
