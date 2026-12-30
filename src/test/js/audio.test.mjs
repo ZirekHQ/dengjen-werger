@@ -31,6 +31,32 @@ for (const [move, act, message] of [
   }
 }
 
+const SENTENCE_AUDIO = "/listening/sentences/1/audio";
+
+for (const [move, button, route, result, message] of [
+  ["the next suggestion", "next", NEXT, SECOND, "Suggestion for nan."],
+  ["a review", "approve", REVIEW, [204, ""], "Thank you, your review is saved."],
+]) {
+  for (const [name, control, path] of [["sentence", "play", SENTENCE_AUDIO], ["typed preview", "hear-say", PREVIEW]]) {
+    test(`plays the ${name} audio that arrives after ${move}`, async () => {
+      const p = await reviewing();
+      p.element("say").value = "x";
+      const slow = held();
+      p.routes[path] = slow.route;
+      // "hear-say" returns no promise to wait for.
+      const playing = p.press(control);
+      await tick();
+      p.routes[route] = result;
+      await p.press(button);
+      slow.release([200, ""]);
+      await playing;
+      await tick();
+      assert.equal(p.element("player").src, "blob:x");
+      assert.equal(p.status(), message);
+    });
+  }
+}
+
 test("drops a failure that arrives after a newer play request", async () => {
   const p = await reviewing();
   const slow = held();

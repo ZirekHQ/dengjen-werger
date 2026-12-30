@@ -461,7 +461,8 @@ $("play").addEventListener("click", async () => {
   const playing = current;
   say("Loading the sentence.");
   const path = `/listening/sentences/${sentences[playing].index}/audio`;
-  if (await play(path, {}, () => current !== playing)) {
+  // A message that arrived while the audio loaded stays.
+  if (await play(path, {}, () => current !== playing) && $("status").textContent === "Loading the sentence.") {
     say("");
   }
 });
@@ -494,9 +495,9 @@ $("wrong").addEventListener("click", () => {
   buttons.querySelector("button")?.focus();
 });
 
-async function preview(text) {
+async function preview(text, isStale) {
   say("");
-  await play("/listening/preview", { method: "POST", body: JSON.stringify({ text }) });
+  await play("/listening/preview", { method: "POST", body: JSON.stringify({ text }) }, isStale);
 }
 
 $("hear-say").addEventListener("click", () => {
@@ -508,7 +509,13 @@ $("hear-say").addEventListener("click", () => {
   preview(text);
 });
 
-$("hear-fix").addEventListener("click", () => preview(fix.say));
+// Counts the times the suggestion under review was left, which makes its audio stale.
+let suggestionsLeft = 0;
+
+$("hear-fix").addEventListener("click", () => {
+  const leftBefore = suggestionsLeft;
+  return preview(fix.say, () => suggestionsLeft !== leftBefore);
+});
 
 $("email-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -720,8 +727,7 @@ function showSuggestion(suggestion) {
 
 // isStale says whether a newer request replaced this one, so a late answer never changes the page.
 async function nextSuggestion(isStale) {
-  // Audio still loading belongs to the suggestion that goes away.
-  playRequests += 1;
+  suggestionsLeft += 1;
   $("fix").hidden = true;
   const answer = await fetchSuggestion().catch(unanswered);
   if (isStale()) {
@@ -772,7 +778,7 @@ function sayNoDecision({ unclear, error }, word) {
 }
 
 async function decide(verdict) {
-  playRequests += 1;
+  suggestionsLeft += 1;
   const asked = fix;
   const review = { verdict, comment: $("comment").value || null };
   const answer = await post(`/pronunciation-fixes/${asked.id}/review`, review, 204).catch(unanswered);
