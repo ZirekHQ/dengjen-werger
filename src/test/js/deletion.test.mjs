@@ -8,7 +8,7 @@ const SIGN_IN_AGAIN = "To make sure, sign in to the account you tried to delete 
 
 const deletions = (p) => p.calls.filter(([url, init]) => url === "/me" && init?.method === "DELETE").length;
 
-/** Presses "delete"; another tab saves the given session while the request is out. */
+/** Presses "delete-yes"; another tab saves the given session while the request is out. */
 async function deleteAccount(answer, savedMeanwhile) {
   const p = await ready();
   p.routes["/me"] = () => {
