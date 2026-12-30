@@ -315,6 +315,19 @@ class WordPublisherTest {
     }
 
     @Test
+    void a_pack_that_became_hand_written_keeps_the_word_whose_change_waits() {
+        PackEntry old = row(word("k", "ka", "k", "a"), PackEntryStatus.SUPERSEDED, true);
+        row(word("kk", "kka", "k", "a"), PackEntryStatus.PENDING_REVIEW, false, Optional.of(old.id()));
+
+        publish();
+        publish();
+
+        assertThat(target.proposed).containsExactly(HEADER + "ka\t/ka/\t\n", HEADER + "ka\t/ka/\t\n");
+        assertThat(stored(old).state().landed()).isTrue();
+        assertThat(entries.settled).isEmpty();
+    }
+
+    @Test
     void a_confirmed_change_of_the_word_replaces_the_landed_one() {
         PackEntry old = row(word("k", "ka", "k", "a"), PackEntryStatus.SUPERSEDED, true);
         row(word("k", "ke", "k", "e"), PackEntryStatus.APPROVED, false, Optional.of(old.id()));

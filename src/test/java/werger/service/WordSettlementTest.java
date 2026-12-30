@@ -126,6 +126,68 @@ class WordSettlementTest {
         assertThat(run(settled, fileOf(old))).isEqualTo(settled);
     }
 
+    private static List<PackRow> twoRuns(List<PackRow> rows, String file) {
+        return run(run(rows, file), file);
+    }
+
+    private static List<Optional<UUID>> replaces(List<PackRow> rows) {
+        return rows.stream().map(PackRow::replaces).toList();
+    }
+
+    @Test
+    void an_unlanded_entry_with_the_same_row_leaves_a_landed_entry_with_an_open_change() {
+        PackEntry.Spelling old = word("k", "ka", "k", "a");
+        PackRow replaced = row(old, PackEntryStatus.SUPERSEDED, true);
+        PackRow change = replacing(replaced, row(word("kk", "kka", "k", "a"), PackEntryStatus.PENDING_REVIEW, false));
+        PackRow other = row(respelled("a", old, "k", "a"), PackEntryStatus.APPROVED, false);
+        List<PackRow> rows = List.of(replaced, change, other);
+
+        List<PackRow> settled = twoRuns(rows, fileOf(old));
+
+        assertThat(settled).isEqualTo(rows);
+    }
+
+    @Test
+    void a_landed_entry_with_an_open_change_stays_while_the_file_lacks_its_row() {
+        PackRow replaced = row(word("k", "ka", "k", "a"), PackEntryStatus.SUPERSEDED, true);
+        PackRow change = replacing(replaced, row(word("kk", "kka", "k", "a"), PackEntryStatus.PENDING_REVIEW, false));
+        List<PackRow> rows = List.of(replaced, change);
+
+        assertThat(twoRuns(rows, fileOf())).isEqualTo(rows);
+    }
+
+    @Test
+    void a_confirmed_change_takes_the_entry_out_once_the_file_holds_it() {
+        PackEntry.Spelling old = word("k", "ka", "k", "a");
+        PackEntry.Spelling confirmed = word("kk", "kka", "k", "a");
+        PackRow replaced = row(old, PackEntryStatus.SUPERSEDED, true);
+        PackRow change = replacing(replaced, row(confirmed, PackEntryStatus.APPROVED, false));
+        PackRow other = row(respelled("a", old, "k", "a"), PackEntryStatus.APPROVED, false);
+        List<PackRow> rows = List.of(replaced, change, other);
+
+        List<PackRow> waiting = twoRuns(rows, fileOf(old));
+
+        assertThat(waiting).isEqualTo(rows);
+        assertThat(landed(twoRuns(waiting, fileOf(old, confirmed)))).containsExactly(false, true, true);
+    }
+
+    @Test
+    void two_landed_entries_with_one_row_and_open_changes_both_stay() {
+        PackEntry.Spelling old = word("k", "ka", "k", "a");
+        PackRow one = row(old, PackEntryStatus.SUPERSEDED, true);
+        PackRow two = row(respelled("a", old, "k", "a"), PackEntryStatus.SUPERSEDED, true);
+        List<PackRow> rows = List.of(
+                one,
+                two,
+                replacing(one, row(word("kk", "kka", "k", "a"), PackEntryStatus.PENDING_REVIEW, false)),
+                replacing(two, row(word("aa", "aka", "k", "a"), PackEntryStatus.PENDING_REVIEW, false)));
+
+        List<PackRow> settled = twoRuns(rows, fileOf(old));
+
+        assertThat(landed(settled)).containsExactly(true, true, false, false);
+        assertThat(replaces(settled)).isEqualTo(replaces(rows));
+    }
+
     @Test
     void a_landed_sound_is_no_longer_landed_and_stays_confirmed() {
         List<PackRow> rows = List.of(row(vowel("a"), PackEntryStatus.LANDED, true));

@@ -241,7 +241,9 @@ hand. From `language.toml` Werger reads the `inventory`, `fold` and
 `tokens.joiners` that eDeng's word list loader uses, and leaves out a row that
 loader would refuse, or one that holds an email address; the body lists the
 entries left out. Two words are one when the loader takes them for one, and then
-the reading submitted last counts. Werger does not read `words.tsv`: eDeng's
+the reading submitted last counts. A landed spelling whose change is open stays
+landed until the file holds a confirmed change, so that a rejection or a
+withdrawal can give it back. Werger does not read `words.tsv`: eDeng's
 check stops on a word that is in both files and names both. A sound is never
 `landed` through this file, and a change of a letter rule or sound alone makes no
 pull request, since the file stays the same. A new source makes none either,

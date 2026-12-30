@@ -53,7 +53,8 @@ final class WordFile {
     /**
      * How the entries are settled against a word file. Entries of one word share a key, so only one of them is landed
      * even where their rows are the same. A confirmed entry takes the row before the one that holds it, so a change
-     * whose row did not change still lands.
+     * whose row did not change still lands. A landed entry stays landed while its change is open, so that rejecting or
+     * withdrawing the change can give it back.
      */
     static PackSettlement.Holding holding(String file, WordRules rules) {
         Comparator<PackRow> confirmedThenLanded = Comparator.<PackRow, Boolean>comparing(
@@ -62,7 +63,8 @@ final class WordFile {
         return new PackSettlement.Holding(
                 entry -> entry instanceof PackEntry.Spelling spelling && names(file, spelling),
                 entry -> key(entry, rules),
-                confirmedThenLanded.thenComparing(PackSettlement.PREFERENCE));
+                confirmedThenLanded.thenComparing(PackSettlement.PREFERENCE),
+                entry -> entry instanceof PackEntry.Spelling);
     }
 
     static PackRows.Key key(PackEntry entry, WordRules rules) {

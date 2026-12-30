@@ -309,6 +309,119 @@ class PackPublisherIT {
         assertThat(target.content).contains(manifest);
     }
 
+    private static final String HAND_WRITTEN =
+            "# by hand\n[inventory]\nvowels = [\"a\", \"e\"]\nconsonants = [\"m\"]\n";
+
+    private PackEntry example(String letters, String written) {
+        return new PackEntry.Spelling(
+                UUID.randomUUID(),
+                language,
+                submitter,
+                Instant.now(),
+                Optional.empty(),
+                letters,
+                List.of("a"),
+                written,
+                List.of("a"));
+    }
+
+    private PackEntry saved(User by, PackEntry draft) {
+        return service.save(by, draft).fold(error -> null, entry -> entry);
+    }
+
+    /** A hand-written pack in which one entry has landed and a second, newer one gives the same row. */
+    private PackEntry landedWordSharingItsRow(User author) {
+        target.content = Optional.of(HAND_WRITTEN);
+        target.words = Optional.of(WordFile.HEADER + "om\t/m/\t\n");
+        PackEntry old = confirmed(saved(author, example("x", "ox")));
+        mergePack();
+        publish();
+        assertThat(state(old).landed()).isTrue();
+        confirmed(saved(author, example("y", "ox")));
+        return old;
+    }
+
+    private void twoRunsMerging() {
+        mergePack();
+        mergePack();
+    }
+
+    private void assertLanded(PackEntry entry) {
+        assertThat(state(entry).status()).isEqualTo(PackEntryStatus.LANDED);
+        assertThat(state(entry).landed()).isTrue();
+    }
+
+    @Test
+    void a_rejected_change_gives_back_the_entry_whose_row_another_entry_shares() {
+        User author = author();
+        PackEntry old = landedWordSharingItsRow(author);
+        PackEntry change = replaced(author, old, example("z", "oz"));
+        publish();
+        publish();
+        assertThat(row(change).replaces()).contains(old.id());
+
+        reject(change);
+
+        assertLanded(old);
+        twoRunsMerging();
+        assertLanded(old);
+    }
+
+    @Test
+    void a_withdrawn_change_gives_back_the_entry_whose_row_another_entry_shares() {
+        User author = author();
+        PackEntry old = landedWordSharingItsRow(author);
+        PackEntry change = replaced(author, old, example("z", "oz"));
+        publish();
+        publish();
+
+        assertThat(service.withdraw(author, change.id())).isInstanceOf(Result.Ok.class);
+
+        assertLanded(old);
+        twoRunsMerging();
+        assertLanded(old);
+    }
+
+    @Test
+    void a_confirmed_change_takes_over_from_the_entry_whose_row_another_entry_shares() {
+        User author = author();
+        PackEntry old = landedWordSharingItsRow(author);
+        PackEntry change = replaced(author, old, example("z", "oz"));
+        publish();
+        confirmed(change);
+
+        twoRunsMerging();
+
+        assertLanded(change);
+        assertThat(state(old).landed()).isFalse();
+        assertThat(target.words).contains(WordFile.HEADER + "om\t/m/\t\nox\t/a/\t\noz\t/a/\t\n");
+    }
+
+    @Test
+    void a_pack_made_hand_written_while_a_change_waits_gives_the_entry_back_when_it_is_rejected() {
+        User author = author();
+        confirmed(vowel("a"));
+        PackEntry old = confirmed(saved(author, example("x", "ox")));
+        mergePack();
+        publish();
+        assertThat(state(old).landed()).isTrue();
+        PackEntry change = replaced(author, old, example("z", "oz"));
+        assertThat(row(change).replaces()).contains(old.id());
+        target.content = Optional.of(HAND_WRITTEN);
+        target.words = Optional.of(WordFile.HEADER);
+        publish();
+        assertThat(state(old).landed()).isTrue();
+        publish();
+        assertThat(row(change).replaces()).contains(old.id());
+        assertThat(target.proposed.getLast()).contains("ox\t/a/\t\n");
+
+        reject(change);
+
+        assertLanded(old);
+        twoRunsMerging();
+        assertLanded(old);
+    }
+
     private Result<SourceError, PackPublication> publish() {
         return publisher.publish(language);
     }
