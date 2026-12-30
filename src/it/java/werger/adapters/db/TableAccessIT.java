@@ -17,12 +17,12 @@ import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 class TableAccessIT {
     private static final Path MIGRATION = Path.of("db/migrations/V13__row_level_security.sql");
 
-    // A plain view or a materialized view reads with its owner's rights, which skip row level security.
+    // A view reads with its owner's rights; a materialized view or a foreign table has no row level security.
     private static final String UNPROTECTED = """
             select relname from pg_class
             where relnamespace = 'public'::regnamespace
               and ((relkind in ('r', 'p') and not relrowsecurity)
-                or relkind = 'm'
+                or relkind in ('m', 'f')
                 or (relkind = 'v'
                   and not coalesce(reloptions && '{security_invoker=true,security_invoker=on}', false)))
             order by relname
@@ -88,6 +88,33 @@ class TableAccessIT {
             alter default privileges in schema public grant all on tables to anon, authenticated;
             alter default privileges in schema public grant all on sequences to anon, authenticated;
             alter default privileges in schema public grant all on functions to anon, authenticated;
+            grant execute on all functions in schema public to public;
+            alter default privileges grant execute on functions to public;
+            """;
+
+    // A Supabase project's owner is no superuser, unlike the role Compose connects as.
+    private static final String PLAIN_OWNER_OF_EVERYTHING = """
+            create role werger_it_owner nosuperuser nobypassrls nologin;
+            grant werger_it_owner to current_user;
+            grant usage, create on schema public to werger_it_owner;
+            do $$
+            declare owned text;
+            begin
+              for owned in select format('table %I', relname) from pg_class
+                  where relnamespace = 'public'::regnamespace and relkind in ('r', 'p')
+                union all select format('function %s', oid::regprocedure) from pg_proc
+                  where pronamespace = 'public'::regnamespace and proowner = current_user::regrole
+              loop
+                execute format('alter %s owner to werger_it_owner', owned);
+              end loop;
+            end $$;
+            set local role werger_it_owner;
+            """;
+
+    private static final String OWNER_MAY_EXECUTE_LATER_FUNCTION = """
+            select exists (select from pg_proc p, aclexplode(p.proacl) acl
+                where p.oid = 'later_function()'::regprocedure
+                  and acl.grantee = p.proowner and acl.privilege_type = 'EXECUTE')
             """;
 
     @FunctionalInterface
@@ -126,8 +153,55 @@ class TableAccessIT {
         rolledBack((connection, jdbc) -> {
             jdbc.execute("create table forgotten_table (id int)");
             jdbc.execute("create view forgotten_view as select 1 as id");
-            assertThat(jdbc.queryForList(UNPROTECTED, String.class)).contains("forgotten_table", "forgotten_view");
+            jdbc.execute("create foreign data wrapper werger_it_wrapper");
+            jdbc.execute("create server werger_it_server foreign data wrapper werger_it_wrapper");
+            jdbc.execute("create foreign table forgotten_foreign (id int) server werger_it_server");
+            assertThat(jdbc.queryForList(UNPROTECTED, String.class))
+                    .contains("forgotten_table", "forgotten_view", "forgotten_foreign");
         });
+    }
+
+    @Test
+    void noTableForcesRowLevelSecurity() throws Exception {
+        String forced = """
+                select relname from pg_class
+                where relnamespace = 'public'::regnamespace and relforcerowsecurity
+                """;
+        rolledBack((connection, jdbc) -> assertThat(jdbc.queryForList(forced, String.class))
+                .as("tables whose owner is subject to row level security")
+                .isEmpty());
+    }
+
+    @Test
+    void anOwnerThatIsNoSuperuserReadsAndWritesEveryTable() throws Exception {
+        rolledBack((connection, jdbc) -> {
+            jdbc.execute(PLAIN_OWNER_OF_EVERYTHING);
+            jdbc.execute(ROWS_IN_EVERY_TABLE);
+            jdbc.queryForList(TABLES, String.class).forEach(table -> assertFullAccess(jdbc, table));
+            // The trigger refuses only if it can read the submission.
+            assertRefused(
+                    connection,
+                    jdbc,
+                    "insert into reviews (submission_id, reviewer_id, verdict) values "
+                            + "('00000000-0000-0000-0000-000000000004', "
+                            + "'00000000-0000-0000-0000-000000000001', 'approved')",
+                    "cannot review their own submission");
+        });
+    }
+
+    private static void assertFullAccess(JdbcTemplate jdbc, String table) {
+        String column = firstColumn(jdbc, table);
+        assertThat(countRows(jdbc, table)).as("rows read from " + table).isPositive();
+        assertThat(jdbc.update("update " + table + " set " + column + " = " + column))
+                .as("rows updated in " + table)
+                .isPositive();
+    }
+
+    private static String firstColumn(JdbcTemplate jdbc, String table) {
+        return jdbc.queryForObject(
+                "select quote_ident(attname) from pg_attribute where attrelid = ?::regclass and attnum = 1",
+                String.class,
+                table);
     }
 
     @Test
@@ -173,10 +247,7 @@ class TableAccessIT {
     }
 
     private static void assertNoAccess(Connection connection, JdbcTemplate jdbc, String table) throws SQLException {
-        String column = jdbc.queryForObject(
-                "select quote_ident(attname) from pg_attribute where attrelid = ?::regclass and attnum = 1",
-                String.class,
-                table);
+        String column = firstColumn(jdbc, table);
         assertThat(countRows(jdbc, table)).as("rows read from " + table).isZero();
         assertThat(jdbc.update("update " + table + " set " + column + " = " + column))
                 .as("rows updated in " + table)
@@ -193,21 +264,36 @@ class TableAccessIT {
             jdbc.execute(SUPABASE_ROLES_WITH_DEFAULT_GRANTS);
             jdbc.execute(Files.readString(MIGRATION));
             jdbc.execute("create table later_table (id serial)");
+            jdbc.execute("create function later_function() returns int language sql security definer return 1");
             for (String role : List.of("anon", "authenticated")) {
                 assertEverythingDenied(connection, jdbc, role);
             }
+            // A superuser may execute anything, so the owner's own grant is what shows that it can.
+            assertThat(jdbc.queryForObject(OWNER_MAY_EXECUTE_LATER_FUNCTION, Boolean.class))
+                    .isTrue();
         });
     }
 
     private static void assertEverythingDenied(Connection connection, JdbcTemplate jdbc, String role)
             throws SQLException {
         assertThat(functionsExecutableBy(jdbc, role)).isEmpty();
+        assertThat(tablePrivilegesOf(jdbc, role)).isEmpty();
         jdbc.execute("set local role " + role);
         for (String table : jdbc.queryForList(TABLES, String.class)) {
             assertRefused(connection, jdbc, "select * from " + table, "permission denied");
         }
         assertRefused(connection, jdbc, "select nextval('later_table_id_seq')", "permission denied");
         jdbc.execute("reset role");
+    }
+
+    private static List<String> tablePrivilegesOf(JdbcTemplate jdbc, String role) {
+        // Grantee 0 is PUBLIC, which every role belongs to.
+        String granted = """
+                select c.relname || ' ' || acl.privilege_type from pg_class c, aclexplode(c.relacl) acl
+                where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
+                  and acl.grantee in (0, ?::regrole)
+                """;
+        return jdbc.queryForList(granted, String.class, role);
     }
 
     private static List<String> functionsExecutableBy(JdbcTemplate jdbc, String role) {

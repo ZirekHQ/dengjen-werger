@@ -1,5 +1,5 @@
--- Only Werger reads or writes these tables (#178). Row level security with no policy gives every other role nothing,
--- whatever its grants. It is not forced, so the tables' owner, which Werger must connect as, is not subject to it.
+-- With no policy, a role that is neither the owner nor its member and lacks BYPASSRLS gets no rows (#178).
+-- Not forced, so Werger, which must connect as the owner, keeps its access. service_role bypasses it.
 ALTER TABLE account_deletions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE language_invites ENABLE ROW LEVEL SECURITY;
 ALTER TABLE language_speakers ENABLE ROW LEVEL SECURITY;
@@ -19,6 +19,8 @@ ALTER TABLE work_items ENABLE ROW LEVEL SECURITY;
 
 -- Every role may execute a new function through PUBLIC, so revoking from the Data API roles alone changes nothing.
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
+-- A per-schema revoke cannot remove the built-in grant, so this covers every schema for the role running this file.
+ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 
 -- Supabase grants its Data API roles access to schema public by default; a plain Postgres does not have the roles.
 -- The default privileges cover only what the role running this file creates later.
