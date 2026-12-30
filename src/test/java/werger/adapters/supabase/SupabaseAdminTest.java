@@ -45,8 +45,8 @@ class SupabaseAdminTest {
     @Test
     void successAndAMissingUserBothMeanTheRecordIsGone() {
         assertThat(delete(withStatus(HttpStatus.OK))).isEqualTo(Result.ok(null));
-        assertThat(delete(json(HttpStatus.NOT_FOUND, "{\"error_code\":\"user_not_found\"}")))
-                .isEqualTo(Result.ok(null));
+        String unknownUser = "{\"code\":404,\"error_code\":\"user_not_found\",\"msg\":\"User not found\"}";
+        assertThat(delete(json(HttpStatus.NOT_FOUND, unknownUser))).isEqualTo(Result.ok(null));
     }
 
     @Test
