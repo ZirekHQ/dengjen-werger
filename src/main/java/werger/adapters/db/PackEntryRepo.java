@@ -300,19 +300,19 @@ public class PackEntryRepo {
                 .isEmpty();
     }
 
-    /** A speaker whose account is deleted does not count. */
+    /** A speaker whose account is suspended or deleted does not count. */
     public boolean hasSpeaker(String language) {
         return exists("""
                 select exists (select 1 from language_speakers s join users u on u.id = s.user_id
-                where s.language_code = ? and u.status <> 'deleted')
+                where s.language_code = ? and u.status = 'active')
                 """, language);
     }
 
-    /** A speaker whose account is deleted does not count. */
+    /** A speaker whose account is suspended or deleted does not count. */
     public boolean isSpeaker(String language, UUID user) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 select exists (select 1 from language_speakers s join users u on u.id = s.user_id
-                where s.language_code = ? and s.user_id = ? and u.status <> 'deleted')
+                where s.language_code = ? and s.user_id = ? and u.status = 'active')
                 """, Boolean.class, language, user));
     }
 

@@ -128,7 +128,9 @@ it's enforced by convention and PR review only.
  accepted volunteer terms. While a language has no speaker, the submitter of an
  entry becomes one; after that only its speakers and maintainers add entries,
  decided under a lock on the language row. Purging an account keeps its speaker
- rows, but a deleted account no longer counts as a speaker. Purging also sets its
+ rows, but a deleted account no longer counts as a speaker. A suspended account
+ does not count while it is suspended, so a language whose only speakers are
+ suspended takes entries like one without a speaker. Purging also sets its
  credit to none and keeps its sources.
 * *A second speaker reviews each volunteer entry* (#166). `GET
  /languages/{code}/entries/next` gives a speaker the oldest waiting entry that

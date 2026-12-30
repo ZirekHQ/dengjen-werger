@@ -22,8 +22,8 @@ import werger.ports.Result;
 
 /**
  * Takes a speaker's Sounds and Spelling entries and their review. A change never edits an entry in place: the old one
- * is superseded and the new one waits for review. Only {@code acceptTerms} refuses an account that is not active; being
- * a speaker rules out deleted accounts only. Callers must already have refused suspended and deleted users.
+ * is superseded and the new one waits for review. A speaker counts only while the account is active; a maintainer's
+ * role is taken as given. Callers must already have refused suspended and deleted users.
  */
 public class PackEntryService {
     private final PackEntryRepo entries;

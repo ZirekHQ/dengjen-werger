@@ -284,6 +284,53 @@ class UserRepoIT {
         assertThat(new PackEntryRepo(db.jdbc()).isSpeaker(language, gone.id())).isFalse();
     }
 
+    private void setStatus(User user, String status) {
+        db.jdbc().update("update users set status = ?::user_status where id = ?", status, user.id());
+    }
+
+    @Test
+    void aLanguageWhoseOnlySpeakerIsSuspendedAcceptsEntries() {
+        String language = db.newLanguage();
+        User suspended = volunteer();
+        add(suspended, language, "a");
+        setStatus(suspended, "suspended");
+        User next = volunteer();
+
+        assertThat(add(next, language, "e")).isInstanceOf(Result.Ok.class);
+
+        assertThat(speakersOf(language)).containsExactlyInAnyOrder(suspended.id(), next.id());
+    }
+
+    @Test
+    void aLanguageWithOneSuspendedAndOneActiveSpeakerStillRefusesStrangers() {
+        String language = db.newLanguage();
+        User suspended = volunteer();
+        add(suspended, language, "a");
+        User active = volunteer();
+        var speakers = new PackEntryRepo(db.jdbc());
+        speakers.addSpeaker(language, active.id());
+        setStatus(suspended, "suspended");
+
+        assertThat(add(volunteer(), language, "e")).isEqualTo(Result.err(new EntryError.NotASpeaker()));
+        assertThat(speakers.isSpeaker(language, suspended.id())).isFalse();
+        assertThat(speakers.isSpeaker(language, active.id())).isTrue();
+    }
+
+    @Test
+    void aReinstatedSpeakerCountsAgain() {
+        String language = db.newLanguage();
+        User reinstated = volunteer();
+        add(reinstated, language, "a");
+        setStatus(reinstated, "suspended");
+        var speakers = new PackEntryRepo(db.jdbc());
+        assertThat(speakers.hasSpeaker(language)).isFalse();
+
+        setStatus(reinstated, "active");
+
+        assertThat(speakers.isSpeaker(language, reinstated.id())).isTrue();
+        assertThat(add(volunteer(), language, "e")).isEqualTo(Result.err(new EntryError.NotASpeaker()));
+    }
+
     @Test
     void termsAcceptedWhileAPurgeIsOpenKeepNoCredit() throws Exception {
         UUID user = db.newUser();
