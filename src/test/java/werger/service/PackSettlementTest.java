@@ -59,7 +59,12 @@ class PackSettlementTest {
     }
 
     private static List<PackRow> changes(List<PackRow> rows, Predicate<PackEntry> file) {
-        return PackSettlement.changes(rows, rows, file);
+        return changes(rows, rows, file);
+    }
+
+    private static List<PackRow> changes(List<PackRow> read, List<PackRow> now, Predicate<PackEntry> file) {
+        return PackSettlement.settled(read, now, PackSettlement.Holding.naming(file))
+                .changes();
     }
 
     private static PackRow of(List<PackRow> changes, PackRow row) {
@@ -106,8 +111,7 @@ class PackSettlementTest {
 
         PackRow newer = replacing(now, row(vowel("i"), PackEntryStatus.PENDING_REVIEW, false));
 
-        assertThat(PackSettlement.changes(List.of(read), List.of(old, now, newer), file(now)))
-                .isEmpty();
+        assertThat(changes(List.of(read), List.of(old, now, newer), file(now))).isEmpty();
     }
 
     @Test
@@ -218,7 +222,6 @@ class PackSettlementTest {
         PackRow b = replacing(a, superseded(vowel("a"), PackEntryStatus.APPROVED, false));
         PackRow restored = row(a.entry(), PackEntryStatus.LANDED, true);
 
-        assertThat(PackSettlement.changes(List.of(a, b), List.of(restored, b), file(b)))
-                .isEmpty();
+        assertThat(changes(List.of(a, b), List.of(restored, b), file(b))).isEmpty();
     }
 }

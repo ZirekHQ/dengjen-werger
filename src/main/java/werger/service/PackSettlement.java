@@ -62,24 +62,16 @@ final class PackSettlement {
     }
 
     /**
-     * The rows to store, those that stop being live first. {@code read} are the rows as they were when the run began,
-     * {@code now} the same rows locked for this change, and {@code held} says whether the file names an entry. An entry
-     * whose status, mark or round differs between the two is left for a later run, with all that hangs on it.
-     */
-    static List<PackRow> changes(List<PackRow> read, List<PackRow> now, Predicate<PackEntry> held) {
-        return changes(read, now, Holding.naming(held));
-    }
-
-    static List<PackRow> changes(List<PackRow> read, List<PackRow> now, Holding holding) {
-        return settled(read, now, holding).changes();
-    }
-
-    /**
-     * The rows to store, and whether that settles everything: {@code complete} is false when something was left for a
-     * later run.
+     * The rows to store, those that stop being live first, and whether that settles everything: {@code complete} is false
+     * when something was left for a later run.
      */
     record Settled(List<PackRow> changes, boolean complete) {}
 
+    /**
+     * Settles the entries against a file. {@code read} are the rows as they were when the run began, {@code now} the same
+     * rows locked for this change, and {@code holding} says how the file is read. An entry whose status, mark or round
+     * differs between the two is left for a later run, with all that hangs on it.
+     */
     static Settled settled(List<PackRow> read, List<PackRow> now, Holding holding) {
         PackSettlement settlement = new PackSettlement(read, now, holding);
         List<PackRow> winners = settlement.winners();

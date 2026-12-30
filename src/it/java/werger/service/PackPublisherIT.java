@@ -257,7 +257,9 @@ class PackPublisherIT {
                     .filter(id -> !read.supersedes().equals(Optional.of(id)))
                     .collect(Collectors.toSet());
             named.add(read.entry().id());
-            List<PackRow> changes = PackSettlement.changes(List.of(read), now, entry -> named.contains(entry.id()));
+            var holding = PackSettlement.Holding.naming(entry -> named.contains(entry.id()));
+            List<PackRow> changes =
+                    PackSettlement.settled(List.of(read), now, holding).changes();
             changes.forEach(entries::store);
             return !changes.isEmpty();
         }));
@@ -1170,9 +1172,11 @@ class PackPublisherIT {
     /** Settles as a run does that finds a file naming no entry of the language. */
     private void unland(PackEntry entry) {
         PackRow read = row(entry);
+        var holding = PackSettlement.Holding.naming(named -> false);
         fixture.transactions()
                 .executeWithoutResult(
-                        status -> PackSettlement.changes(List.of(read), entries.lockRows(language), named -> false)
+                        status -> PackSettlement.settled(List.of(read), entries.lockRows(language), holding)
+                                .changes()
                                 .forEach(entries::store));
     }
 

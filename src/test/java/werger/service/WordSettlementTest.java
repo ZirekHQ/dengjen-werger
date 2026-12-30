@@ -59,7 +59,8 @@ class WordSettlementTest {
 
     /** The rows after one run over {@code file}. */
     private static List<PackRow> run(List<PackRow> rows, String file) {
-        List<PackRow> changes = PackSettlement.changes(rows, rows, WordFile.holding(file, RULES));
+        List<PackRow> changes = PackSettlement.settled(rows, rows, WordFile.holding(file, RULES))
+                .changes();
         return rows.stream()
                 .map(row -> changes.stream()
                         .filter(changed ->
