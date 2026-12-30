@@ -9,7 +9,7 @@ Commitment and peer-review layer in front of translation platforms (first target
 | Run | `./gradlew bootRun` |
 | Unit tests, 80% JaCoCo gate, Spotless check | `./gradlew check` |
 | Fix formatting | `./gradlew spotlessApply` |
-| Integration tests (dev database) | `./gradlew integrationTest` |
+| Integration tests (disposable Compose Postgres) | `./gradlew integrationTest` |
 | E2E tests (live Crowdin, manual only) | `./gradlew e2e` |
 
 Run a single test with `./gradlew test --tests 'werger.service.CommitmentEvaluatorTest'`. Run `spotlessApply` before committing; CI fails on formatting.
