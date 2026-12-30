@@ -157,7 +157,7 @@ class ReviewServiceTest {
             reviews,
             points,
             approvals,
-            NoTransactions.template(),
+            NoTransactions.accounts(),
             Clock.fixed(NOW, ZoneOffset.UTC));
 
     @Test

@@ -89,7 +89,7 @@ class PackEntryControllerTest {
 
     @BeforeEach
     void signIn() {
-        when(signIns.signIn(eq(SUBJECT), any())).thenReturn(Result.ok(ACTIVE));
+        when(signIns.signIn(SUBJECT)).thenReturn(Result.ok(ACTIVE));
         when(entries.find(SOUND.id())).thenReturn(Optional.of(new EntryView(SOUND, PackEntryStatus.PENDING_REVIEW)));
     }
 
@@ -434,6 +434,16 @@ class PackEntryControllerTest {
     private static String spelling(String letters, String sounds, String exampleWritten, String exampleSaid) {
         return "{\"kind\":\"spelling\",\"letters\":" + json(letters) + ",\"sounds\":" + sounds + ",\"exampleWritten\":"
                 + json(exampleWritten) + ",\"exampleSaid\":" + exampleSaid + "}";
+    }
+
+    @Test
+    void anAccountDeletedDuringTheRequestIsToldToSignInAgain() throws Exception {
+        when(service.save(eq(ACTIVE), any())).thenReturn(Result.err(new EntryError.AccountDeleted()));
+        when(service.addLanguage(eq(ACTIVE), any())).thenReturn(Result.err(new EntryError.AccountDeleted()));
+
+        mvc.perform(signedIn(post(ENTRIES), SOUND_JSON)).andExpect(status().isUnauthorized());
+        mvc.perform(signedIn(post("/languages"), "{\"code\":\"qaa\",\"name\":\"x\"}"))
+                .andExpect(status().isUnauthorized());
     }
 
     private void expectEntry(String body, HttpStatus expected) throws Exception {

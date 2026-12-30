@@ -24,4 +24,7 @@ public sealed interface InviteError {
 
     /** The account stopped being active after the request signed in. */
     record NotActive() implements InviteError {}
+
+    /** The account was deleted after the request signed in. */
+    record AccountDeleted() implements InviteError {}
 }

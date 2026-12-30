@@ -1,11 +1,14 @@
 // Signs in through Supabase Auth's REST endpoints directly, so the page loads no third-party script.
 const STORE = "werger.session";
 const $ = (id) => document.getElementById(id);
-let config;
+// The server writes both into the page. Its Content Security Policy allows requests to this server and to the
+// Supabase project only.
+const setting = (name) => document.querySelector(`meta[name="${name}"]`)?.content;
+const config = { supabaseUrl: setting("supabase-url"), publishableKey: setting("supabase-publishable-key") };
 let fix;
 let sentences = [];
 let current = 0;
-const SIGNED_IN = ["listen", "suggest", "review", "who", "sign-out"];
+const SIGNED_IN = ["listen", "suggest", "review", "account", "who", "sign-out"];
 
 function say(message) {
   $("status").textContent = message;
@@ -13,7 +16,8 @@ function say(message) {
 
 function saved() {
   try {
-    return JSON.parse(localStorage.getItem(STORE));
+    const session = JSON.parse(localStorage.getItem(STORE));
+    return session?.account ? session : null;
   } catch {
     return null;
   }
@@ -29,12 +33,16 @@ function token(value) {
   return value;
 }
 
+const ACCOUNT = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
 function save(session) {
   const lifetime = Number.parseInt(session.expires_in, 10);
-  if (!Number.isSafeInteger(lifetime) || lifetime <= 0) {
+  const id = ACCOUNT.exec(session.user?.id)?.[0];
+  if (!Number.isSafeInteger(lifetime) || lifetime <= 0 || !id) {
     throw new Error("not a Supabase session");
   }
   localStorage.setItem(STORE, JSON.stringify({
+    account: id,
     accessToken: token(session.access_token),
     refreshToken: token(session.refresh_token),
     expiresAt: Date.now() + lifetime * 1000,
@@ -57,10 +65,26 @@ async function takeSessionFromUrl() {
   }
   try {
     save(await auth("token?grant_type=refresh_token", { refresh_token: refreshToken }));
-  } catch {
-    say("Sign-in failed: the link did not carry a valid session.");
+  } catch (error) {
+    const unchecked = error instanceof TypeError || error instanceof SyntaxError ||
+      (error instanceof AuthError && !isRefusal(error));
+    if (unchecked) {
+      sayFailure("Sign-in failed", error, " Sign in again.");
+    } else {
+      say("Sign-in failed: the link did not carry a valid session.");
+    }
   }
 }
+
+class AuthError extends Error {
+  constructor(status) {
+    super(`Supabase answered ${status}`);
+    this.status = status;
+  }
+}
+
+// Supabase answers 400 for a refresh token it will not accept. Other statuses say nothing about the token.
+const isRefusal = (error) => error instanceof AuthError && error.status === 400;
 
 async function auth(path, body) {
   const response = await fetch(`${config.supabaseUrl}/auth/v1/${path}`, {
@@ -69,67 +93,231 @@ async function auth(path, body) {
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    throw new Error(`Supabase answered ${response.status}`);
+    throw new AuthError(response.status);
   }
   return response.status === 204 ? null : response.json();
 }
 
-async function accessToken() {
+// The volunteer's request never left the page. A renewal request before it may have.
+class NotSent extends Error {}
+class NotRenewed extends NotSent {}
+class AccountChanged extends NotSent {}
+
+// All tabs share one saved session, so a sign-in in another tab can replace the account this tab shows.
+let account;
+
+function currentToken() {
   const session = saved();
   if (!session) {
+    say("You are signed out. Sign in again.");
     return null;
   }
-  if (session.expiresAt - Date.now() > 60_000) {
-    return session.accessToken;
+  if (session.account !== account) {
+    throw new AccountChanged();
   }
-  try {
-    save(await auth("token?grant_type=refresh_token", { refresh_token: session.refreshToken }));
-    return saved().accessToken;
-  } catch {
-    localStorage.removeItem(STORE);
-    return null;
-  }
+  return session.accessToken;
 }
+
+// Another tab may have replaced the session being renewed, so both functions compare before they write.
+const isStillSaved = (refreshToken) => saved()?.refreshToken === refreshToken;
+
+function forgetIfRefused(error, refreshToken) {
+  // The status only: a parse error or an answer body can quote a token.
+  if (error instanceof AuthError) {
+    console.error(`Session renewal failed with status ${error.status}`);
+  }
+  if (!isStillSaved(refreshToken)) {
+    return false;
+  }
+  if (!isRefusal(error)) {
+    throw new NotRenewed("Session not renewed", { cause: error });
+  }
+  localStorage.removeItem(STORE);
+  say("Your session could not be renewed. Sign in again.");
+  return true;
+}
+
+async function renew(refreshToken) {
+  try {
+    const session = await auth("token?grant_type=refresh_token", { refresh_token: refreshToken });
+    if (isStillSaved(refreshToken)) {
+      save(session);
+    }
+  } catch (error) {
+    if (forgetIfRefused(error, refreshToken)) {
+      return null;
+    }
+  }
+  return currentToken();
+}
+
+let renewal;
+
+async function accessToken() {
+  const session = saved();
+  if (!session || session.account !== account || session.expiresAt - Date.now() > 60_000) {
+    return currentToken();
+  }
+  renewal ??= renew(session.refreshToken).finally(() => {
+    renewal = undefined;
+  });
+  return renewal;
+}
+
+class SignedOut extends Error {}
 
 async function api(path, init = {}) {
   const token = await accessToken();
   if (!token) {
     showSignIn();
-    throw new Error("signed out");
+    throw new SignedOut();
   }
   const headers = { ...init.headers, Authorization: `Bearer ${token}` };
   if (init.body) {
     headers["Content-Type"] = "application/json";
   }
-  return fetch(path, { ...init, headers });
+  const response = await fetch(path, { ...init, headers });
+  if (response.status === 401) {
+    await dropRefusedSession(response, token);
+  }
+  return response;
 }
 
-async function problem(response) {
+// Returns only when another tab has saved a different session, which the refusal says nothing about.
+async function dropRefusedSession(response, token) {
+  // A clone, so that the caller can still read the reason when the session stays.
+  const { detail } = await problemBody(response.clone());
+  const savedToken = saved()?.accessToken;
+  if (savedToken && savedToken !== token) {
+    return;
+  }
+  // The visible sign-in form means this tab has already said why.
+  const told = !$("sign-in").hidden;
+  showSignIn();
+  if (savedToken) {
+    localStorage.removeItem(STORE);
+    const why = detail ? `: ${detail}` : ". Sign in again";
+    say(`Werger no longer accepts your sign-in${why}.`);
+  } else if (!told) {
+    say("You are signed out. Sign in again.");
+  }
+  throw new SignedOut();
+}
+
+async function problemBody(response) {
   try {
-    return (await response.json()).detail;
+    return (await response.json()) ?? {};
   } catch {
-    return `the server answered ${response.status}`;
+    return {};
+  }
+}
+
+const explain = (body, status) => body.detail ?? `the server answered ${status}`;
+
+const problem = async (response) => explain(await problemBody(response), response.status);
+
+// Turns a request that got no usable answer into a value. Callers catch only the request, never the rendering.
+function unanswered(error) {
+  if (!(error instanceof SignedOut || error instanceof NotSent)) {
+    console.error(error);
+  }
+  return { error };
+}
+
+function reason(error) {
+  if (error instanceof NotRenewed) {
+    return `your session could not be renewed, because ${reason(error.cause)}`;
+  }
+  if (error instanceof AccountChanged) {
+    return "another account signed in on this browser";
+  }
+  if (error instanceof AuthError) {
+    return `the server answered ${error.status}`;
+  }
+  return error instanceof TypeError ? "the server could not be reached" : "the page could not read the answer";
+}
+
+function nextStep(error) {
+  if (error instanceof AccountChanged) {
+    return " Reload the page.";
+  }
+  return error instanceof NotRenewed ? " Try again." : "";
+}
+
+// A signed-out volunteer has already been told why.
+function sayFailure(what, error, advice = nextStep(error)) {
+  if (!(error instanceof SignedOut)) {
+    say(`${what}: ${reason(error)}.${advice}`);
+  }
+}
+
+function sayProblem(what, { message, error }, advice) {
+  if (message) {
+    say(message);
+  } else {
+    sayFailure(what, error, advice);
+  }
+}
+
+function sayUnsaved(error, notSent, unclear, advice) {
+  if (error instanceof NotSent) {
+    sayFailure(notSent, error);
+  } else {
+    sayFailure(unclear, error, advice);
   }
 }
 
 function showSignIn() {
+  const losesFocus = SIGNED_IN.some((id) => $(id).contains(document.activeElement));
   for (const id of SIGNED_IN) {
     $(id).hidden = true;
   }
   $("sign-in").hidden = false;
+  askToDelete(false);
+  if (losesFocus) {
+    $("email").focus();
+  }
+}
+
+function askToDelete(asking) {
+  $("delete-confirm").hidden = !asking;
+  $("delete-start").hidden = asking;
+}
+
+async function fetchAccount() {
+  const response = await api("/me");
+  if (response.status === 403) {
+    return { message: "This account is suspended." };
+  }
+  // api() returns a 401 only when another tab has replaced the refused session.
+  if (response.status === 401) {
+    return { message: "Your sign-in changed in another tab. Reload the page." };
+  }
+  if (!response.ok) {
+    return { message: `Sign-in check failed: ${await problem(response)}.`, offerSignIn: true };
+  }
+  return { me: await response.json() };
 }
 
 async function showSignedIn() {
-  const response = await api("/me");
-  if (response.status === 403) {
-    say("This account is suspended.");
-    return;
-  }
-  if (!response.ok) {
+  const answer = await fetchAccount().catch(unanswered);
+  if (answer.me) {
+    await showAccount(answer.me);
+  } else if (answer.message) {
+    say(answer.message);
+    if (answer.offerSignIn) {
+      showSignIn();
+    }
+  } else if (answer.error instanceof NotRenewed) {
+    say(`Your session could not be renewed: ${reason(answer.error.cause)}. Reload the page to try again.`);
+    $("sign-out").hidden = false;
+  } else {
+    sayFailure("Sign-in check failed", answer.error);
     showSignIn();
-    return;
   }
-  const me = await response.json();
+}
+
+async function showAccount(me) {
   $("who").textContent = `Signed in as a ${me.role}.`;
   for (const id of SIGNED_IN) {
     $(id).hidden = false;
@@ -138,20 +326,28 @@ async function showSignedIn() {
   await loadSentences();
 }
 
+async function fetchAudio(path, init) {
+  const response = await api(path, init);
+  if (!response.ok) {
+    return { message: `No audio: ${await problem(response)}.` };
+  }
+  return { audio: await response.blob() };
+}
+
 // Plays audio the API returns, or says why there is none.
 // isStale says whether the page moved on while the audio loaded, so old audio is never played over a new sentence.
-async function play(response, isStale = () => false) {
-  if (!response.ok) {
-    say(`No audio: ${await problem(response)}.`);
+async function play(path, init, isStale = () => false) {
+  const answer = await fetchAudio(path, init).catch(unanswered);
+  if (isStale()) {
     return false;
   }
-  const audio = await response.blob();
-  if (isStale()) {
+  if (!answer.audio) {
+    sayProblem("No audio", answer);
     return false;
   }
   const player = $("player");
   URL.revokeObjectURL(player.src);
-  player.src = URL.createObjectURL(audio);
+  player.src = URL.createObjectURL(answer.audio);
   try {
     await player.play();
   } catch {
@@ -161,26 +357,41 @@ async function play(response, isStale = () => false) {
   return true;
 }
 
-async function loadSentences() {
+async function fetchSentences() {
   const response = await api("/listening/sentences");
   if (!response.ok) {
-    sentences = [];
-    for (const id of ["play", "right", "wrong"]) {
-      $(id).disabled = true;
-    }
-    $("sentence-count").textContent = "";
-    $("sentence").textContent = "The test sentences could not be loaded.";
-    $("retry").hidden = false;
-    say(`Sentences not loaded: ${await problem(response)}.`);
-    return;
+    return { message: `Sentences not loaded: ${await problem(response)}.` };
   }
-  $("retry").hidden = true;
-  sentences = await response.json();
-  current = 0;
-  showSentence();
+  return { loaded: await response.json() };
 }
 
-$("retry").addEventListener("click", loadSentences);
+function showNoSentences() {
+  sentences = [];
+  for (const id of ["play", "right", "wrong"]) {
+    $(id).disabled = true;
+  }
+  $("sentence-count").textContent = "";
+  $("sentence").textContent = "The test sentences could not be loaded.";
+  $("retry").hidden = false;
+}
+
+async function loadSentences() {
+  const answer = await fetchSentences().catch(unanswered);
+  if ("loaded" in answer) {
+    $("retry").hidden = true;
+    sentences = answer.loaded;
+    current = 0;
+    showSentence();
+    return;
+  }
+  showNoSentences();
+  sayProblem("Sentences not loaded", answer);
+}
+
+$("retry").addEventListener("click", () => {
+  say("");
+  return loadSentences();
+});
 
 function showSentence() {
   $("words").hidden = true;
@@ -196,8 +407,8 @@ function showSentence() {
 $("play").addEventListener("click", async () => {
   const playing = current;
   say("Loading the sentence.");
-  const response = await api(`/listening/sentences/${sentences[playing].index}/audio`);
-  if (await play(response, () => current !== playing)) {
+  const path = `/listening/sentences/${sentences[playing].index}/audio`;
+  if (await play(path, {}, () => current !== playing)) {
     say("");
   }
 });
@@ -231,7 +442,8 @@ $("wrong").addEventListener("click", () => {
 });
 
 async function preview(text) {
-  await play(await api("/listening/preview", { method: "POST", body: JSON.stringify({ text }) }));
+  say("");
+  await play("/listening/preview", { method: "POST", body: JSON.stringify({ text }) });
 }
 
 $("hear-say").addEventListener("click", () => {
@@ -262,40 +474,72 @@ $("google").addEventListener("click", () => {
 });
 
 $("sign-out").addEventListener("click", () => {
+  const session = saved();
+  if (session && session.account !== account) {
+    sayFailure("Not signed out", new AccountChanged());
+    return;
+  }
   localStorage.removeItem(STORE);
   showSignIn();
   say("Signed out.");
   $("email").focus();
 });
 
-$("suggest-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const response = await api("/pronunciation-fixes", {
-    method: "POST",
-    body: JSON.stringify({
-      language: "kmr",
-      written: $("written").value,
-      say: $("say").value,
-      note: $("note").value || null,
-    }),
-  });
-  if (response.status === 201) {
-    event.target.reset();
-    say("Thank you. Another speaker will review your suggestion.");
-    $("written").focus();
-  } else {
-    say(`Not sent: ${await problem(response)}.`);
+// A 4xx answer is a definite rejection. After a server error the change may or may not be saved.
+async function post(path, body, accepted) {
+  const response = await api(path, { method: "POST", body: JSON.stringify(body) });
+  if (response.status === accepted) {
+    return { done: true };
   }
+  const refusal = await problemBody(response);
+  if (refusal.error === "already-decided") {
+    return { decided: true };
+  }
+  const why = explain(refusal, response.status);
+  return response.status < 500 ? { rejected: why } : { unclear: why };
+}
+
+const typedSuggestion = () => ({
+  language: "kmr",
+  written: $("written").value,
+  say: $("say").value,
+  note: $("note").value || null,
 });
 
-$("next").addEventListener("click", async () => {
+async function sendSuggestion(form) {
+  const suggestion = typedSuggestion();
+  const answer = await post("/pronunciation-fixes", suggestion, 201).catch(unanswered);
+  if (answer.done) {
+    form.reset();
+    say("Thank you. Another speaker will review your suggestion.");
+    $("written").focus();
+  } else if (answer.rejected) {
+    say(`Not sent: ${answer.rejected}.`);
+  } else if (answer.unclear) {
+    say(`It is not clear if your suggestion was saved: ${answer.unclear}. You can send it again.`);
+  } else {
+    sayUnsaved(answer.error, "Not sent", "It is not clear if your suggestion was saved", " You can send it again.");
+  }
+}
+
+$("suggest-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  return sendSuggestion(event.target);
+});
+
+async function fetchSuggestion() {
   const response = await api("/pronunciation-fixes/next");
   if (response.status === 204) {
-    $("fix").hidden = true;
-    say("Nothing is waiting for review right now.");
-    return;
+    return { message: "Nothing is waiting for review right now." };
   }
-  fix = await response.json();
+  if (!response.ok) {
+    return { message: `No suggestion: ${await problem(response)}.` };
+  }
+  return { suggestion: await response.json() };
+}
+
+function showSuggestion(suggestion) {
+  fix = suggestion;
   $("fix-written").textContent = fix.written;
   $("fix-say").textContent = fix.sayKind === "phonemes" ? `/${fix.say}/ (IPA)` : fix.say;
   $("fix-note").textContent = fix.note ?? "None";
@@ -305,25 +549,172 @@ $("next").addEventListener("click", async () => {
   say(`Suggestion for ${fix.written}.`);
   $("fix-written").closest("dl").setAttribute("tabindex", "-1");
   $("fix-written").closest("dl").focus();
+}
+
+// isStale says whether a newer request replaced this one, so a late answer never changes the page.
+async function nextSuggestion(isStale) {
+  $("fix").hidden = true;
+  const answer = await fetchSuggestion().catch(unanswered);
+  if (isStale()) {
+    return;
+  }
+  if (answer.suggestion) {
+    showSuggestion(answer.suggestion);
+  } else if (answer.message) {
+    say(answer.message);
+  } else {
+    sayFailure("No suggestion", answer.error);
+  }
+}
+
+let asked = 0;
+$("next").addEventListener("click", () => {
+  asked += 1;
+  const mine = asked;
+  return nextSuggestion(() => asked !== mine);
 });
 
+// The functions below take an empty word while the reviewed suggestion is still open. Otherwise they name it and
+// give no retry advice, because the buttons now act on another suggestion.
+const yourReview = (word) => (word ? `your review of ${word}` : "your review");
+
+function sayDecision({ done, decided, rejected }, word) {
+  if (done) {
+    say(`Thank you, ${yourReview(word)} is saved.`);
+  } else if (decided) {
+    const subject = word ? `The suggestion for ${word}` : "This suggestion";
+    say(`${subject} is already decided. If you tried before, your review may be the one that was saved.`);
+  } else {
+    say(word ? `Your review of ${word} was not saved: ${rejected}.` : `Not saved: ${rejected}.`);
+  }
+}
+
+function sayNoDecision({ unclear, error }, word) {
+  const unsure = `It is not clear if ${yourReview(word)} was saved`;
+  const retry = word ? "" : " You can try again.";
+  if (unclear) {
+    say(`${unsure}: ${unclear}.${retry}`);
+  } else if (error instanceof NotSent) {
+    const notSaved = word ? `Your review of ${word} was not saved` : "Not saved";
+    sayFailure(notSaved, error, word && error instanceof NotRenewed ? "" : undefined);
+  } else {
+    sayFailure(unsure, error, retry);
+  }
+}
+
 async function decide(verdict) {
-  const response = await api(`/pronunciation-fixes/${fix.id}/review`, {
-    method: "POST",
-    body: JSON.stringify({ verdict, comment: $("comment").value || null }),
-  });
-  $("fix").hidden = true;
-  say(response.status === 204 ? "Thank you, your review is saved." : `Not saved: ${await problem(response)}.`);
-  $("next").focus();
+  const asked = fix;
+  const review = { verdict, comment: $("comment").value || null };
+  const answer = await post(`/pronunciation-fixes/${asked.id}/review`, review, 204).catch(unanswered);
+  const open = fix.id === asked.id && !$("fix").hidden;
+  const word = open ? "" : asked.written;
+  if (!(answer.done || answer.decided || answer.rejected)) {
+    sayNoDecision(answer, word);
+    return;
+  }
+  sayDecision(answer, word);
+  if (open) {
+    $("fix").hidden = true;
+    $("next").focus();
+  }
 }
 
 $("approve").addEventListener("click", () => decide("APPROVED"));
 $("reject").addEventListener("click", () => decide("REJECTED"));
 
-config = await (await fetch("/page-config")).json();
-await takeSessionFromUrl();
-if (saved()) {
-  await showSignedIn();
+$("delete-start").addEventListener("click", () => {
+  askToDelete(true);
+  $("delete-cancel").focus();
+});
+
+let deleting = false;
+
+// aria-disabled rather than disabled, which would drop the focus.
+function setDeleting(busy) {
+  deleting = busy;
+  for (const id of ["delete-yes", "delete-cancel"]) {
+    $(id).setAttribute("aria-disabled", String(busy));
+  }
+}
+
+$("delete-cancel").addEventListener("click", () => {
+  if (deleting) {
+    return;
+  }
+  askToDelete(false);
+  $("delete-start").focus();
+});
+
+async function requestDeletion() {
+  const response = await api("/me", { method: "DELETE" });
+  if (response.status === 204 || response.status === 202) {
+    return { done: true, waiting: response.status === 202 };
+  }
+  const why = await problem(response);
+  // A 401 gets here only after another tab replaced the session. An earlier request may have deleted the account,
+  // so the outcome is unknown.
+  const refused = response.status >= 400 && response.status < 500 && response.status !== 401;
+  return refused ? { rejected: why } : { unclear: why };
+}
+
+async function deleteAccount() {
+  const answer = await requestDeletion().catch(unanswered);
+  const unsure = "It is not clear if your account was deleted";
+  // A reload shows the account saved now, or only the sign-in form.
+  const gone = saved()?.account !== account;
+  // A sign-in to a deleted account is refused (401) while its Supabase record exists. Once that record
+  // is gone, the sign-in creates a new account, so the advice deletes whatever the sign-in finds.
+  const check = gone
+    ? " To make sure, sign in to the account you tried to delete and delete it again."
+    : " Reload the page to check.";
+  if (answer.done) {
+    // Another tab may have signed in another account while the request ran.
+    if (saved()?.account === account) {
+      localStorage.removeItem(STORE);
+    }
+    showSignIn();
+    say(answer.waiting
+      ? "Your account is deleted. Your sign-in record is not removed yet. Werger keeps trying."
+      : "Your account and your sign-in record are deleted.");
+    $("email").focus();
+  } else if (answer.rejected) {
+    say(`Your account was not deleted: ${answer.rejected}.`);
+  } else if (answer.unclear) {
+    say(`${unsure}: ${answer.unclear}.${check}`);
+  } else {
+    sayUnsaved(answer.error, "Your account was not deleted", unsure, check);
+    if (answer.error instanceof SignedOut) {
+      $("email").focus();
+    }
+  }
+}
+
+$("delete-yes").addEventListener("click", async () => {
+  if (deleting) {
+    return;
+  }
+  setDeleting(true);
+  say("Deleting your account.");
+  try {
+    await deleteAccount();
+  } finally {
+    setDeleting(false);
+  }
+});
+
+async function openSession() {
+  await takeSessionFromUrl();
+  const session = saved();
+  if (session) {
+    account = session.account;
+    await showSignedIn();
+  } else {
+    showSignIn();
+  }
+}
+
+if (config.supabaseUrl && config.publishableKey) {
+  await openSession();
 } else {
-  showSignIn();
+  say("The page could not start: its sign-in settings are missing. Reload the page.");
 }

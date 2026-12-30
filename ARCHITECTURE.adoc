@@ -42,7 +42,7 @@ dengjen's lexicon.
 src/main/java/werger/
 ├── domain/    records, enums, sealed WorkItemStatus — pure data + state machine, zero I/O
 ├── ports/     TranslationSource, MachineTranslationSource, LexiconTarget, PackTarget, SpeechSynthesizer,
-│              Result, SourceError, MtError, SynthesisError
+│              SignInRecords, Result, SourceError, MtError, SynthesisError, SignInRecordError
 │                                    — interfaces the domain depends on
 ├── adapters/
 │   ├── crowdin/         CrowdinClient + response records (RestClient) — implements TranslationSource
@@ -51,13 +51,18 @@ src/main/java/werger/
 │   ├── github/          GitHubClient, GitHubLexiconTarget, GitHubPackTarget, GitHubAppToken (RestClient)
 │   │                    — implements LexiconTarget and PackTarget
 │   ├── dengjen/         DengjenGrpcSynthesizer, DengjenProto (gRPC to dengjen-tts-grpc) — implements SpeechSynthesizer
+│   ├── supabase/        SupabaseAdmin (RestClient, Auth admin API) — implements SignInRecords
 │   └── db/              Db, DbConfig, *Repo (UserRepo, PronunciationFixRepo, ...) — HikariCP pool over pgjdbc
 ├── service/   DraftCredit           — pure: scores a submission against its machine-translated draft
 │              ListeningService      — test sentences and their audio, cached once spoken
-│              SignInService         — finds or creates the user, refuses sign-ins from before a deletion
+│              SignInService         — finds or creates the user, refuses a subject that deleted an account
+│              SignInRemoval         — deletes sign-in records, and retries until each is gone
 ├── http/      HealthController, MeController, PronunciationFixController, PackEntryController,
 │              PackRenderController, ListeningController — HTTP entrypoints;
-│              SupabaseAuth checks sign-in tokens, SignedInUser asks SignInService for the user
+│              SupabaseAuth checks sign-in tokens, SignedInUser asks SignInService for the user.
+│              PageController writes the Supabase address and publishable key into the page;
+│              SupabaseAuth sends a Content Security Policy under which the page's requests go only to
+│              this server and to the Supabase project address
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
 └── WergerApplication                — Spring Boot entrypoint
 ----
@@ -226,24 +231,61 @@ it's enforced by convention and PR review only.
  accepting account, then the link and its sender's account, so two users cannot
  both use it, a purged or suspended account cannot join, and the sender cannot
  be purged or suspended during an accept. The site sends no email.
-* *Deleting an account keeps a hash of the sign-in subject.* A deletion
- removes the email and the Supabase subject from the `users` row and keeps
- the row, so contributions stay attributed. It also writes the SHA-256 hash of
- the subject and the time of the deletion to `account_deletions` (`V12`),
- which has no reference to the deleted row. Without that record, a token
- issued before the deletion would create a new account on its next request.
- The record has no end date, because a Supabase refresh token does not expire.
- `SignInService` refuses, with 401, a token whose sign-in is not more than one
- second later than the deletion. The sign-in time is the earliest one in the
- token's `amr` claim, which a refresh keeps; `iat` stands in only when `amr` is
- absent or an empty list. An `amr` that is not a list, or that holds a method
- without a readable time, gives no sign-in time. Such a token is refused only
- for a subject that deleted an account. A new sign-in creates a new account; one
- made within about two seconds of the deletion has to be repeated. A request
- that creates an account inserts the row first and reads `account_deletions`
- afterwards, in one transaction: if an uncommitted deletion has already cleared
- the subject from its row, the insert waits for it to end, and the later read
- then sees the deletion if it was committed.
+* *The Data API roles get nothing from the tables* (#178). Every table has row
+ level security with no policy (`V13`), so a role that is neither the owner nor
+ its member and has no `BYPASSRLS` gets no rows, whatever its grants are.
+ Superusers and the secret `service_role` key still read and write everything,
+ so that key must stay secret. `V13` also revokes the privileges of `anon` and
+ `authenticated` on the tables, sequences and functions in schema `public`, and
+ stops new functions of the migration role being executable by `PUBLIC`. It
+ closes Werger's own functions, which the migration role owns. For a function of
+ a role it cannot act for, `V13` warns and leaves the grants, or stops when the
+ migration role may not execute that function. Row level security is not
+ forced: the role that runs the migrations owns the tables, and `DB_USER` must be that role (`werger` in Compose, assumed to be
+ `postgres` on Supabase). A new table needs `ENABLE ROW LEVEL SECURITY` in its
+ own migration, and an integration test names one that lacks it.
+* *Deleting an account keeps a hash of the sign-in subject.* `DELETE /me`
+ deletes the caller's own account through `AccountDeletionService`; the page
+ asks for a confirmation first. A new pack run is asked for each language the
+ person has pack entries in. A deletion removes the email and the Supabase
+ subject from the `users` row, sets the credit to none, and keeps the row, so
+ approved contributions and their sources stay attributed. A name credit
+ already published in eDeng stays in those published versions.
++
+The same transaction writes the subject to `sign_in_removals` (`V14`). After
+the commit, the request tries once to delete the Supabase Auth user. It answers
+204 when that record is gone and 202 when it still waits. `SignInRemoval` then
+retries in the background, and every server start tries all waiting rows,
+because a shutdown drops the retries. A row is removed once Supabase no longer
+has the user.
++
+A deletion also writes the SHA-256 hash of the subject and the time of the
+deletion to `account_deletions` (`V12`), which has no reference to the deleted
+row. `SignInService` always refuses, with 401, a subject recorded there:
+without that record, a token issued before the deletion would create a new
+account on its next request. A later sign-in with the same email, once the
+Supabase user is gone, gets a new subject and a new account. A request that
+creates an account inserts the row first and reads `account_deletions`
+afterwards, in one transaction: if an uncommitted deletion has already cleared
+the subject from its row, the insert waits for it to end, and the later read
+then sees the deletion if it was committed.
++
+Supabase's audit log can keep the email. The setting "Write audit logs to the
+database" (Authentication, Audit Logs) controls the copy in the database.
+* *A save and a deletion of the same account cannot cross.* A request can sign
+ in before a deletion commits and save after it. Every save of a volunteer
+ therefore runs through `AccountGuard`: one transaction that first takes a
+ share lock on the account's row and refuses a deleted account. The deletion
+ waits for running saves, then removes the personal details and returns
+ unfinished work to the queue; contributions stay. A save that reaches
+ the guard after the deletion is answered with 401; a check made
+ before the guard, such as whether the volunteer speaks the language, can
+ answer 403 or 404 instead. A translation review locks the author's row too,
+ in id order, because it pays the author while holding the work item that the
+ author's deletion wants. The guard's locks come before the save's other row
+ locks. Accepting an invitation also locks the sender's account, in the
+ statement that locks the link; a deletion locks no link, so this cannot
+ deadlock.
 * *GraalVM native-image on Cloud Run* remains the target, chosen for
  cold-start latency given request-driven (not always-on) traffic. The
  build ships a JVM image today (see `Dockerfile`); a native build via

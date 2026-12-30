@@ -26,18 +26,26 @@ import werger.adapters.db.DbConfig;
 import werger.adapters.db.InviteRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.PronunciationFixRepo;
+import werger.adapters.db.SignInRemovalRepo;
 import werger.adapters.db.UserRepo;
+import werger.adapters.db.WorkItemRepo;
 import werger.adapters.dengjen.DengjenGrpcSynthesizer;
 import werger.adapters.github.GitHubAppToken;
 import werger.adapters.github.GitHubClient;
 import werger.adapters.github.GitHubPackTarget;
+import werger.adapters.supabase.SupabaseAdmin;
+import werger.http.SupabaseAuth;
+import werger.ports.SignInRecords;
 import werger.ports.SpeechSynthesizer;
+import werger.service.AccountDeletionService;
+import werger.service.AccountGuard;
 import werger.service.InviteService;
 import werger.service.ListeningService;
 import werger.service.PackEntryService;
 import werger.service.PackPublisher;
 import werger.service.PackPublishing;
 import werger.service.PronunciationFixService;
+import werger.service.SignInRemoval;
 import werger.service.SignInService;
 
 /** The one place that picks concrete adapters for the services the HTTP layer calls. */
@@ -112,6 +120,91 @@ public class AppWiring {
     }
 
     /**
+     * Keeps a volunteer's save and a deletion of their account apart.
+     *
+     * @param users the user repository
+     * @param transactions transactions over the pool
+     * @return the guard
+     */
+    @Bean
+    AccountGuard accountGuard(UserRepo users, TransactionTemplate transactions) {
+        return new AccountGuard(users, transactions);
+    }
+
+    /**
+     * Leased translation work.
+     *
+     * @param jdbc JDBC access
+     * @return the repository
+     */
+    @Bean
+    WorkItemRepo workItemRepo(JdbcTemplate jdbc) {
+        return new WorkItemRepo(jdbc);
+    }
+
+    /**
+     * Deleting a volunteer's account.
+     *
+     * @param users the user repository
+     * @param workItems holds the unfinished work to release
+     * @param transactions transactions over the pool
+     * @param entries the pack entry repository
+     * @param packPublishing hears each language the person has pack entries in
+     * @param signInRemoval deletes the sign-in record
+     * @return the service
+     */
+    @Bean
+    AccountDeletionService accountDeletionService(
+            UserRepo users,
+            WorkItemRepo workItems,
+            TransactionTemplate transactions,
+            PackEntryRepo entries,
+            Consumer<String> packPublishing,
+            SignInRemoval signInRemoval) {
+        return new AccountDeletionService(
+                users, workItems, transactions, entries, packPublishing, signInRemoval::remove);
+    }
+
+    /**
+     * The sign-in records at Supabase Auth.
+     *
+     * @param projectUrl the Supabase project URL
+     * @param secretKey the project's secret key, which bypasses row level security
+     * @return the client, with timeouts short enough to wait for within a request
+     */
+    @Bean
+    SignInRecords signInRecords(
+            @Value("${werger.auth.supabase-url}") String projectUrl,
+            @Value("${werger.auth.supabase-secret-key}") String secretKey) {
+        RestClient.Builder http =
+                HttpTimeouts.apply(RestClient.builder(), Duration.ofSeconds(2), Duration.ofSeconds(3));
+        return new SupabaseAdmin(http, SupabaseAuth.projectUrl(projectUrl), secretKey);
+    }
+
+    /**
+     * Deleting sign-in records, again and again until each is gone.
+     *
+     * @param records the provider's records
+     * @param jdbc JDBC access
+     * @return the service, closed by Spring on shutdown
+     */
+    @Bean
+    SignInRemoval signInRemoval(SignInRecords records, JdbcTemplate jdbc) {
+        return new SignInRemoval(records, new SignInRemovalRepo(jdbc));
+    }
+
+    /**
+     * Tries on start every record still waiting, because a shutdown drops the retries.
+     *
+     * @param signInRemoval deletes sign-in records
+     * @return the runner, which does not wait for the deletions
+     */
+    @Bean
+    ApplicationRunner signInRemovalCatchUp(SignInRemoval signInRemoval) {
+        return _ -> signInRemoval.catchUp();
+    }
+
+    /**
      * Pronunciation fixes and their reviews.
      *
      * @param jdbc JDBC access
@@ -126,14 +219,13 @@ public class AppWiring {
      * Submitting and reviewing pronunciation fixes.
      *
      * @param fixes the fix repository
-     * @param transactions transactions over the pool
+     * @param accounts keeps saves and account deletions apart
      * @param clock the wall clock
      * @return the service
      */
     @Bean
-    PronunciationFixService pronunciationFixService(
-            PronunciationFixRepo fixes, TransactionTemplate transactions, Clock clock) {
-        return new PronunciationFixService(fixes, transactions, clock);
+    PronunciationFixService pronunciationFixService(PronunciationFixRepo fixes, AccountGuard accounts, Clock clock) {
+        return new PronunciationFixService(fixes, accounts, clock);
     }
 
     /**
@@ -151,15 +243,15 @@ public class AppWiring {
      * Saving, changing and withdrawing pack entries.
      *
      * @param entries the entry repository
-     * @param transactions transactions over the pool
+     * @param accounts keeps saves and account deletions apart
      * @param clock the wall clock
      * @param packPublishing hears the language of each change to an entry that can alter its pack
      * @return the service
      */
     @Bean
     PackEntryService packEntryService(
-            PackEntryRepo entries, TransactionTemplate transactions, Clock clock, Consumer<String> packPublishing) {
-        return new PackEntryService(entries, transactions, clock, packPublishing);
+            PackEntryRepo entries, AccountGuard accounts, Clock clock, Consumer<String> packPublishing) {
+        return new PackEntryService(entries, accounts, clock, packPublishing);
     }
 
     /**
@@ -227,7 +319,7 @@ public class AppWiring {
      *
      * @param invites the invite repository
      * @param entries holds the speakers of each language
-     * @param transactions transactions over the pool
+     * @param accounts keeps saves and account deletions apart
      * @param clock the wall clock
      * @param baseUrl the address of the site, which starts every link
      * @return the service
@@ -236,10 +328,10 @@ public class AppWiring {
     InviteService inviteService(
             InviteRepo invites,
             PackEntryRepo entries,
-            TransactionTemplate transactions,
+            AccountGuard accounts,
             Clock clock,
             @Value("${werger.site.base-url}") String baseUrl) {
-        return new InviteService(invites, entries, transactions, clock, baseUrl);
+        return new InviteService(invites, entries, accounts, clock, baseUrl);
     }
 
     /**

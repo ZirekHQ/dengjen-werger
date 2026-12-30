@@ -4,11 +4,13 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.UserRepo;
 import werger.adapters.db.WorkItemRepo;
+import werger.domain.User;
 import werger.ports.Result;
 
 /**
@@ -16,7 +18,8 @@ import werger.ports.Result;
  * their points attributed to the retained account row.
  *
  * <p>A SHA-256 hash of the sign-in subject and the time of the deletion are kept too, with no link to that row.
- * {@link SignInService} needs them to refuse tokens from before the deletion.
+ * {@link SignInService} needs the hash to refuse the subject from then on. After the commit, the sign-in record is
+ * deleted at the provider.
  */
 public class AccountDeletionService {
     private final UserRepo users;
@@ -24,33 +27,41 @@ public class AccountDeletionService {
     private final TransactionTemplate transactions;
     private final PackEntryRepo entries;
     private final Consumer<String> changed;
+    private final Predicate<String> removeSignIn;
 
     /**
-     * {@code changed} hears, after a deletion has committed, each language the person has pack entries in: an open pull
-     * request may still name them.
+     * After a deletion has committed, {@code removeSignIn} takes the subject and says whether its record is gone.
+     * {@code changed} then hears each language the person has pack entries in: an open pull request may still name
+     * them.
      */
     public AccountDeletionService(
             UserRepo users,
             WorkItemRepo workItems,
             TransactionTemplate transactions,
             PackEntryRepo entries,
-            Consumer<String> changed) {
+            Consumer<String> changed,
+            Predicate<String> removeSignIn) {
         this.users = users;
         this.workItems = workItems;
         this.transactions = transactions;
         this.entries = entries;
         this.changed = changed;
+        this.removeSignIn = removeSignIn;
     }
 
-    public Result<DeletionError, Void> delete(UUID userId) {
+    /**
+     * Deletes the account of {@code user}. The subject comes from the argument, because a purge clears it in the row.
+     */
+    public Result<DeletionError, SignInRecordState> delete(User user) {
         Result<DeletionError, List<String>> purged =
-                Objects.requireNonNull(transactions.execute(status -> purge(status, userId)));
-        return purged.fold(Result::err, this::announced);
+                Objects.requireNonNull(transactions.execute(status -> purge(status, user.id())));
+        return purged.fold(Result::err, languages -> finished(user.authProviderRef(), languages));
     }
 
-    private Result<DeletionError, Void> announced(List<String> languages) {
+    private Result<DeletionError, SignInRecordState> finished(String subject, List<String> languages) {
+        boolean gone = removeSignIn.test(subject);
         languages.forEach(changed);
-        return Result.ok(null);
+        return Result.ok(gone ? SignInRecordState.REMOVED : SignInRecordState.PENDING);
     }
 
     /** Purges the person and frees their unfinished work. Returns the languages of their pack entries. */

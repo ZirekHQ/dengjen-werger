@@ -111,6 +111,7 @@ testing {
                 implementation(libs.spring.jdbc)
                 implementation(libs.hikaricp)
                 implementation(libs.spring.boot.starter.restclient)
+                implementation(libs.spring.boot.starter.security.oauth2.resource.server)
                 runtimeOnly(libs.junit.platform.launcher)
             }
         }

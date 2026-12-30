@@ -1,7 +1,5 @@
 package werger.http;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -49,7 +47,7 @@ class ListeningControllerTest {
     /** Signs in an active contributor. */
     @BeforeEach
     void signIn() {
-        when(signIns.signIn(eq(SUBJECT), any()))
+        when(signIns.signIn(SUBJECT))
                 .thenReturn(Result.ok(new User(
                         UUID.randomUUID(),
                         SUBJECT,

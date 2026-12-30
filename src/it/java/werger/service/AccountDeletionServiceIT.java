@@ -3,6 +3,8 @@ package werger.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
+import java.time.ZoneId;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,7 +16,10 @@ import werger.adapters.db.UserRepo;
 import werger.adapters.db.WorkItemRepo;
 import werger.domain.PointsLedgerEntry;
 import werger.domain.PointsReason;
+import werger.domain.Role;
 import werger.domain.Submission;
+import werger.domain.User;
+import werger.domain.UserStatus;
 import werger.ports.Result;
 
 class AccountDeletionServiceIT {
@@ -29,7 +34,24 @@ class AccountDeletionServiceIT {
         db = ItFixture.open("account-deletion-it");
         workItems = new WorkItemRepo(db.jdbc());
         service = new AccountDeletionService(
-                new UserRepo(db.jdbc()), workItems, db.transactions(), new PackEntryRepo(db.jdbc()), language -> {});
+                new UserRepo(db.jdbc()),
+                workItems,
+                db.transactions(),
+                new PackEntryRepo(db.jdbc()),
+                language -> {},
+                subject -> true);
+    }
+
+    private static User account(UUID id) {
+        return new User(
+                id,
+                "subject-" + id,
+                Role.CONTRIBUTOR,
+                UserStatus.ACTIVE,
+                ZoneId.of("UTC"),
+                Optional.empty(),
+                Optional.empty(),
+                false);
     }
 
     @AfterEach
@@ -57,9 +79,9 @@ class AccountDeletionServiceIT {
         db.jdbc().update("update users set email = 'a@example.com' where id = ?", user);
         Submission kept = syncedContribution(user);
 
-        Result<DeletionError, Void> result = service.delete(user);
+        Result<DeletionError, SignInRecordState> result = service.delete(account(user));
 
-        assertThat(result).isEqualTo(Result.ok(null));
+        assertThat(result).isEqualTo(Result.ok(SignInRecordState.REMOVED));
         assertThat(count("select count(*) from users where id = ? and email is null and status = 'deleted'", user))
                 .isEqualTo(1);
         assertThat(db.statusOf(kept.workItem())).isEqualTo("synced");
@@ -76,7 +98,7 @@ class AccountDeletionServiceIT {
         workItems.tryLease(leased, user, NOW.plusSeconds(1800));
         Submission pending = db.pendingSubmission(user, NOW);
 
-        service.delete(user);
+        service.delete(account(user));
 
         assertThat(db.statusOf(leased)).isEqualTo("available");
         assertThat(db.statusOf(pending.workItem())).isEqualTo("available");
@@ -88,7 +110,7 @@ class AccountDeletionServiceIT {
         UUID leased = db.newItem();
         workItems.tryLease(leased, bystander, NOW.plusSeconds(1800));
 
-        Result<DeletionError, Void> result = service.delete(UUID.randomUUID());
+        Result<DeletionError, SignInRecordState> result = service.delete(account(UUID.randomUUID()));
 
         assertThat(result).isEqualTo(Result.err(new DeletionError.UnknownUser()));
         assertThat(db.statusOf(leased)).isEqualTo("in_progress");

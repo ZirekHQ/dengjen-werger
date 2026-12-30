@@ -19,7 +19,7 @@ import werger.ports.Result;
 
 class SignInServiceTest {
     private static final String SUBJECT = "user-1";
-    private static final Instant DELETED = Instant.parse("2026-11-11T12:00:00.300Z");
+    private static final Instant DELETED = Instant.parse("2026-11-11T12:00:00Z");
     private static final User USER = new User(
             UUID.randomUUID(),
             SUBJECT,
@@ -29,7 +29,7 @@ class SignInServiceTest {
             Optional.empty(),
             Optional.empty(),
             false);
-    private static final Result<SignInError, User> REFUSED = Result.err(new SignInError.SignedInBeforeDeletion());
+    private static final Result<SignInError, User> REFUSED = Result.err(new SignInError.DeletedSubject());
 
     /** Hand-rolled stub: the SQL itself, the rollback and the races are proven in the integration tests. */
     private static class StubUsers extends UserRepo {
@@ -58,32 +58,20 @@ class SignInServiceTest {
         }
     }
 
-    private static Result<SignInError, User> signIn(
-            Optional<Instant> deletion, List<User> stored, Optional<Instant> signedInAt) {
-        return new SignInService(new StubUsers(deletion, stored), NoTransactions.template())
-                .signIn(SUBJECT, signedInAt);
-    }
-
-    private static Result<SignInError, User> afterDeletion(String signedInAt) {
-        return signIn(Optional.of(DELETED), List.of(), Optional.of(Instant.parse(signedInAt)));
+    private static Result<SignInError, User> signIn(Optional<Instant> deletion, List<User> stored) {
+        return new SignInService(new StubUsers(deletion, stored), NoTransactions.template()).signIn(SUBJECT);
     }
 
     @Test
     void aSubjectThatNeverDeletedAnAccountIsAdmitted() {
-        assertThat(signIn(Optional.empty(), List.of(), Optional.empty())).isEqualTo(Result.ok(USER));
-        assertThat(signIn(Optional.empty(), List.of(USER), Optional.empty())).isEqualTo(Result.ok(USER));
+        assertThat(signIn(Optional.empty(), List.of())).isEqualTo(Result.ok(USER));
+        assertThat(signIn(Optional.empty(), List.of(USER))).isEqualTo(Result.ok(USER));
     }
 
     @Test
-    void aSignInFromBeforeTheDeletionIsRefused() {
-        assertThat(afterDeletion("2026-11-11T11:00:00Z")).isEqualTo(REFUSED);
-    }
-
-    @Test
-    void aSignInWithinTheClockToleranceIsRefused() {
-        assertThat(afterDeletion("2026-11-11T12:00:01Z")).isEqualTo(REFUSED);
-        assertThat(afterDeletion("2026-11-11T12:00:01.300Z")).isEqualTo(REFUSED);
-        assertThat(afterDeletion("2026-11-11T12:00:01.301Z")).isEqualTo(Result.ok(USER));
+    void aSubjectThatDeletedAnAccountIsAlwaysRefused() {
+        assertThat(signIn(Optional.of(DELETED), List.of())).isEqualTo(REFUSED);
+        assertThat(signIn(Optional.of(DELETED), List.of(USER))).isEqualTo(REFUSED);
     }
 
     @Test
@@ -96,23 +84,6 @@ class SignInServiceTest {
         };
         SignInService service = new SignInService(users, NoTransactions.template());
 
-        assertThatThrownBy(() -> service.signIn(SUBJECT, Optional.of(DELETED)))
-                .isInstanceOf(IllegalStateException.class);
-    }
-
-    @Test
-    void aSignInAfterTheClockToleranceIsAdmitted() {
-        assertThat(afterDeletion("2026-11-11T12:00:02Z")).isEqualTo(Result.ok(USER));
-    }
-
-    @Test
-    void aSignInWithoutATimeIsRefusedAfterADeletion() {
-        assertThat(signIn(Optional.of(DELETED), List.of(), Optional.empty())).isEqualTo(REFUSED);
-    }
-
-    @Test
-    void aSignInFromBeforeTheDeletionDoesNotReachTheNewAccount() {
-        assertThat(signIn(Optional.of(DELETED), List.of(USER), Optional.of(DELETED.minusSeconds(60))))
-                .isEqualTo(REFUSED);
+        assertThatThrownBy(() -> service.signIn(SUBJECT)).isInstanceOf(IllegalStateException.class);
     }
 }

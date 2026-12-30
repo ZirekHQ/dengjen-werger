@@ -1,7 +1,5 @@
 package werger.http;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -57,7 +55,7 @@ class InviteControllerTest {
 
     @BeforeEach
     void signIn() {
-        when(signIns.signIn(eq(SUBJECT), any())).thenReturn(Result.ok(ACTIVE));
+        when(signIns.signIn(SUBJECT)).thenReturn(Result.ok(ACTIVE));
     }
 
     private static MockHttpServletRequestBuilder signedIn(String path) {
@@ -124,6 +122,15 @@ class InviteControllerTest {
         expectRefusal(new InviteError.Used(), 409, "invite-used", "somebody has already used this invitation link");
         expectRefusal(new InviteError.Expired(), 409, "invite-expired", "this invitation link has expired");
         expectRefusal(new InviteError.NotActive(), 403, "not-active", "account is no longer active");
+    }
+
+    @Test
+    void an_account_deleted_during_the_request_is_told_to_sign_in_again() throws Exception {
+        when(service.invite(ACTIVE, "kmr")).thenReturn(Result.err(new InviteError.AccountDeleted()));
+        when(service.accept(ACTIVE, "abc")).thenReturn(Result.err(new InviteError.AccountDeleted()));
+
+        mvc.perform(signedIn(INVITES)).andExpect(status().isUnauthorized());
+        mvc.perform(signedIn(ACCEPT)).andExpect(status().isUnauthorized());
     }
 
     @Test

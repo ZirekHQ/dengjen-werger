@@ -2,9 +2,11 @@ package werger.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.nimbusds.jose.JOSEException;
@@ -23,12 +25,12 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -42,6 +44,9 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 class SupabaseAuthTest {
     private static final String ISSUER = "https://test-project.supabase.co/auth/v1";
+    private static final String POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+            + "media-src blob:; connect-src 'self' https://test-project.supabase.co; base-uri 'none'; "
+            + "form-action 'none'; frame-ancestors 'none'";
 
     @Autowired
     private MockMvc mvc;
@@ -72,14 +77,39 @@ class SupabaseAuthTest {
     }
 
     @Test
-    void thePageAndItsSignInSettingsNeedNoToken() throws Exception {
-        mvc.perform(get("/")).andExpect(status().isOk());
+    void thePagesFilesNeedNoToken() throws Exception {
         mvc.perform(get("/app.js")).andExpect(status().isOk());
         mvc.perform(get("/app.css")).andExpect(status().isOk());
-        mvc.perform(get("/page-config"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/", "/index.html"})
+    void thePageCarriesItsSignInSettingsAndPolicyWithoutAToken(String path) throws Exception {
+        mvc.perform(get(path))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.supabaseUrl").value("https://test-project.supabase.co"))
-                .andExpect(jsonPath("$.publishableKey").value("test-publishable-key"));
+                .andExpect(content().contentType("text/html;charset=UTF-8"))
+                .andExpect(content()
+                        .string(containsString(
+                                "<meta name=\"supabase-url\" content=\"https://test-project.supabase.co\">")))
+                .andExpect(content()
+                        .string(containsString(
+                                "<meta name=\"supabase-publishable-key\" content=\"test-publishable-key\">")))
+                .andExpect(content().string(containsString("/ˈwelat/")))
+                .andExpect(header().string("Content-Security-Policy", POLICY))
+                .andExpect(header().string("Cache-Control", containsString("no-store")));
+    }
+
+    @Test
+    void anApiAnswerCarriesThePolicyToo() throws Exception {
+        mvc.perform(get("/anything"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("Content-Security-Policy", POLICY));
+    }
+
+    @Test
+    void theOldSettingsRouteIsNeitherPublicNorServed() throws Exception {
+        mvc.perform(get("/page-config")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/page-config").with(jwt())).andExpect(status().isNotFound());
     }
 
     @Test
@@ -98,6 +128,25 @@ class SupabaseAuthTest {
         assertThatThrownBy(() -> SupabaseAuth.issuer("http://abcd.supabase.co"))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> SupabaseAuth.issuer("")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "https://example.org",
+                "https://supabase.co",
+                "https://abcd.supabase.co.example.org",
+                "https://example.org/abcd.supabase.co",
+                "https://abcd.supabase.co@example.org",
+                "https://abcd.supabase.co/path",
+                "https://abcd.supabase.co:8443",
+                "https://a.b.supabase.co",
+                "https://ABCD.supabase.co",
+                "https://abcd.supabase.co\n.example.org",
+                "https://abcd.supabase.co; script-src *"
+            })
+    void anAddressThatIsNotASupabaseProjectIsRefused(String address) {
+        assertThatThrownBy(() -> SupabaseAuth.issuer(address)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
@@ -134,31 +183,6 @@ class SupabaseAuthTest {
         Jwt decoded = SupabaseAuth.decoder(issuer).decode(sign(key, issuer, "authenticated"));
 
         assertThat(decoded.getSubject()).isEqualTo("user-1");
-    }
-
-    @Test
-    void theDecoderInventsNoIssueTimeForATokenWithoutOne() throws Exception {
-        ECKey key = new ECKeyGenerator(Curve.P_256).keyID("k1").generate();
-        String issuer = serveKeys(new JWKSet(key.toPublicJWK()));
-
-        Jwt decoded = SupabaseAuth.decoder(issuer).decode(sign(key, issuer, "authenticated"));
-
-        assertThat(decoded.getIssuedAt()).isNull();
-    }
-
-    @Test
-    void theDecoderReadsTheSignInTimeOfARefreshedToken() throws Exception {
-        ECKey key = new ECKeyGenerator(Curve.P_256).keyID("k1").generate();
-        String issuer = serveKeys(new JWKSet(key.toPublicJWK()));
-        Instant signedInAt = Instant.now().minusSeconds(7200).truncatedTo(ChronoUnit.SECONDS);
-        JWTClaimsSet claims = claims(issuer, "authenticated")
-                .issueTime(new Date())
-                .claim("amr", List.of(Map.of("method", "otp", "timestamp", signedInAt.getEpochSecond())))
-                .build();
-
-        Jwt decoded = SupabaseAuth.decoder(issuer).decode(sign(key, claims));
-
-        assertThat(SignInTime.of(decoded)).contains(signedInAt);
     }
 
     @Test

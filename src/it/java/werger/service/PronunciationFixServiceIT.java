@@ -40,7 +40,8 @@ class PronunciationFixServiceIT {
     void connect() {
         db = ItFixture.open("pronunciation-fix-it");
         fixes = new PronunciationFixRepo(db.jdbc());
-        service = new PronunciationFixService(fixes, db.transactions(), Clock.fixed(NOW, ZoneOffset.UTC));
+        AccountGuard accounts = new AccountGuard(new UserRepo(db.jdbc()), db.transactions());
+        service = new PronunciationFixService(fixes, accounts, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @AfterEach

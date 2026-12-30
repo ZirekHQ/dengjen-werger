@@ -1,11 +1,8 @@
 package werger.service;
 
 import java.time.Clock;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.transaction.TransactionStatus;
-import org.springframework.transaction.support.TransactionTemplate;
 import werger.adapters.db.PronunciationFixRepo;
 import werger.domain.PronunciationFix;
 import werger.domain.PronunciationFixReview;
@@ -20,12 +17,12 @@ import werger.ports.Result;
  */
 public class PronunciationFixService {
     private final PronunciationFixRepo fixes;
-    private final TransactionTemplate transactions;
+    private final AccountGuard accounts;
     private final Clock clock;
 
-    public PronunciationFixService(PronunciationFixRepo fixes, TransactionTemplate transactions, Clock clock) {
+    public PronunciationFixService(PronunciationFixRepo fixes, AccountGuard accounts, Clock clock) {
         this.fixes = fixes;
-        this.transactions = transactions;
+        this.accounts = accounts;
         this.clock = clock;
     }
 
@@ -51,8 +48,12 @@ public class PronunciationFixService {
         return LexiconRow.parseNote(note)
                 .fold(
                         Result::err,
-                        kept -> Result.ok(fixes.insert(new PronunciationFix(
-                                UUID.randomUUID(), language, word, say, kept, submitter, clock.instant()))));
+                        kept -> insert(new PronunciationFix(
+                                UUID.randomUUID(), language, word, say, kept, submitter, clock.instant())));
+    }
+
+    private Result<LexiconRowError, PronunciationFix> insert(PronunciationFix fix) {
+        return accounts.save(fix.submitter(), new LexiconRowError.AccountDeleted(), () -> Result.ok(fixes.insert(fix)));
     }
 
     public Optional<PronunciationFix> nextForReview(UUID reviewerId) {
@@ -67,16 +68,15 @@ public class PronunciationFixService {
         }
         PronunciationFixReview review =
                 new PronunciationFixReview(fix.id(), reviewer, verdict, comment, clock.instant());
-        return Objects.requireNonNull(transactions.execute(status -> decide(status, review)));
+        return accounts.save(reviewer, new ReviewError.AccountDeleted(), () -> decide(review));
     }
 
     /** The status-gated transition runs first so that of two racing reviewers only one reaches the review insert. */
-    private Result<ReviewError, Void> decide(TransactionStatus status, PronunciationFixReview review) {
+    private Result<ReviewError, Void> decide(PronunciationFixReview review) {
         PronunciationFixStatus outcome = review.verdict() == ReviewVerdict.APPROVED
                 ? PronunciationFixStatus.APPROVED
                 : PronunciationFixStatus.REJECTED;
         if (!fixes.decide(review.fix(), outcome)) {
-            status.setRollbackOnly();
             return Result.err(new ReviewError.AlreadyDecided());
         }
         fixes.insertReview(review);

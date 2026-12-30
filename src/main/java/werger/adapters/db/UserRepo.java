@@ -69,9 +69,30 @@ public class UserRepo {
     }
 
     /**
+     * Keeps both accounts, which may be the same one, from being purged until the transaction ends. A purge that is
+     * already running is waited for. It holds nothing outside a transaction.
+     *
+     * @param actor the account that saves
+     * @param other another account the save writes for
+     * @return false when the account of {@code actor} is deleted
+     */
+    public boolean lockUnlessDeleted(UUID actor, UUID other) {
+        // Share locks: a purge's "for update" waits for them, and they wait for it. The id order matches for all
+        // callers.
+        return !jdbc.queryForList(
+                        "select id = ? and status = 'deleted' from users where id in (?, ?) order by id for share",
+                        Boolean.class,
+                        actor,
+                        actor,
+                        other)
+                .contains(true);
+    }
+
+    /**
      * Strips the personal details and marks the account deleted, keeping the row so contributions stay attributed.
      * The volunteer's credit becomes none; their sources stay, because a published pack names them. Also records a hash
-     * of the provider subject with the time, for {@link #findDeletion}. Purging twice is harmless.
+     * of the provider subject with the time, for {@link #findDeletion}, and the subject itself until its sign-in record
+     * is deleted. Purging twice is harmless.
      *
      * <p>Call it in a transaction, so that no request sees one change without the others.
      *
@@ -80,6 +101,7 @@ public class UserRepo {
      */
     public boolean purge(UUID id) {
         recordDeletion(id);
+        recordSignInRemoval(id);
         int rows = jdbc.update("""
                 update users
                 set email = null, email_opt_in = false, auth_provider_ref = null, status = 'deleted'
@@ -87,6 +109,15 @@ public class UserRepo {
                 """, id);
         jdbc.update("update volunteer_terms set credit_kind = 'none', credit_text = null where user_id = ?", id);
         return rows == 1;
+    }
+
+    private void recordSignInRemoval(UUID id) {
+        jdbc.update("""
+                insert into sign_in_removals (subject)
+                select auth_provider_ref from users
+                where id = ? and auth_provider_ref is not null
+                on conflict (subject) do nothing
+                """, id);
     }
 
     private void recordDeletion(UUID id) {

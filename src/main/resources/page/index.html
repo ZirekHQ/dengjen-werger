@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="supabase-url" content="{{supabaseUrl}}">
+  <meta name="supabase-publishable-key" content="{{publishableKey}}">
   <title>Dengjen Werger: pronunciation</title>
   <link rel="stylesheet" href="app.css">
   <script type="module" src="app.js"></script>
@@ -78,6 +80,19 @@
         <button type="button" id="approve">Approve</button>
         <button type="button" id="reject">Reject</button>
       </div>
+    </section>
+
+    <section id="account" aria-labelledby="account-heading" hidden>
+      <h2 id="account-heading">Your account</h2>
+      <button type="button" id="delete-start">Delete my account</button>
+      <fieldset id="delete-confirm" aria-labelledby="delete-question" hidden>
+        <p id="delete-question">Delete your account? This cannot be undone. Werger removes your email address,
+          name credit and sign-in record. If the sign-in record cannot be removed at once, Werger keeps trying. Your
+          approved contributions and their sources stay. A name credit already published in eDeng stays in those
+          published versions. Supabase, our sign-in provider, may keep your email address in its audit log.</p>
+        <button type="button" id="delete-yes">Yes, delete my account</button>
+        <button type="button" id="delete-cancel">Keep my account</button>
+      </fieldset>
     </section>
   </main>
 </body>

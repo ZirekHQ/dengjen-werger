@@ -165,6 +165,7 @@ public final class ItFixture implements AutoCloseable {
             jdbc.update("delete from users where auth_provider_ref like ?", adapter + "-%");
             jdbc.update("delete from languages where code like ?", "x-" + adapter + "-%");
             createdUsers.forEach(this::deleteWithTheirFixes);
+            subjects.forEach(subject -> jdbc.update("delete from sign_in_removals where subject = ?", subject));
             subjects.forEach(subject -> jdbc.update(
                     "delete from account_deletions where subject_hash = sha256(convert_to(?, 'UTF8'))", subject));
         } finally {

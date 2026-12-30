@@ -40,6 +40,7 @@ import werger.adapters.db.Db;
 import werger.adapters.db.DbConfig;
 import werger.adapters.db.ItFixture;
 import werger.adapters.db.PackEntryRepo;
+import werger.adapters.db.UserRepo;
 import werger.domain.Contributor;
 import werger.domain.Credit;
 import werger.domain.PackEntry;
@@ -106,7 +107,7 @@ class PackPublisherIT {
         fixture = ItFixture.open("packpublisher");
         entries = new PackEntryRepo(fixture.jdbc());
         publisher = publisher(target, Duration.ofSeconds(10));
-        service = new PackEntryService(entries, fixture.transactions(), Clock.systemUTC());
+        service = serviceOn(entries);
         submitter = fixture.newUser();
         language = newCode();
         landedBase();
@@ -744,7 +745,12 @@ class PackPublisherIT {
                 return read;
             }
         };
-        return new PackEntryService(repo, fixture.transactions(), Clock.systemUTC());
+        return serviceOn(repo);
+    }
+
+    private PackEntryService serviceOn(PackEntryRepo repo) {
+        AccountGuard accounts = new AccountGuard(new UserRepo(fixture.jdbc()), fixture.transactions());
+        return new PackEntryService(repo, accounts, Clock.systemUTC());
     }
 
     @Test

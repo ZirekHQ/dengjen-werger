@@ -20,6 +20,9 @@ public sealed interface LexiconRowError {
     /** A column's input is longer than {@code limit} characters. */
     record TooLong(Column column, int limit) implements LexiconRowError {}
 
+    /** Not a fault of the input: the account was deleted after the request signed in. */
+    record AccountDeleted() implements LexiconRowError {}
+
     /** The columns of a lexicon row that a volunteer types. */
     enum Column {
         WRITTEN,

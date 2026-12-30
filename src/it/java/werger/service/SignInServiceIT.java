@@ -2,7 +2,6 @@ package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -29,7 +28,7 @@ import werger.ports.Result;
 
 class SignInServiceIT {
     private static final int REQUESTS = 8;
-    private static final Result<SignInError, User> REFUSED = Result.err(new SignInError.SignedInBeforeDeletion());
+    private static final Result<SignInError, User> REFUSED = Result.err(new SignInError.DeletedSubject());
 
     private ItFixture db;
     private UserRepo users;
@@ -42,7 +41,12 @@ class SignInServiceIT {
         users = new UserRepo(db.jdbc());
         service = new SignInService(users, db.transactions());
         deletions = new AccountDeletionService(
-                users, new WorkItemRepo(db.jdbc()), db.transactions(), new PackEntryRepo(db.jdbc()), language -> {});
+                users,
+                new WorkItemRepo(db.jdbc()),
+                db.transactions(),
+                new PackEntryRepo(db.jdbc()),
+                language -> {},
+                subject -> true);
     }
 
     @AfterEach
@@ -52,16 +56,8 @@ class SignInServiceIT {
         }
     }
 
-    private static Optional<Instant> beforeTheDeletion() {
-        return Optional.of(Instant.now().minusSeconds(60));
-    }
-
-    private static Optional<Instant> afterTheDeletion() {
-        return Optional.of(Instant.now().plusSeconds(60));
-    }
-
-    private User admitted(String subject, Optional<Instant> signedInAt) {
-        User user = service.signIn(subject, signedInAt).fold(SignInServiceIT::unexpected, found -> found);
+    private User admitted(String subject) {
+        User user = service.signIn(subject).fold(SignInServiceIT::unexpected, found -> found);
         db.remember(user.id());
         return user;
     }
@@ -79,7 +75,7 @@ class SignInServiceIT {
     void aFirstSignInCreatesAnActiveContributor() {
         String subject = db.newSubject();
 
-        User user = admitted(subject, beforeTheDeletion());
+        User user = admitted(subject);
 
         assertThat(user.authProviderRef()).isEqualTo(subject);
         assertThat(user.role()).isEqualTo(Role.CONTRIBUTOR);
@@ -93,40 +89,26 @@ class SignInServiceIT {
     @Test
     void aLaterSignInFindsTheSameUser() {
         String subject = db.newSubject();
-        User first = admitted(subject, beforeTheDeletion());
+        User first = admitted(subject);
 
-        assertThat(admitted(subject, afterTheDeletion())).isEqualTo(first);
+        assertThat(admitted(subject)).isEqualTo(first);
         assertThat(accountsOf(subject)).isEqualTo(1);
     }
 
     @Test
-    void aTokenFromBeforeTheDeletionCreatesNoAccount() {
+    void aDeletedSubjectNeverGetsAnotherAccount() {
         String subject = db.newSubject();
-        deletions.delete(admitted(subject, beforeTheDeletion()).id());
+        deletions.delete(admitted(subject));
 
-        assertThat(service.signIn(subject, beforeTheDeletion())).isEqualTo(REFUSED);
-        assertThat(service.signIn(subject, Optional.empty())).isEqualTo(REFUSED);
+        assertThat(service.signIn(subject)).isEqualTo(REFUSED);
         assertThat(accountsOf(subject)).isZero();
-    }
-
-    @Test
-    void aSignInAfterTheDeletionCreatesANewAccountThatOldTokensDoNotReach() {
-        String subject = db.newSubject();
-        User deleted = admitted(subject, beforeTheDeletion());
-        deletions.delete(deleted.id());
-
-        User fresh = admitted(subject, afterTheDeletion());
-
-        assertThat(fresh.id()).isNotEqualTo(deleted.id());
-        assertThat(service.signIn(subject, beforeTheDeletion())).isEqualTo(REFUSED);
-        assertThat(service.signIn(subject, afterTheDeletion())).isEqualTo(Result.ok(fresh));
     }
 
     @Test
     void simultaneousFirstSignInsCreateOneUser() throws Exception {
         String subject = db.newSubject();
 
-        List<Result<SignInError, User>> results = race(() -> service.signIn(subject, beforeTheDeletion()), () -> {});
+        List<Result<SignInError, User>> results = race(() -> service.signIn(subject), () -> {});
 
         assertThat(results).hasSize(REQUESTS).allMatch(Result.Ok.class::isInstance);
         assertThat(results.stream().distinct()).hasSize(1);
@@ -136,18 +118,17 @@ class SignInServiceIT {
     @RepeatedTest(20)
     void requestsThatRaceADeletionLeaveNoAccount() throws Exception {
         String subject = db.newSubject();
-        UUID user = admitted(subject, beforeTheDeletion()).id();
+        User user = admitted(subject);
 
-        List<Result<SignInError, User>> results =
-                race(() -> service.signIn(subject, beforeTheDeletion()), () -> deletions.delete(user));
+        List<Result<SignInError, User>> results = race(() -> service.signIn(subject), () -> deletions.delete(user));
 
         assertThat(results)
                 .hasSize(REQUESTS)
                 .allSatisfy(result -> assertThat(
                                 result.<Optional<UUID>>fold(_ -> Optional.empty(), found -> Optional.of(found.id())))
-                        .isIn(Optional.empty(), Optional.of(user)));
+                        .isIn(Optional.empty(), Optional.of(user.id())));
         assertThat(accountsOf(subject)).isZero();
-        assertThat(statusOf(user)).isEqualTo("deleted");
+        assertThat(statusOf(user.id())).isEqualTo("deleted");
     }
 
     private String statusOf(UUID user) {
@@ -215,10 +196,9 @@ class SignInServiceIT {
         var slow = new SignInService(paused, db.transactions());
 
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            Future<Result<SignInError, User>> request =
-                    executor.submit(() -> slow.signIn(subject, beforeTheDeletion()));
+            Future<Result<SignInError, User>> request = executor.submit(() -> slow.signIn(subject));
             await(paused.reached);
-            UUID user = admitted(subject, beforeTheDeletion()).id();
+            UUID user = admitted(subject).id();
             db.transactions().executeWithoutResult(_ -> {
                 users.purge(user);
                 paused.resume.countDown();

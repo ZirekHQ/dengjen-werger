@@ -3,13 +3,11 @@ package werger.service;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.springframework.dao.PessimisticLockingFailureException;
-import org.springframework.transaction.support.TransactionTemplate;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Credit;
 import werger.domain.EntryView;
@@ -29,22 +27,21 @@ import werger.ports.Result;
  */
 public class PackEntryService {
     private final PackEntryRepo entries;
-    private final TransactionTemplate transactions;
+    private final AccountGuard accounts;
     private final Clock clock;
     private final Consumer<String> changed;
 
-    public PackEntryService(PackEntryRepo entries, TransactionTemplate transactions, Clock clock) {
-        this(entries, transactions, clock, language -> {});
+    public PackEntryService(PackEntryRepo entries, AccountGuard accounts, Clock clock) {
+        this(entries, accounts, clock, language -> {});
     }
 
     /**
      * {@code changed} hears the language of each verdict, override, change and withdrawal, after it has committed: any
      * of them can change what the language's pack holds.
      */
-    public PackEntryService(
-            PackEntryRepo entries, TransactionTemplate transactions, Clock clock, Consumer<String> changed) {
+    public PackEntryService(PackEntryRepo entries, AccountGuard accounts, Clock clock, Consumer<String> changed) {
         this.entries = entries;
-        this.transactions = transactions;
+        this.accounts = accounts;
         this.clock = clock;
         this.changed = changed;
     }
@@ -56,11 +53,15 @@ public class PackEntryService {
         if (field.isPresent()) {
             return Result.err(new EntryError.EmailAddress(field.get()));
         }
-        if (!entries.saveTerms(by.id(), sources, credit)) {
-            return Result.err(new EntryError.NotActive());
+        Result<EntryError, Void> stored = atomically(by.id(), () -> storeTerms(by.id(), sources, credit));
+        if (stored instanceof Result.Ok<EntryError, Void>) {
+            entries.languagesOf(by.id()).forEach(changed);
         }
-        entries.languagesOf(by.id()).forEach(changed);
-        return Result.ok(null);
+        return stored;
+    }
+
+    private Result<EntryError, Void> storeTerms(UUID user, String sources, Credit credit) {
+        return entries.saveTerms(user, sources, credit) ? Result.ok(null) : Result.err(new EntryError.NotActive());
     }
 
     private static Optional<EntryError> address(PackEntry entry) {
@@ -73,7 +74,11 @@ public class PackEntryService {
         if (Emails.in(language.name())) {
             return Result.err(new EntryError.EmailAddress("name"));
         }
-        return entries.createLanguage(language, by.id()) ? Result.ok(language) : Result.err(new EntryError.Conflict());
+        return atomically(
+                by.id(),
+                () -> entries.createLanguage(language, by.id())
+                        ? Result.ok(language)
+                        : Result.err(new EntryError.Conflict()));
     }
 
     public List<EntryView> list(String language) {
@@ -94,7 +99,7 @@ public class PackEntryService {
         if (refused.isPresent()) {
             return Result.err(refused.get());
         }
-        return atomically(() -> store(by, entry));
+        return atomically(by.id(), () -> store(by, entry));
     }
 
     /**
@@ -117,7 +122,7 @@ public class PackEntryService {
                 if (refused.isPresent()) {
                     yield Result.err(refused.get());
                 }
-                yield announced(entry.language(), atomically(() -> swap(id, entry)));
+                yield announced(entry.language(), atomically(by.id(), () -> swap(id, entry)));
             }
         };
     }
@@ -131,7 +136,7 @@ public class PackEntryService {
         return switch (owned(by, id)) {
             case Result.Err<EntryError, EntryView>(EntryError error) -> Result.err(error);
             case Result.Ok<EntryError, EntryView>(EntryView old) ->
-                announced(old.entry().language(), atomically(() -> takeBack(id)));
+                announced(old.entry().language(), atomically(by.id(), () -> takeBack(id)));
         };
     }
 
@@ -187,7 +192,8 @@ public class PackEntryService {
         if (language.isEmpty() || read.isEmpty()) {
             return Result.err(new EntryError.NotFound());
         }
-        return announced(language.get(), atomically(() -> confirmAlone(id, read.get(), maintainer.id())));
+        return announced(
+                language.get(), atomically(maintainer.id(), () -> confirmAlone(id, read.get(), maintainer.id())));
     }
 
     private Result<EntryError, PackEntryStatus> confirmAlone(UUID id, ReviewState from, UUID maintainer) {
@@ -204,7 +210,7 @@ public class PackEntryService {
         // Read once, checked here: move() refuses if the entry was marked or reopened since the read.
         return after(from, judgement.verdict())
                 .filter(to -> !from.overriddenBy().equals(Optional.of(judgement.reviewer())))
-                .map(to -> atomically(() -> settle(id, from, to, judgement)))
+                .map(to -> atomically(judgement.reviewer(), () -> settle(id, from, to, judgement)))
                 .orElseGet(() -> Result.err(new EntryError.Conflict()));
     }
 
@@ -241,16 +247,10 @@ public class PackEntryService {
         return entries.restoreLanded(id) ? Result.ok(answer) : Result.err(new EntryError.Conflict());
     }
 
-    /** Runs {@code work} in one transaction, which an error or a lost lock rolls back. */
-    private <T> Result<EntryError, T> atomically(Supplier<Result<EntryError, T>> work) {
+    /** Runs {@code work} as a save of {@code actor}, which an error or a lost lock rolls back. */
+    private <T> Result<EntryError, T> atomically(UUID actor, Supplier<Result<EntryError, T>> work) {
         try {
-            return Objects.requireNonNull(transactions.execute(status -> {
-                Result<EntryError, T> result = work.get();
-                if (result instanceof Result.Err<EntryError, T>) {
-                    status.setRollbackOnly();
-                }
-                return result;
-            }));
+            return accounts.save(actor, new EntryError.AccountDeleted(), work);
         } catch (PessimisticLockingFailureException _) {
             return Result.err(new EntryError.Conflict());
         }

@@ -1,9 +1,7 @@
 package werger.http;
 
-import java.net.URI;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -18,7 +16,6 @@ import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
-import org.springframework.security.oauth2.jwt.MappedJwtClaimSetConverter;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
 
@@ -31,27 +28,31 @@ public class SupabaseAuth {
     /** The audience Supabase puts on a signed-in user's token; anonymous and service tokens carry other roles. */
     static final String AUDIENCE = "authenticated";
 
-    private static final MappedJwtClaimSetConverter DEFAULT_CLAIM_TYPES =
-            MappedJwtClaimSetConverter.withDefaults(Map.of());
+    // Strict, because the value goes into the policy header and must not hold ";" or whitespace.
+    private static final Pattern PROJECT_URL = Pattern.compile("https://[a-z0-9-]+\\.supabase\\.co");
 
     /** Paths served without a token. */
-    private static final String[] PUBLIC_PATHS = {"/healthz", "/", "/index.html", "/app.js", "/app.css", "/page-config"
-    };
+    private static final String[] PUBLIC_PATHS = {"/healthz", "/", "/index.html", "/app.js", "/app.css"};
 
     /**
      * Every route needs a valid token except the health check, which the platform probes without one, and the page
-     * itself with its sign-in settings, which a visitor loads before signing in.
+     * itself, which a visitor loads before signing in. Every answer carries a Content Security Policy that lets the
+     * page reach this server and the project's Supabase only.
      *
      * @param http the security builder Spring passes in
+     * @param projectUrl the Supabase project URL
      * @return the filter chain
      * @throws Exception if the builder rejects the configuration
      */
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, @Value("${werger.auth.supabase-url}") String projectUrl)
+            throws Exception {
+        String policy = contentSecurityPolicy(checkedProjectUrl(projectUrl));
         return http.authorizeHttpRequests(requests -> requests.requestMatchers(PUBLIC_PATHS)
                         .permitAll()
                         .anyRequest()
                         .authenticated())
+                .headers(headers -> headers.contentSecurityPolicy(csp -> csp.policyDirectives(policy)))
                 .oauth2ResourceServer(server -> server.jwt(Customizer.withDefaults()))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .build();
@@ -82,23 +83,7 @@ public class SupabaseAuth {
                 })
                 .build();
         decoder.setJwtValidator(validator(issuer));
-        decoder.setClaimSetConverter(SupabaseAuth::typedClaims);
         return decoder;
-    }
-
-    /**
-     * Spring's default claim types, without the {@code iat} Spring derives from {@code exp} when a token has none: that
-     * made-up time lies in the future and would pass for a recent sign-in.
-     *
-     * @param claims the claims as the token carries them
-     * @return the claims as {@link Jwt} expects them
-     */
-    private static Map<String, Object> typedClaims(Map<String, Object> claims) {
-        Map<String, Object> typed = new HashMap<>(DEFAULT_CLAIM_TYPES.convert(claims));
-        if (claims.get(JwtClaimNames.IAT) == null) {
-            typed.remove(JwtClaimNames.IAT);
-        }
-        return typed;
     }
 
     /**
@@ -106,15 +91,32 @@ public class SupabaseAuth {
      *
      * @param projectUrl the Supabase project URL, with or without a trailing slash
      * @return the project's Auth issuer
-     * @throws IllegalArgumentException if the URL is blank or not an absolute https URL
+     * @throws IllegalArgumentException if the URL is not {@code https://<project>.supabase.co}
      */
     static String issuer(String projectUrl) {
+        return checkedProjectUrl(projectUrl) + "/auth/v1";
+    }
+
+    /**
+     * The project URL, refused unless it names a Supabase project.
+     *
+     * @param projectUrl the configured Supabase project URL
+     * @return the URL without surrounding spaces or trailing slashes
+     * @throws IllegalArgumentException if the URL is not {@code https://<project>.supabase.co}
+     */
+    static String checkedProjectUrl(String projectUrl) {
         String trimmed = projectUrl(projectUrl);
-        URI uri = URI.create(trimmed);
-        if (!"https".equals(uri.getScheme()) || uri.getHost() == null) {
-            throw new IllegalArgumentException("werger.auth.supabase-url must be an https URL, got: " + projectUrl);
+        if (!PROJECT_URL.matcher(trimmed).matches()) {
+            throw new IllegalArgumentException(
+                    "werger.auth.supabase-url must look like https://abcd.supabase.co, got: " + projectUrl);
         }
-        return trimmed + "/auth/v1";
+        return trimmed;
+    }
+
+    private static String contentSecurityPolicy(String supabaseUrl) {
+        return "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob:; "
+                + "connect-src 'self' " + supabaseUrl + "; base-uri 'none'; form-action 'none'; "
+                + "frame-ancestors 'none'";
     }
 
     /**
@@ -123,7 +125,7 @@ public class SupabaseAuth {
      * @param projectUrl the configured Supabase project URL
      * @return the URL as the issuer and the page expect it
      */
-    static String projectUrl(String projectUrl) {
+    public static String projectUrl(String projectUrl) {
         String trimmed = projectUrl.strip();
         int end = trimmed.length();
         while (end > 0 && trimmed.charAt(end - 1) == '/') {

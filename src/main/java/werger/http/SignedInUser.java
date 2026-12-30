@@ -52,8 +52,8 @@ public class SignedInUser implements HandlerMethodArgumentResolver {
      * @param webRequest unused
      * @param binderFactory unused
      * @return the active signed-in user
-     * @throws ResponseStatusException 401 without a verified token or with one from before the account's deletion, 403
-     *     for a suspended user
+     * @throws ResponseStatusException 401 without a verified token or for a subject that deleted its account, 403 for a
+     *     suspended user
      */
     @Override
     public User resolveArgument(
@@ -73,7 +73,7 @@ public class SignedInUser implements HandlerMethodArgumentResolver {
     }
 
     private User admitted(Jwt token) {
-        return switch (signIns.signIn(token.getSubject(), SignInTime.of(token))) {
+        return switch (signIns.signIn(token.getSubject())) {
             case Result.Ok<SignInError, User>(User user) -> user;
             case Result.Err<SignInError, User>(SignInError reason) -> throw refused(reason);
         };
@@ -81,8 +81,12 @@ public class SignedInUser implements HandlerMethodArgumentResolver {
 
     private static ResponseStatusException refused(SignInError reason) {
         return switch (reason) {
-            case SignInError.SignedInBeforeDeletion _ ->
-                new ResponseStatusException(HttpStatus.UNAUTHORIZED, "account deleted, sign in again");
+            case SignInError.DeletedSubject _ -> accountDeleted();
         };
+    }
+
+    /** The answer to a request of a deleted account, whether it is refused at sign-in or when it saves. */
+    static ResponseStatusException accountDeleted() {
+        return new ResponseStatusException(HttpStatus.UNAUTHORIZED, "this sign-in belongs to a deleted account");
     }
 }

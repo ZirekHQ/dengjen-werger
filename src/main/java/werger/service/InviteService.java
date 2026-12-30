@@ -7,10 +7,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.transaction.support.TransactionTemplate;
 import werger.adapters.db.InviteRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Invite;
@@ -33,7 +31,7 @@ public class InviteService {
 
     private final InviteRepo invites;
     private final PackEntryRepo speakers;
-    private final TransactionTemplate transactions;
+    private final AccountGuard accounts;
     private final Clock clock;
     private final String siteRoot;
     private final SecureRandom random = new SecureRandom();
@@ -45,10 +43,10 @@ public class InviteService {
      *     or fragment
      */
     public InviteService(
-            InviteRepo invites, PackEntryRepo speakers, TransactionTemplate transactions, Clock clock, String baseUrl) {
+            InviteRepo invites, PackEntryRepo speakers, AccountGuard accounts, Clock clock, String baseUrl) {
         this.invites = invites;
         this.speakers = speakers;
-        this.transactions = transactions;
+        this.accounts = accounts;
         this.clock = clock;
         this.siteRoot = siteRoot(baseUrl);
     }
@@ -61,7 +59,7 @@ public class InviteService {
         if (!speakers.isSpeaker(language, inviter.id())) {
             return Result.err(new InviteError.NotSpeaker());
         }
-        return Objects.requireNonNull(transactions.execute(_ -> newLink(inviter.id(), language)));
+        return accounts.save(inviter.id(), new InviteError.AccountDeleted(), () -> newLink(inviter.id(), language));
     }
 
     // Nothing else locks a speaker's row, so no transaction that waits here can hold what the holder waits for.
@@ -81,7 +79,7 @@ public class InviteService {
      * when somebody has used the link, unless the link has expired; the link is not marked as used.
      */
     public Result<InviteError, String> accept(User user, String token) {
-        return Objects.requireNonNull(transactions.execute(_ -> redeem(user.id(), token)));
+        return accounts.save(user.id(), new InviteError.AccountDeleted(), () -> redeem(user.id(), token));
     }
 
     // Accepts lock the account, then the link and its sender. Account locks are shared, so accepts cannot deadlock.

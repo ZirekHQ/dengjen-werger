@@ -60,7 +60,8 @@ class InviteIT {
     }
 
     private InviteService service(InviteRepo repo) {
-        return new InviteService(repo, speakers, db.transactions(), Clock.systemUTC(), "http://localhost:8080");
+        AccountGuard accounts = new AccountGuard(new UserRepo(db.jdbc()), db.transactions());
+        return new InviteService(repo, speakers, accounts, Clock.systemUTC(), "http://localhost:8080");
     }
 
     private User user() {
@@ -184,9 +185,8 @@ class InviteIT {
         setStatus(suspended, "suspended");
         new UserRepo(db.jdbc()).purge(purged.id());
 
-        for (User gone : List.of(suspended, purged)) {
-            assertThat(service.accept(gone, token)).isEqualTo(Result.err(new InviteError.NotActive()));
-        }
+        assertThat(service.accept(suspended, token)).isEqualTo(Result.err(new InviteError.NotActive()));
+        assertThat(service.accept(purged, token)).isEqualTo(Result.err(new InviteError.AccountDeleted()));
 
         assertThat(acceptedBy(token)).isEmpty();
         assertThat(db.jdbc()

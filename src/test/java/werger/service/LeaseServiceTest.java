@@ -15,6 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import werger.adapters.db.WorkItemRepo;
 import werger.domain.WorkItem;
 import werger.domain.WorkItemStatus;
+import werger.ports.Result;
 
 class LeaseServiceTest {
     private static final Instant NOW = Instant.parse("2026-09-01T12:00:00Z");
@@ -45,7 +46,21 @@ class LeaseServiceTest {
     }
 
     private static LeaseService service(StubRepo repo) {
-        return new LeaseService(repo, Clock.fixed(NOW, ZoneOffset.UTC));
+        return service(repo, NoTransactions.accounts());
+    }
+
+    private static LeaseService service(StubRepo repo, AccountGuard accounts) {
+        return new LeaseService(repo, accounts, Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    @Test
+    void aDeletedAccountLeasesNothingAndNoFurtherCandidateIsTried() {
+        StubRepo repo = new StubRepo(Set.of());
+        LeaseService service = service(repo, NoTransactions.deletedAccounts());
+
+        assertThat(service.leaseNext(List.of(item(), item()), USER))
+                .isEqualTo(Result.err(new LeaseError.AccountDeleted()));
+        assertThat(repo.attempted).isEmpty();
     }
 
     @Test
@@ -54,7 +69,7 @@ class LeaseServiceTest {
         WorkItem second = item();
         StubRepo repo = new StubRepo(Set.of(first.id(), second.id()));
 
-        assertThat(service(repo).leaseNext(List.of(first, second), USER)).contains(first);
+        assertThat(service(repo).leaseNext(List.of(first, second), USER)).isEqualTo(Result.ok(Optional.of(first)));
         assertThat(repo.attempted).containsExactly(first.id());
     }
 
@@ -64,7 +79,7 @@ class LeaseServiceTest {
         WorkItem free = item();
         StubRepo repo = new StubRepo(Set.of(free.id()));
 
-        assertThat(service(repo).leaseNext(List.of(taken, free), USER)).contains(free);
+        assertThat(service(repo).leaseNext(List.of(taken, free), USER)).isEqualTo(Result.ok(Optional.of(free)));
         assertThat(repo.attempted).containsExactly(taken.id(), free.id());
     }
 
@@ -72,14 +87,15 @@ class LeaseServiceTest {
     void returnsNothingWhenEveryCandidateWasTaken() {
         StubRepo repo = new StubRepo(Set.of());
 
-        assertThat(service(repo).leaseNext(List.of(item(), item()), USER)).isEmpty();
+        assertThat(service(repo).leaseNext(List.of(item(), item()), USER)).isEqualTo(Result.ok(Optional.empty()));
+        assertThat(repo.attempted).hasSize(2);
     }
 
     @Test
     void returnsNothingWithoutCandidates() {
         StubRepo repo = new StubRepo(Set.of());
 
-        assertThat(service(repo).leaseNext(List.of(), USER)).isEmpty();
+        assertThat(service(repo).leaseNext(List.of(), USER)).isEqualTo(Result.ok(Optional.empty()));
         assertThat(repo.attempted).isEmpty();
     }
 

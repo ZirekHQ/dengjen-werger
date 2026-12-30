@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import werger.adapters.db.ItFixture;
 import werger.adapters.db.SubmissionRepo;
+import werger.adapters.db.UserRepo;
 import werger.adapters.db.WorkItemRepo;
 import werger.domain.WorkItem;
 import werger.ports.Result;
@@ -27,7 +28,10 @@ class SubmissionServiceIT {
         db = ItFixture.open("submission-service-it");
         workItems = new WorkItemRepo(db.jdbc());
         service = new SubmissionService(
-                workItems, new SubmissionRepo(db.jdbc()), db.transactions(), Clock.fixed(NOW, ZoneOffset.UTC));
+                workItems,
+                new SubmissionRepo(db.jdbc()),
+                new AccountGuard(new UserRepo(db.jdbc()), db.transactions()),
+                Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @AfterEach

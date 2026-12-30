@@ -135,6 +135,7 @@ public class PronunciationFixController {
             case ReviewError.AlreadyDecided _ ->
                 ResponseEntity.status(HttpStatus.CONFLICT)
                         .body(new Problem("already-decided", "another reviewer decided this suggestion first"));
+            case ReviewError.AccountDeleted _ -> throw SignedInUser.accountDeleted();
         };
     }
 
@@ -157,6 +158,7 @@ public class PronunciationFixController {
                 new Problem("forbidden-characters", "remove these characters: " + characters);
             case LexiconRowError.TooLong(LexiconRowError.Column column, int limit) ->
                 new Problem("too-long", "the " + label(column) + " can have at most " + limit + " characters");
+            case LexiconRowError.AccountDeleted _ -> throw SignedInUser.accountDeleted();
         };
     }
 

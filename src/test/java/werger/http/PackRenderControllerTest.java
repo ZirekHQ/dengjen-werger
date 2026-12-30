@@ -1,8 +1,6 @@
 package werger.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -62,7 +60,7 @@ class PackRenderControllerTest {
 
     @BeforeEach
     void signedUp() {
-        when(signIns.signIn(eq(SUBJECT), any())).thenReturn(Result.ok(ACTIVE));
+        when(signIns.signIn(SUBJECT)).thenReturn(Result.ok(ACTIVE));
     }
 
     private ResultActions render(String body) throws Exception {

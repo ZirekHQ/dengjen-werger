@@ -27,6 +27,7 @@ import werger.domain.SoundClass;
 import werger.domain.User;
 import werger.domain.UserStatus;
 import werger.ports.Result;
+import werger.service.AccountGuard;
 import werger.service.EntryError;
 import werger.service.PackEntryService;
 
@@ -229,7 +230,8 @@ class UserRepoIT {
     }
 
     private PackEntryService packs() {
-        return new PackEntryService(new PackEntryRepo(db.jdbc()), db.transactions(), Clock.systemUTC());
+        AccountGuard accounts = new AccountGuard(new UserRepo(db.jdbc()), db.transactions());
+        return new PackEntryService(new PackEntryRepo(db.jdbc()), accounts, Clock.systemUTC());
     }
 
     private User volunteer() {

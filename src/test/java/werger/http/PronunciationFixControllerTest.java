@@ -12,8 +12,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.time.ZoneId;
-import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,7 +67,7 @@ class PronunciationFixControllerTest {
     /** Signs in {@link #ACTIVE} unless a test says otherwise. */
     @BeforeEach
     void signIn() {
-        when(signIns.signIn(eq(SUBJECT), any())).thenReturn(Result.ok(ACTIVE));
+        when(signIns.signIn(SUBJECT)).thenReturn(Result.ok(ACTIVE));
     }
 
     /**
@@ -114,7 +112,7 @@ class PronunciationFixControllerTest {
 
     @Test
     void aSuspendedVolunteerIsRefused() throws Exception {
-        when(signIns.signIn(eq(SUBJECT), any())).thenReturn(Result.ok(user(UserStatus.SUSPENDED)));
+        when(signIns.signIn(SUBJECT)).thenReturn(Result.ok(user(UserStatus.SUSPENDED)));
 
         mvc.perform(get("/me").with(jwt().jwt(token -> token.subject(SUBJECT))))
                 .andExpect(status().isForbidden())
@@ -122,31 +120,12 @@ class PronunciationFixControllerTest {
     }
 
     @Test
-    void aSignInFromBeforeTheAccountWasDeletedIsUnauthorized() throws Exception {
-        Instant signedInAt = Instant.parse("2026-11-11T12:00:00Z");
-        when(signIns.signIn(SUBJECT, Optional.of(signedInAt)))
-                .thenReturn(Result.err(new SignInError.SignedInBeforeDeletion()));
+    void theSignInOfADeletedAccountIsUnauthorized() throws Exception {
+        when(signIns.signIn(SUBJECT)).thenReturn(Result.err(new SignInError.DeletedSubject()));
 
-        mvc.perform(get("/me").with(jwt().jwt(token -> token.subject(SUBJECT).issuedAt(signedInAt))))
+        mvc.perform(get("/me").with(jwt().jwt(token -> token.subject(SUBJECT))))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.detail").value("account deleted, sign in again"));
-    }
-
-    @Test
-    void aRefreshedTokenIsJudgedByItsFirstSignIn() throws Exception {
-        Instant signedInAt = Instant.parse("2026-11-11T12:00:00Z");
-        Instant refreshedAt = signedInAt.plusSeconds(3600);
-        when(signIns.signIn(SUBJECT, Optional.of(signedInAt)))
-                .thenReturn(Result.err(new SignInError.SignedInBeforeDeletion()));
-
-        mvc.perform(get("/me")
-                        .with(jwt().jwt(token -> token.subject(SUBJECT)
-                                .issuedAt(refreshedAt)
-                                .claim(
-                                        "amr",
-                                        List.of(Map.of(
-                                                "method", "password", "timestamp", signedInAt.getEpochSecond()))))))
-                .andExpect(status().isUnauthorized());
+                .andExpect(jsonPath("$.detail").value("this sign-in belongs to a deleted account"));
     }
 
     @Test
@@ -174,6 +153,19 @@ class PronunciationFixControllerTest {
         mvc.perform(signedIn(post("/pronunciation-fixes"), "{}"))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.error").value("empty-written"));
+    }
+
+    @Test
+    void anAccountDeletedDuringTheRequestIsToldToSignInAgain() throws Exception {
+        when(service.submit("", "", "", Optional.empty(), ACTIVE.id()))
+                .thenReturn(Result.err(new LexiconRowError.AccountDeleted()));
+        when(fixes.find(FIX.id())).thenReturn(Optional.of(FIX));
+        when(service.review(FIX, ACTIVE.id(), ReviewVerdict.APPROVED, Optional.empty()))
+                .thenReturn(Result.err(new ReviewError.AccountDeleted()));
+
+        mvc.perform(signedIn(post("/pronunciation-fixes"), "{}")).andExpect(status().isUnauthorized());
+        mvc.perform(signedIn(post("/pronunciation-fixes/" + FIX.id() + "/review"), "{\"verdict\":\"APPROVED\"}"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
