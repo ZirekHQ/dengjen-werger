@@ -239,6 +239,17 @@ public class PackEntryRepo {
      * a deadlock.
      */
     public List<PackRow> lockRows(String language) {
+        return lockUntilComplete(language, lockOnce(language).size());
+    }
+
+    // A locking statement does not return rows committed while it waits. Rows are never deleted, so a pass that finds
+    // no more of them than the one before has them all.
+    private List<PackRow> lockUntilComplete(String language, int seen) {
+        List<PackRow> rows = lockOnce(language);
+        return rows.size() == seen ? rows : lockUntilComplete(language, rows.size());
+    }
+
+    private List<PackRow> lockOnce(String language) {
         return jdbc.query(
                 "select * from pack_entries where language_code = ? order by submitted_at desc, id for no key update",
                 PackEntryRepo::toRow,

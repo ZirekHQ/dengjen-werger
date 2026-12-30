@@ -101,8 +101,12 @@ public class GitHubClient {
         return Objects.requireNonNull(ref).object().sha();
     }
 
-    /** Points {@code branch} at {@code sha}, creating it if it is missing and dropping any commits only it had. */
-    public void pointBranch(String branch, String sha) {
+    /**
+     * Points {@code branch} at {@code sha}, creating it if it is missing and dropping any commits only it had.
+     * {@code beforeWrite} runs before each request that writes and stops the call by throwing.
+     */
+    public void pointBranch(String branch, String sha, Runnable beforeWrite) {
+        beforeWrite.run();
         try {
             send(HttpMethod.POST, at("git/refs").build().toUri(), Map.of("ref", "refs/heads/" + branch, "sha", sha));
         } catch (HttpClientErrorException e) {
@@ -110,6 +114,7 @@ public class GitHubClient {
             if (e.getStatusCode().value() != 422) {
                 throw e;
             }
+            beforeWrite.run();
             send(HttpMethod.PATCH, at("git/refs/heads/" + branch).build().toUri(), Map.of("sha", sha, "force", true));
         }
     }
@@ -117,9 +122,11 @@ public class GitHubClient {
     /**
      * Creates a commit whose only parent is {@code parent} and whose tree is the parent's with {@code path} set to
      * {@code content}, and returns its SHA. No branch moves until {@link #pointBranch} points one at it.
+     * {@code beforeWrite} runs before each request that writes and stops the call by throwing.
      */
-    public String commitFile(String parent, String path, String content, String message) {
+    public String commitFile(String parent, String path, String content, String message, Runnable beforeWrite) {
         Commit commit = commit(parent);
+        beforeWrite.run();
         String tree = create(
                 "git/trees",
                 Map.of(
@@ -127,6 +134,7 @@ public class GitHubClient {
                         commit.tree().sha(),
                         "tree",
                         List.of(Map.of("path", path, "mode", "100644", "type", "blob", "content", content))));
+        beforeWrite.run();
         return create("git/commits", Map.of("message", message, "tree", tree, "parents", List.of(parent)));
     }
 

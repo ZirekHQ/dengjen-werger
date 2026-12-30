@@ -132,10 +132,37 @@ class PackSettlementTest {
     }
 
     @Test
-    void a_confirmed_entry_the_file_has_lost_stays_landed() {
+    void a_confirmed_entry_the_file_has_lost_is_no_longer_landed() {
         PackRow a = row(vowel("a"), PackEntryStatus.LANDED, true);
 
-        assertThat(changes(List.of(a), file())).isEmpty();
+        PackRow changed = of(changes(List.of(a), file()), a);
+
+        assertThat(changed.state().status()).isEqualTo(PackEntryStatus.APPROVED);
+        assertThat(changed.state().landed()).isFalse();
+    }
+
+    @Test
+    void a_reopened_entry_the_file_has_lost_waits_on_without_being_landed() {
+        PackRow a = row(vowel("a"), new ReviewState(PackEntryStatus.PENDING_REVIEW, Optional.empty(), 2, true));
+
+        PackRow changed = of(changes(List.of(a), file()), a);
+
+        assertThat(changed.state().status()).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+        assertThat(changed.state().landed()).isFalse();
+    }
+
+    @Test
+    void a_replaced_entry_the_file_has_lost_has_no_stand_in() {
+        PackRow a = superseded(vowel("a"), PackEntryStatus.LANDED, true);
+        PackRow pending = replacing(a, row(vowel("a"), PackEntryStatus.PENDING_REVIEW, false));
+        PackRow b = new PackRow(
+                pending.entry(), pending.state(), Optional.of(a.entry().id()), pending.supersedes(), Optional.empty());
+
+        List<PackRow> changes = changes(List.of(a, b), file());
+
+        assertThat(of(changes, a).state().landed()).isFalse();
+        assertThat(of(changes, a).supersededFrom()).contains(PackEntryStatus.APPROVED);
+        assertThat(of(changes, b).replaces()).isEmpty();
     }
 
     @Test

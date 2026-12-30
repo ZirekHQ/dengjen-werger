@@ -47,7 +47,7 @@ final class PackSettlement {
         List<PackRow> winners = settlement.winners();
         Set<UUID> ids = winners.stream().map(PackSettlement::id).collect(Collectors.toSet());
         winners.forEach(winner -> settlement.land(winner, ids));
-        settlement.dropDead();
+        settlement.dropUnheld();
         return settlement.changed();
     }
 
@@ -155,15 +155,15 @@ final class PackSettlement {
         };
     }
 
-    /** A dead entry the file no longer holds has left the pack. */
-    private void dropDead() {
+    /** An entry the file no longer holds has left the pack, and nothing stands in for it. */
+    private void dropUnheld() {
         next.values().stream()
-                .filter(row -> row.state().landed()
-                        && PackRows.dead(row)
-                        && !held.test(row.entry())
-                        && !stale(now.get(id(row))))
+                .filter(row -> row.state().landed() && !held.test(row.entry()) && !stale(now.get(id(row))))
                 .toList()
-                .forEach(row -> next.put(id(row), with(row, row.state(), false, row.supersededFrom())));
+                .forEach(row -> {
+                    next.put(id(row), outOfPack(next.get(id(row)), false));
+                    repoint(row, Optional.empty());
+                });
     }
 
     private boolean stale(PackRow row) {

@@ -12,6 +12,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -27,6 +28,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -209,16 +211,66 @@ class PackPublisherIT {
                 .orElseThrow();
     }
 
-    /** Settles as a run does that read {@code read} and then finds a file naming that entry alone. */
+    /**
+     * Settles as a run does that read {@code read} and then finds a file naming that entry and every other landed one
+     * but the entry it was saved to replace.
+     */
     private boolean settle(PackRow read) {
         return Boolean.TRUE.equals(fixture.transactions().execute(status -> {
-            List<PackRow> changes = PackSettlement.changes(
-                    List.of(read),
-                    entries.lockRows(language),
-                    entry -> entry.id().equals(read.entry().id()));
+            List<PackRow> now = entries.lockRows(language);
+            Set<UUID> named = now.stream()
+                    .filter(row -> row.state().landed())
+                    .map(row -> row.entry().id())
+                    .filter(id -> !read.supersedes().equals(Optional.of(id)))
+                    .collect(Collectors.toSet());
+            named.add(read.entry().id());
+            List<PackRow> changes = PackSettlement.changes(List.of(read), now, entry -> named.contains(entry.id()));
             changes.forEach(entries::store);
             return !changes.isEmpty();
         }));
+    }
+
+    @Test
+    void a_spelling_that_left_the_file_with_its_sound_can_be_withdrawn() {
+        User author = author();
+        PackEntry a = confirmed(vowel("a"));
+        PackEntry x = confirmed(service.save(author, spellingDraft("x", "a")).fold(error -> null, entry -> entry));
+        mergePack();
+        publish();
+        confirmed(replaced(author, a, draft("o")));
+        mergePack();
+        publish();
+
+        assertThat(state(x).landed()).isFalse();
+        assertThat(state(x).status()).isEqualTo(PackEntryStatus.ONE_SPEAKER);
+        assertThat(service.withdraw(author, x.id())).isInstanceOf(Result.Ok.class);
+    }
+
+    @Test
+    void a_change_committed_while_a_run_waits_for_the_rows_stands_in_for_the_merged_entry() throws Exception {
+        User author = author();
+        PackEntry a = merged("a");
+        PackEntry b = changed(author, a, "e");
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<PackEntry> change =
+                    executor.submit(() -> fixture.transactions().execute(status -> {
+                        PackEntry c = changed(author, b, "i");
+                        inside.countDown();
+                        await(release);
+                        return c;
+                    }));
+            await(inside);
+            Future<Result<SourceError, PackPublication>> run = executor.submit(this::publish);
+            assertThatThrownBy(() -> run.get(500, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+            release.countDown();
+            PackEntry c = change.get(10, TimeUnit.SECONDS);
+
+            assertThat(run.get(10, TimeUnit.SECONDS)).isInstanceOf(Result.Ok.class);
+            assertThat(row(c).replaces()).contains(a.id());
+            assertThat(state(a).status()).isEqualTo(PackEntryStatus.SUPERSEDED);
+        }
     }
 
     private Result<SourceError, PackPublication> publish() {

@@ -44,9 +44,9 @@ record GitHubProposal(String branch, String path, String title) {
         Optional<GitHubClient.Pull> open = github.openPull(branch);
         if (!open.map(pull -> holds(github, pull, revision, content)).orElse(false)) {
             // Never point the branch at the base itself: GitHub closes an open pull request that has no commits left.
-            String commit = github.commitFile(revision, path, content, title);
-            require(held);
-            github.pointBranch(branch, commit);
+            Runnable beforeWrite = () -> require(held);
+            String commit = github.commitFile(revision, path, content, title, beforeWrite);
+            github.pointBranch(branch, commit, beforeWrite);
         }
         require(held);
         return open.map(pull -> update(github, pull, base, description))

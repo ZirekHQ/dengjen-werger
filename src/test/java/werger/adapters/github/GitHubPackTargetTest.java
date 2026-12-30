@@ -175,23 +175,54 @@ class GitHubPackTargetTest {
     private static final Result<SourceError, URI> LOST =
             Result.err(new SourceError.Transient("the publish lock was lost"));
 
+    private void expectMainCommit() {
+        server.expect(requestTo(REPO + "git/commits/main-sha"))
+                .andRespond(withSuccess(
+                        "{\"sha\":\"main-sha\",\"tree\":{\"sha\":\"main-tree\"}}", MediaType.APPLICATION_JSON));
+    }
+
+    /** Held for the first {@code writes} times it is asked. */
+    private static BooleanSupplier heldFor(int writes) {
+        AtomicInteger asked = new AtomicInteger();
+        return () -> asked.incrementAndGet() <= writes;
+    }
+
     @Test
-    void without_the_lock_the_branch_is_not_moved() {
+    void without_the_lock_nothing_is_written() {
         expectOpenPulls("[]");
-        expectCommit(DRAFT, "pack");
+        expectMainCommit();
 
         assertThat(propose(Optional.empty(), DRAFT, () -> false)).isEqualTo(LOST);
         server.verify();
     }
 
     @Test
-    void a_lock_lost_after_the_commit_opens_no_pull_request() {
+    void a_lock_lost_after_the_tree_creates_no_commit() {
+        expectOpenPulls("[]");
+        expectMainCommit();
+        server.expect(requestTo(REPO + "git/trees"))
+                .andRespond(withSuccess("{\"sha\":\"new-tree\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(propose(Optional.empty(), DRAFT, heldFor(1))).isEqualTo(LOST);
+        server.verify();
+    }
+
+    @Test
+    void a_lock_lost_while_the_branch_was_being_created_forces_nothing() {
+        expectOpenPulls("[]");
+        expectCommit(DRAFT, "pack");
+        server.expect(requestTo(REPO + "git/refs")).andRespond(withStatus(HttpStatusCode.valueOf(422)));
+
+        assertThat(propose(Optional.empty(), DRAFT, heldFor(3))).isEqualTo(LOST);
+        server.verify();
+    }
+
+    @Test
+    void a_lock_lost_after_the_branch_moved_opens_no_pull_request() {
         expectOpenPulls("[]");
         expectProposal(DRAFT, "pack");
-        AtomicInteger asked = new AtomicInteger();
 
-        assertThat(propose(Optional.empty(), DRAFT, () -> asked.incrementAndGet() == 1))
-                .isEqualTo(LOST);
+        assertThat(propose(Optional.empty(), DRAFT, heldFor(3))).isEqualTo(LOST);
         server.verify();
     }
 
