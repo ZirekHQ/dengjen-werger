@@ -11,9 +11,12 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -45,6 +48,8 @@ class PackEntryReviewTest {
         final List<String> reviews = new ArrayList<>();
         final List<String> comments = new ArrayList<>();
         final List<UUID> restored = new ArrayList<>();
+        final Map<UUID, ReviewVerdict> latest = new LinkedHashMap<>();
+        final Map<UUID, UUID> replacements = new LinkedHashMap<>();
         final Map<UUID, UUID> standIns = new LinkedHashMap<>();
         final Map<UUID, PackEntryStatus> supersededFrom = new LinkedHashMap<>();
         Optional<UUID> holder = Optional.empty();
@@ -76,8 +81,14 @@ class PackEntryReviewTest {
                 reviews.add(id + " round " + round);
                 reviews.add(id + " by " + reviewer);
                 comment.ifPresent(comments::add);
+                latest.put(id, verdict);
             }
             return !taken;
+        }
+
+        @Override
+        public boolean lastVerdictRejects(UUID id) {
+            return latest.get(id) == ReviewVerdict.REJECTED;
         }
 
         @Override
@@ -119,7 +130,15 @@ class PackEntryReviewTest {
 
         @Override
         public void recordReplacement(UUID id, UUID replaced) {
-            // Only the publisher reads it.
+            replacements.put(id, replaced);
+        }
+
+        @Override
+        public Set<UUID> authorsOf(List<UUID> ids) {
+            return ids.stream()
+                    .flatMap(id -> Stream.iterate(id, Objects::nonNull, replacements::get))
+                    .map(id -> rows.get(id).submitter())
+                    .collect(Collectors.toSet());
         }
 
         @Override
@@ -281,11 +300,13 @@ class PackEntryReviewTest {
     }
 
     @Test
-    void overriding_a_reopened_landed_entry_lands_it_with_the_mark() {
-        UUID id = reopenedLanded();
+    void a_maintainer_does_not_confirm_alone_a_rejected_entry() {
+        UUID id = entry(PackEntryStatus.PENDING_REVIEW, false);
+        service.override(MAINTAINER, id);
+        reject(SECOND, id);
 
-        assertThat(service.override(MAINTAINER, id)).isEqualTo(Result.ok(PackEntryStatus.LANDED));
-        assertThat(repo.states.get(id)).isEqualTo(state(PackEntryStatus.LANDED, Optional.of(MAINTAINER.id()), 2, true));
+        assertThat(service.override(MAINTAINER, id)).isEqualTo(Result.err(new EntryError.RejectedBySpeaker()));
+        assertThat(repo.states.get(id)).isEqualTo(unmarked(PackEntryStatus.PENDING_REVIEW, 2, false));
     }
 
     @Test

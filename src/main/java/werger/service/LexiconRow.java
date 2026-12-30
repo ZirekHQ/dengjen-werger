@@ -71,10 +71,13 @@ public final class LexiconRow {
                 .orElseGet(() -> Result.ok(new PronunciationSay.Respelling(collapseSpaces(say))));
     }
 
-    /** Checks the {@code note} column: trimmed, and absent when blank. */
+    /** Checks the {@code note} column: trimmed, absent when blank, and without an email address. */
     public static Result<LexiconRowError, Optional<String>> parseNote(Optional<String> raw) {
         if (raw.filter(note -> note.length() > MAX_NOTE_LENGTH).isPresent()) {
             return tooLong(LexiconRowError.Column.NOTE, MAX_NOTE_LENGTH);
+        }
+        if (raw.filter(Emails::in).isPresent()) {
+            return Result.err(new LexiconRowError.EmailAddress(LexiconRowError.Column.NOTE));
         }
         return Result.ok(raw.map(String::strip).filter(note -> !note.isEmpty()));
     }
@@ -92,6 +95,9 @@ public final class LexiconRow {
     private static Result<LexiconRowError, PronunciationSay> parsePhonemes(String ipa) {
         if (ipa.isEmpty()) {
             return Result.err(new LexiconRowError.EmptyPhonemes());
+        }
+        if (Emails.in(ipa)) {
+            return Result.err(new LexiconRowError.EmailAddress(LexiconRowError.Column.SAY));
         }
         return forbidden(ipa, c -> c == ' ' || !(Character.isWhitespace(c) || Character.isISOControl(c) || c == '/'))
                 .<Result<LexiconRowError, PronunciationSay>>map(Result::err)

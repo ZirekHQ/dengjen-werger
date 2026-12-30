@@ -59,7 +59,12 @@ class PackSettlementTest {
     }
 
     private static List<PackRow> changes(List<PackRow> rows, Predicate<PackEntry> file) {
-        return PackSettlement.changes(rows, rows, file);
+        return changes(rows, rows, file);
+    }
+
+    private static List<PackRow> changes(List<PackRow> read, List<PackRow> now, Predicate<PackEntry> file) {
+        return PackSettlement.settled(read, now, PackSettlement.Holding.naming(file))
+                .changes();
     }
 
     private static PackRow of(List<PackRow> changes, PackRow row) {
@@ -106,8 +111,26 @@ class PackSettlementTest {
 
         PackRow newer = replacing(now, row(vowel("i"), PackEntryStatus.PENDING_REVIEW, false));
 
-        assertThat(PackSettlement.changes(List.of(read), List.of(old, now, newer), file(now)))
-                .isEmpty();
+        assertThat(changes(List.of(read), List.of(old, now, newer), file(now))).isEmpty();
+    }
+
+    @Test
+    void a_settlement_says_whether_it_left_anything_for_a_later_run() {
+        PackRow read = row(vowel("a"), PackEntryStatus.APPROVED, false);
+        PackRow reviewed =
+                row(read.entry(), new ReviewState(PackEntryStatus.PENDING_REVIEW, Optional.empty(), 2, false));
+        PackRow gone = row(vowel("e"), PackEntryStatus.APPROVED, true);
+        PackRow reopened = row(gone.entry(), PackEntryStatus.PENDING_REVIEW, true);
+
+        assertThat(complete(read, read, file(read))).isTrue();
+        assertThat(complete(read, reviewed, entry -> true)).isFalse();
+        assertThat(complete(gone, gone, entry -> false)).isTrue();
+        assertThat(complete(gone, reopened, entry -> false)).isFalse();
+    }
+
+    private static boolean complete(PackRow read, PackRow now, Predicate<PackEntry> file) {
+        var holding = new PackSettlement.Holding(file, PackRows.Key::of, PackSettlement.PREFERENCE, _ -> false);
+        return PackSettlement.settled(List.of(read), List.of(now), holding).complete();
     }
 
     @Test
@@ -199,7 +222,6 @@ class PackSettlementTest {
         PackRow b = replacing(a, superseded(vowel("a"), PackEntryStatus.APPROVED, false));
         PackRow restored = row(a.entry(), PackEntryStatus.LANDED, true);
 
-        assertThat(PackSettlement.changes(List.of(a, b), List.of(restored, b), file(b)))
-                .isEmpty();
+        assertThat(changes(List.of(a, b), List.of(restored, b), file(b))).isEmpty();
     }
 }

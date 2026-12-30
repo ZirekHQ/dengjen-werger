@@ -128,6 +128,33 @@ test("thanks the volunteer and clears the form after a saved suggestion", async 
   assert.equal(p.wasReset(), true);
 });
 
+test("sends a suggestion once while the first request runs", async () => {
+  const p = await reviewing();
+  const slow = held();
+  p.routes["/pronunciation-fixes"] = slow.route;
+  const first = p.submit();
+  await tick();
+  const second = p.submit();
+  assert.equal(p.element("send").attributes["aria-disabled"], "true");
+  slow.release([201, ""]);
+  await Promise.all([first, second]);
+  assert.equal(p.sent("/pronunciation-fixes"), 1);
+  assert.equal(p.element("send").attributes["aria-disabled"], "false");
+});
+
+test("keeps text typed while the suggestion was on its way", async () => {
+  const p = await reviewing();
+  const slow = held();
+  p.routes["/pronunciation-fixes"] = slow.route;
+  const sending = p.submit();
+  await tick();
+  p.element("written").value = "the next word";
+  slow.release([201, ""]);
+  await sending;
+  assert.equal(p.status(), "Thank you. Another speaker will review your suggestion.");
+  assert.equal(p.wasReset(), false);
+});
+
 test("thanks the volunteer and closes the suggestion after a saved review", async () => {
   const p = await reviewing();
   p.routes[REVIEW] = [204, ""];

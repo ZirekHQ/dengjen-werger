@@ -25,10 +25,13 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,15 +72,22 @@ class PackPublisherIT {
         final List<String> proposed = new CopyOnWriteArrayList<>();
         Runnable onCurrent = () -> {};
         Runnable onPropose = () -> {};
+        Runnable onBeside = () -> {};
+        boolean unreadable;
+        final AtomicInteger withdrawals = new AtomicInteger();
 
         @Override
         public Result<SourceError, Snapshot> current(String language) {
             onCurrent.run();
+            if (unreadable) {
+                return Result.err(new SourceError.Transient("down"));
+            }
             return Result.ok(new Snapshot(content, "main-sha", "drafts/" + language + "/language.toml"));
         }
 
         @Override
         public Result<SourceError, Snapshot> beside(Snapshot pack, String name) {
+            onBeside.run();
             return Result.ok(new Snapshot(words, pack.revision(), "drafts/beside/" + name));
         }
 
@@ -94,6 +104,7 @@ class PackPublisherIT {
 
         @Override
         public Result<SourceError, Void> withdraw(String language, BooleanSupplier held) {
+            withdrawals.incrementAndGet();
             return Result.ok(null);
         }
 
@@ -246,7 +257,9 @@ class PackPublisherIT {
                     .filter(id -> !read.supersedes().equals(Optional.of(id)))
                     .collect(Collectors.toSet());
             named.add(read.entry().id());
-            List<PackRow> changes = PackSettlement.changes(List.of(read), now, entry -> named.contains(entry.id()));
+            var holding = PackSettlement.Holding.naming(entry -> named.contains(entry.id()));
+            List<PackRow> changes =
+                    PackSettlement.settled(List.of(read), now, holding).changes();
             changes.forEach(entries::store);
             return !changes.isEmpty();
         }));
@@ -432,9 +445,246 @@ class PackPublisherIT {
         return publisher.publish(language);
     }
 
+    private PackEntryService checkingWith(LandingCheck landing) {
+        return new PackEntryService(
+                entries,
+                new AccountGuard(new UserRepo(fixture.jdbc()), fixture.transactions()),
+                Clock.systemUTC(),
+                _ -> {},
+                landing);
+    }
+
+    @Test
+    void an_entry_merged_since_the_last_run_is_recorded_as_landed_and_not_withdrawn() {
+        User author = author();
+        PackEntry a = confirmed(vowel("a"));
+        publish();
+        target.merge();
+        int proposals = target.proposed.size();
+
+        assertThat(checkingWith(publisher::recordLanded).withdraw(author, a.id()))
+                .isEqualTo(Result.err(new EntryError.Conflict()));
+
+        assertLanded(a);
+        assertThat(target.proposed).hasSize(proposals);
+        assertThat(target.withdrawals).hasValue(0);
+    }
+
+    @Test
+    void a_word_merged_since_the_last_run_is_recorded_as_landed_and_not_withdrawn() {
+        target.content = Optional.of(HAND_WRITTEN);
+        target.words = Optional.of(WordFile.HEADER + "om\t/m/\t\n");
+        User author = author();
+        PackEntry x = confirmed(saved(author, example("x", "ox")));
+        publish();
+        target.merge();
+
+        assertThat(checkingWith(publisher::recordLanded).withdraw(author, x.id()))
+                .isEqualTo(Result.err(new EntryError.Conflict()));
+
+        assertLanded(x);
+    }
+
+    @Test
+    void a_review_while_the_word_file_is_read_is_settled_in_the_same_check() {
+        target.content = Optional.of(HAND_WRITTEN);
+        target.words = Optional.of(WordFile.HEADER + "om\t/m/\t\n");
+        User author = author();
+        PackEntry x = confirmed(saved(author, example("x", "ox")));
+        publish();
+        target.merge();
+        UUID reviewer = fixture.newUser();
+        entries.addSpeaker(language, reviewer);
+        target.onBeside = () -> assertThat(service.review(
+                        account(reviewer, Role.CONTRIBUTOR), x.id(), ReviewVerdict.APPROVED, Optional.empty()))
+                .isInstanceOf(Result.Ok.class);
+
+        assertThat(publisher.recordLanded(language)).isTrue();
+
+        assertThat(state(x).landed()).isTrue();
+        assertThat(state(x).status()).isEqualTo(PackEntryStatus.LANDED);
+    }
+
+    @Test
+    void a_withdrawal_changes_nothing_while_edeng_cannot_be_read() {
+        User author = author();
+        PackEntry a = confirmed(vowel("a"));
+        target.unreadable = true;
+
+        assertThat(checkingWith(publisher::recordLanded).withdraw(author, a.id()))
+                .isEqualTo(Result.err(new EntryError.PackUnchecked()));
+
+        assertThat(state(a).status()).isEqualTo(PackEntryStatus.ONE_SPEAKER);
+    }
+
+    @Test
+    void a_withdrawal_changes_nothing_while_another_server_holds_the_publish_lock() {
+        User author = author();
+        PackEntry a = confirmed(vowel("a"));
+        PackEntryService checking = checkingWith(publisher(target, Duration.ofMillis(200))::recordLanded);
+
+        var result = new AdvisoryPackLock(fixture.pool(), Duration.ofSeconds(1))
+                .holding(language, _ -> checking.withdraw(author, a.id()));
+
+        assertThat(result).contains(Result.err(new EntryError.PackUnchecked()));
+        assertThat(state(a).status()).isEqualTo(PackEntryStatus.ONE_SPEAKER);
+    }
+
+    @Test
+    void a_pack_werger_did_not_write_leaves_a_withdrawal_as_it_was() {
+        User author = author();
+        PackEntry a = confirmed(vowel("a"));
+        target.content = Optional.of(HAND_WRITTEN);
+
+        assertThat(checkingWith(publisher::recordLanded).withdraw(author, a.id()))
+                .isInstanceOf(Result.Ok.class);
+    }
+
+    @Test
+    void a_landed_entry_that_edeng_dropped_is_refused_until_a_publishing_run() {
+        User author = author();
+        PackEntry a = confirmed(vowel("a"));
+        publish();
+        Optional<String> withoutIt = target.content;
+        target.merge();
+        assertThat(publisher.recordLanded(language)).isTrue();
+        target.content = withoutIt;
+        PackEntryService checking = checkingWith(publisher::recordLanded);
+
+        assertThat(checking.withdraw(author, a.id())).isEqualTo(Result.err(new EntryError.Conflict()));
+        publish();
+
+        assertThat(checking.withdraw(author, a.id())).isInstanceOf(Result.Ok.class);
+        assertThat(entries.languagesWithEntries()).contains(language);
+    }
+
+    @Test
+    void a_merge_between_the_check_and_the_withdrawal_is_taken_out_by_the_next_run() {
+        User author = author();
+        PackEntry a = confirmed(vowel("a"));
+        publish();
+        PackEntryService checking = checkingWith(code -> {
+            boolean checked = publisher.recordLanded(code);
+            target.merge();
+            return checked;
+        });
+
+        assertThat(checking.withdraw(author, a.id())).isInstanceOf(Result.Ok.class);
+        Result<SourceError, PackPublication> next = publish();
+
+        assertThat(next).isEqualTo(Result.ok(new PackPublication.Proposed(PULL, List.of())));
+        assertThat(target.proposed.getLast()).doesNotContain("\"a\"");
+        assertThat(state(a).status()).isEqualTo(PackEntryStatus.SUPERSEDED);
+        assertThat(state(a).landed()).isFalse();
+    }
+
+    @Test
+    void concurrent_withdrawals_leave_the_database_pool_to_other_requests() throws Exception {
+        User author = author();
+        List<PackEntry> waiting = IntStream.range(0, 12)
+                .mapToObj(n -> confirmed(vowel(String.valueOf((char) ('n' + n)))))
+                .toList();
+        target.onCurrent = PackPublisherIT::answerSlowly;
+        try (HikariDataSource pool = Db.lazyPooled(DbConfig.fromEnv(name -> Optional.ofNullable(System.getenv(name))));
+                ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            PackEntryService checking = serviceOver(pool);
+
+            var results = waiting.stream()
+                    .map(entry -> executor.submit(() -> checking.withdraw(author, entry.id())))
+                    .toList();
+            Duration slowest = slowestProbe(new JdbcTemplate(pool), results);
+
+            assertThat(slowest).isLessThan(Duration.ofMillis(500));
+            for (Future<Result<EntryError, Void>> result : results) {
+                assertThat(result.get()).matches(PackPublisherIT::withdrawnOrUnchecked);
+            }
+        }
+    }
+
+    /** The service with production's landing check and everything on {@code pool}; it announces no change. */
+    private PackEntryService serviceOver(HikariDataSource pool) {
+        var jdbc = new JdbcTemplate(pool);
+        var transactions = new TransactionTemplate(new DataSourceTransactionManager(pool));
+        var stored = new PackEntryRepo(jdbc);
+        var onPool = new PackPublisher(
+                stored,
+                new HandRuleRepo(jdbc),
+                target,
+                transactions,
+                new AdvisoryPackLock(pool, Duration.ofSeconds(30)));
+        return new PackEntryService(
+                stored,
+                new AccountGuard(new UserRepo(jdbc), transactions),
+                Clock.systemUTC(),
+                _ -> {},
+                new OneAtATimeLandingCheck(onPool::recordLanded, Duration.ofSeconds(10)));
+    }
+
+    private static <T> Duration slowestProbe(JdbcTemplate jdbc, List<Future<T>> running) {
+        Duration slowest = Duration.ZERO;
+        while (!running.stream().allMatch(Future::isDone)) {
+            long start = System.nanoTime();
+            jdbc.queryForObject("select 1", Integer.class);
+            Duration took = Duration.ofNanos(System.nanoTime() - start);
+            slowest = took.compareTo(slowest) > 0 ? took : slowest;
+            LockSupport.parkNanos(Duration.ofMillis(20).toNanos());
+        }
+        return slowest;
+    }
+
+    // The slow GitHub read itself, not a wait for another thread.
+    private static void answerSlowly() {
+        LockSupport.parkNanos(Duration.ofSeconds(1).toNanos());
+    }
+
+    private static boolean withdrawnOrUnchecked(Result<EntryError, Void> result) {
+        return result.fold(EntryError.PackUnchecked.class::isInstance, _ -> true);
+    }
+
+    @Test
+    void an_only_spelling_merged_between_the_check_and_the_withdrawal_stays_until_another_is_confirmed() {
+        language = newCode();
+        target.content = Optional.empty();
+        User author = author();
+        confirmed(vowel("a"));
+        PackEntry only = confirmed(saved(author, example("x", "ox")));
+        publish();
+        PackEntryService checking = checkingWith(code -> {
+            boolean checked = publisher.recordLanded(code);
+            target.merge();
+            return checked;
+        });
+        assertThat(checking.withdraw(author, only.id())).isInstanceOf(Result.Ok.class);
+        int proposals = target.proposed.size();
+
+        assertThat(publish()).isEqualTo(Result.ok(new PackPublication.NoSpelling()));
+        assertThat(target.proposed).hasSize(proposals);
+        assertThat(target.content.orElseThrow()).contains("\"x\"");
+
+        confirmed(saved(author, example("y", "oy")));
+        publish();
+
+        assertThat(target.proposed.getLast()).contains("\"y\"").doesNotContain("\"x\"");
+    }
+
     private User account(UUID id, Role role) {
         return new User(
                 id, "unused", role, UserStatus.ACTIVE, ZoneId.of("UTC"), Optional.empty(), Optional.empty(), false);
+    }
+
+    @Test
+    void the_pack_names_the_volunteer_whose_entry_a_maintainer_edited() {
+        User volunteer = account(fixture.newUser(), Role.CONTRIBUTOR);
+        service.acceptTerms(volunteer, "a village elder", new Credit.None());
+        entries.addSpeaker(language, volunteer.id());
+        User maintainer = account(fixture.newUser(), Role.MAINTAINER);
+        service.acceptTerms(maintainer, "the maintainer's ear", new Credit.None());
+        PackEntry edited = changed(maintainer, saved(volunteer, draft("a")), "e");
+        assertThat(service.override(maintainer, edited.id())).isInstanceOf(Result.Ok.class);
+
+        publish();
+
+        assertThat(target.proposed.getLast()).contains("a village elder", "the maintainer's ear");
     }
 
     private User author() {
@@ -922,9 +1172,11 @@ class PackPublisherIT {
     /** Settles as a run does that finds a file naming no entry of the language. */
     private void unland(PackEntry entry) {
         PackRow read = row(entry);
+        var holding = PackSettlement.Holding.naming(named -> false);
         fixture.transactions()
                 .executeWithoutResult(
-                        status -> PackSettlement.changes(List.of(read), entries.lockRows(language), named -> false)
+                        status -> PackSettlement.settled(List.of(read), entries.lockRows(language), holding)
+                                .changes()
                                 .forEach(entries::store));
     }
 

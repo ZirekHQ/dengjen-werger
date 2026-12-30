@@ -109,7 +109,10 @@ let account;
 function currentToken() {
   const session = saved();
   if (!session) {
-    say("You are signed out. Sign in again.");
+    // The visible sign-in form means this tab has already said why.
+    if ($("sign-in").hidden) {
+      say("You are signed out. Sign in again.");
+    }
     return null;
   }
   if (session.account !== account) {
@@ -267,7 +270,16 @@ function sayUnsaved(error, notSent, unclear, advice) {
   }
 }
 
+let signOuts = 0;
+
+// Returns a check that is true once the sign-in form has come back. A late answer must not change the page then.
+function signOutCheck() {
+  const before = signOuts;
+  return () => signOuts !== before;
+}
+
 function showSignIn() {
+  signOuts += 1;
   const shown = [...SIGNED_IN, "hand-rules"];
   const losesFocus = shown.some((id) => $(id).contains(document.activeElement));
   for (const id of shown) {
@@ -287,24 +299,46 @@ function askToDelete(asking) {
 
 async function fetchAccount() {
   const response = await api("/me");
-  if (response.status === 403) {
-    return { message: "This account is suspended." };
-  }
   // api() returns a 401 only when another tab has replaced the refused session.
   if (response.status === 401) {
     return { message: "Your sign-in changed in another tab. Reload the page." };
   }
   if (!response.ok) {
-    return { message: `Sign-in check failed: ${await problem(response)}.`, offerSignIn: true };
+    return refusedAccount(response);
   }
   return { me: await response.json() };
+}
+
+async function refusedAccount(response) {
+  const body = await problemBody(response);
+  if (response.status === 403 && body.detail === "account suspended") {
+    return { suspended: true };
+  }
+  return { message: `Sign-in check failed: ${explain(body, response.status)}.`, offerSignIn: true };
+}
+
+// The server still lets a suspended person delete the account, and nothing else.
+function showSuspended() {
+  for (const id of ["account", "sign-out"]) {
+    $(id).hidden = false;
+  }
+  $("sign-in").hidden = true;
+  say("This account is suspended.");
 }
 
 async function showSignedIn() {
   const answer = await fetchAccount().catch(unanswered);
   if (answer.me) {
     await showAccount(answer.me);
-  } else if (answer.message) {
+  } else if (answer.suspended) {
+    showSuspended();
+  } else {
+    showUnchecked(answer);
+  }
+}
+
+function showUnchecked(answer) {
+  if (answer.message) {
     say(answer.message);
     if (answer.offerSignIn) {
       showSignIn();
@@ -340,11 +374,15 @@ async function fetchAudio(path, init) {
   return { audio: await response.blob() };
 }
 
+let playRequests = 0;
+
 // Plays audio the API returns, or says why there is none.
 // isStale says whether the page moved on while the audio loaded, so old audio is never played over a new sentence.
 async function play(path, init, isStale = () => false) {
+  const request = ++playRequests;
+  const signedOut = signOutCheck();
   const answer = await fetchAudio(path, init).catch(unanswered);
-  if (isStale()) {
+  if (request !== playRequests || signedOut() || isStale()) {
     return false;
   }
   if (!answer.audio) {
@@ -357,7 +395,9 @@ async function play(path, init, isStale = () => false) {
   try {
     await player.play();
   } catch {
-    say("The audio could not start; use the player's play button.");
+    if (!signedOut()) {
+      say("The audio could not start; use the player's play button.");
+    }
     return false;
   }
   return true;
@@ -382,22 +422,40 @@ function showNoSentences() {
 }
 
 async function loadSentences() {
+  const signedOut = signOutCheck();
   const answer = await fetchSentences().catch(unanswered);
+  if (signedOut()) {
+    return false;
+  }
   if ("loaded" in answer) {
     $("retry").hidden = true;
     sentences = answer.loaded;
     current = 0;
     showSentence();
-    return;
+    return true;
   }
   showNoSentences();
   sayProblem("Sentences not loaded", answer);
+  return false;
 }
 
-$("retry").addEventListener("click", () => {
+// The retry button is hidden after a success, so the focus and a message go to the sentence.
+$("retry").addEventListener("click", async () => {
   say("");
-  return loadSentences();
+  if (await loadSentences()) {
+    focusIfNotMoved($("retry"), $("sentence"));
+    say("Sentences loaded.");
+  }
 });
+
+// A browser gives the focus to body when the focused control is hidden.
+function focusIfNotMoved(from, to) {
+  const focused = document.activeElement;
+  if (!focused || focused === document.body || focused === from) {
+    to.setAttribute("tabindex", "-1");
+    to.focus();
+  }
+}
 
 function showSentence() {
   $("words").hidden = true;
@@ -414,7 +472,8 @@ $("play").addEventListener("click", async () => {
   const playing = current;
   say("Loading the sentence.");
   const path = `/listening/sentences/${sentences[playing].index}/audio`;
-  if (await play(path, {}, () => current !== playing)) {
+  // A message that arrived while the audio loaded stays.
+  if (await play(path, {}, () => current !== playing) && $("status").textContent === "Loading the sentence.") {
     say("");
   }
 });
@@ -447,9 +506,9 @@ $("wrong").addEventListener("click", () => {
   buttons.querySelector("button")?.focus();
 });
 
-async function preview(text) {
+async function preview(text, isStale) {
   say("");
-  await play("/listening/preview", { method: "POST", body: JSON.stringify({ text }) });
+  await play("/listening/preview", { method: "POST", body: JSON.stringify({ text }) }, isStale);
 }
 
 $("hear-say").addEventListener("click", () => {
@@ -461,7 +520,13 @@ $("hear-say").addEventListener("click", () => {
   preview(text);
 });
 
-$("hear-fix").addEventListener("click", () => preview(fix.say));
+// Rises when a suggestion is fetched or a review is sent, even one that fails; either makes earlier audio stale.
+let suggestionsLeft = 0;
+
+$("hear-fix").addEventListener("click", () => {
+  const leftBefore = suggestionsLeft;
+  return preview(fix.say, () => suggestionsLeft !== leftBefore);
+});
 
 $("email-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -502,7 +567,7 @@ async function post(path, body, accepted) {
     return { decided: true };
   }
   const why = explain(refusal, response.status);
-  return response.status < 500 ? { rejected: why } : { unclear: why };
+  return response.status < 500 ? { rejected: why, status: response.status } : { unclear: why };
 }
 
 const typedSuggestion = () => ({
@@ -514,11 +579,18 @@ const typedSuggestion = () => ({
 
 async function sendSuggestion(form) {
   const suggestion = typedSuggestion();
+  const signedOut = signOutCheck();
   const answer = await post("/pronunciation-fixes", suggestion, 201).catch(unanswered);
+  if (signedOut()) {
+    return;
+  }
   if (answer.done) {
-    form.reset();
     say("Thank you. Another speaker will review your suggestion.");
-    $("written").focus();
+    // Text typed while the request ran must stay.
+    if (JSON.stringify(typedSuggestion()) === JSON.stringify(suggestion)) {
+      form.reset();
+      $("written").focus();
+    }
   } else if (answer.rejected) {
     say(`Not sent: ${answer.rejected}.`);
   } else if (answer.unclear) {
@@ -528,9 +600,25 @@ async function sendSuggestion(form) {
   }
 }
 
-$("suggest-form").addEventListener("submit", (event) => {
+let sending = false;
+
+// aria-disabled rather than disabled, which would drop the focus.
+function setSending(busy) {
+  sending = busy;
+  $("send").setAttribute("aria-disabled", String(busy));
+}
+
+$("suggest-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  return sendSuggestion(event.target);
+  if (sending) {
+    return;
+  }
+  setSending(true);
+  try {
+    await sendSuggestion(event.target);
+  } finally {
+    setSending(false);
+  }
 });
 
 let ruleButtons = [];
@@ -567,7 +655,12 @@ async function confirmRule(id, text, item, button) {
     dropRule(item, button);
   } else if (ruleButtons.includes(button)) {
     // An unlisted rule is already confirmed, so a late failure must not replace that message.
-    sayUnconfirmed(answer);
+    if (answer.status === 404) {
+      say(`${text} is no longer on the list.`);
+      dropRule(item, button);
+    } else {
+      sayUnconfirmed(answer);
+    }
   }
 }
 
@@ -649,9 +742,11 @@ function showSuggestion(suggestion) {
 
 // isStale says whether a newer request replaced this one, so a late answer never changes the page.
 async function nextSuggestion(isStale) {
+  suggestionsLeft += 1;
   $("fix").hidden = true;
+  const signedOut = signOutCheck();
   const answer = await fetchSuggestion().catch(unanswered);
-  if (isStale()) {
+  if (signedOut() || isStale()) {
     return;
   }
   if (answer.suggestion) {
@@ -699,9 +794,14 @@ function sayNoDecision({ unclear, error }, word) {
 }
 
 async function decide(verdict) {
+  suggestionsLeft += 1;
   const asked = fix;
   const review = { verdict, comment: $("comment").value || null };
+  const signedOut = signOutCheck();
   const answer = await post(`/pronunciation-fixes/${asked.id}/review`, review, 204).catch(unanswered);
+  if (signedOut()) {
+    return;
+  }
   const open = fix.id === asked.id && !$("fix").hidden;
   const word = open ? "" : asked.written;
   if (!(answer.done || answer.decided || answer.rejected)) {
@@ -761,7 +861,8 @@ async function deleteAccount() {
   // A sign-in to a deleted account is refused (401) while its Supabase record exists. Once that record
   // is gone, the sign-in creates a new account, so the advice deletes whatever the sign-in finds.
   const check = gone
-    ? " To make sure, sign in to the account you tried to delete and delete it again."
+    ? " To make sure, sign in to the account you tried to delete. If Werger says it belongs to a deleted account,"
+      + " it is deleted. If you can sign in, delete it again."
     : " Reload the page to check.";
   if (answer.done) {
     // Another tab may have signed in another account while the request ran.

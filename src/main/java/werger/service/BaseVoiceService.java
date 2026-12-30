@@ -3,6 +3,7 @@ package werger.service;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -34,7 +35,10 @@ public class BaseVoiceService {
      */
     public record Ranked(BaseVoice voice, int shared, int total) {}
 
-    /** A ranked voice; {@code selected} marks the one the page starts with. */
+    /**
+     * A ranked voice; {@code selected} marks the stored one, or the first when none is stored. No voice is marked when
+     * the stored one is not listed.
+     */
     public record Choice(Ranked ranked, boolean selected) {}
 
     public BaseVoiceService(
@@ -103,7 +107,6 @@ public class BaseVoiceService {
     private List<Choice> choices(String language, List<BaseVoice> voices) {
         List<Ranked> ranked = ranked(sounds(entries.list(language)), voices);
         Optional<String> selected = entries.baseVoice(language)
-                .filter(key -> find(voices, key).isPresent())
                 .or(() -> ranked.stream().findFirst().map(first -> first.voice().key()));
         return ranked.stream()
                 .map(r -> new Choice(r, selected.equals(Optional.of(r.voice().key()))))
@@ -117,16 +120,28 @@ public class BaseVoiceService {
     }
 
     private Result<BaseVoiceError, Speech> speak(BaseVoice voice, List<String> phonemes) {
-        Optional<String> unknown = phonemes.stream()
-                .filter(symbol ->
-                        !symbol.equals(WORD_BREAK) && !voice.soundSet().contains(symbol))
-                .findFirst();
-        if (unknown.isPresent()) {
-            return Result.err(new BaseVoiceError.UnknownPhoneme(PackFile.quoted(unknown.get())));
+        List<Optional<String>> forms =
+                phonemes.stream().map(symbol -> form(voice, symbol)).toList();
+        int unread = forms.indexOf(Optional.<String>empty());
+        if (unread >= 0) {
+            return unknownPhoneme(phonemes.get(unread));
+        }
+        List<String> read = forms.stream().map(Optional::orElseThrow).toList();
+        OptionalInt merged = voice.mergedRespelling(phonemes, read);
+        if (merged.isPresent()) {
+            return unknownPhoneme(phonemes.get(merged.getAsInt()));
         }
         return synthesizer
-                .speak(voice.key(), phonemes)
+                .speak(voice.key(), read)
                 .fold(error -> Result.err(new BaseVoiceError.Speechless(error)), Result::ok);
+    }
+
+    private static Result<BaseVoiceError, Speech> unknownPhoneme(String symbol) {
+        return Result.err(new BaseVoiceError.UnknownPhoneme(PackFile.quoted(symbol)));
+    }
+
+    private static Optional<String> form(BaseVoice voice, String symbol) {
+        return symbol.equals(WORD_BREAK) ? Optional.of(symbol) : voice.formOf(symbol);
     }
 
     private static Optional<BaseVoice> find(List<BaseVoice> voices, String key) {
@@ -134,7 +149,8 @@ public class BaseVoiceService {
     }
 
     private static int shared(Set<String> sounds, BaseVoice voice) {
-        return (int) sounds.stream().filter(voice.soundSet()::contains).count();
+        return (int)
+                sounds.stream().filter(sound -> voice.formOf(sound).isPresent()).count();
     }
 
     private static Set<String> sounds(List<EntryView> views) {

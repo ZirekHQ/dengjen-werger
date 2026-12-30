@@ -105,6 +105,23 @@ class AccountDeletionServiceIT {
     }
 
     @Test
+    void aSuspendedPersonsAccountEndsAsDeletedAndTheirSubjectStaysRefused() {
+        UUID user = db.newUser("suspended");
+        var users = new UserRepo(db.jdbc());
+        String subject =
+                db.jdbc().queryForObject("select auth_provider_ref from users where id = ?", String.class, user);
+
+        Result<DeletionError, SignInRecordState> result =
+                service.delete(users.findByAuthProviderRef(subject).orElseThrow());
+
+        assertThat(result).isEqualTo(Result.ok(SignInRecordState.REMOVED));
+        assertThat(count("select count(*) from users where id = ? and status = 'deleted'", user))
+                .isEqualTo(1);
+        assertThat(new SignInService(users, db.transactions()).signIn(subject))
+                .isEqualTo(Result.err(new SignInError.DeletedSubject()));
+    }
+
+    @Test
     void deletingAnUnknownAccountReportsItAndChangesNothing() {
         UUID bystander = db.newUser();
         UUID leased = db.newItem();

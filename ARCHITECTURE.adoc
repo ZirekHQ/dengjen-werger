@@ -115,15 +115,41 @@ it's enforced by convention and PR review only.
  would close the open pull request, and a change that reached the default
  branch after the read survives the merge. Edits pushed to that branch by hand
  do not survive the next change. Nothing calls the publisher yet; the jobs
- endpoint (task 18) will.
+ endpoint (task 18) will. Saving a fix refuses an email address in its note or
+ phonemes, and reviewing one refuses an address in the comment. Each answers 422
+ `email-address`, names the field and stores nothing. The written word and a
+ respelling allow no `@`.
 * *Volunteer pack entries are never edited in place* (#164, #165). A
  `PackEntry` is a Sound or a Spelling of one language, stored in `pack_entries`
  (`V11`). The database allows one live entry per language, kind and key (the
- symbol of a Sound, the letters of a Spelling), and forbids a review of one's
- own entry. A change marks the old entry `superseded` and inserts a new one
+ symbol of a Sound, the letters of a Spelling). The authors of an entry are its
+ submitter and the submitters of every entry it replaced
+ (`pack_entry_authors`, `V16`), so a maintainer's edit keeps the volunteer an
+ author. The database forbids an author's review, and the pack and its pull
+ request credit every author of an entry they hold. A change marks the old entry `superseded` and inserts a new one
  that waits for review; a withdrawal only marks it. Only the submitter or a
  maintainer does either. `landed` records that an entry is in the pack, in any
- status, and such an entry cannot be withdrawn. A change of it records it in
+ status, and such an entry cannot be withdrawn. Before a withdrawal,
+ `PackEntryService` asks `LandingCheck` to record what eDeng's default branch
+ holds: `PackPublisher` reads `language.toml`, and the word file where that
+ applies, and settles the entries under the publish lock, proposing and closing
+ nothing. When eDeng cannot be read, the lock stays taken or the database fails
+ during the check, nothing is recorded. When an entry that the file holds,
+ replaces or drops changed during the check, the settlement leaves it for a
+ later run and may record the rest. In both cases
+ the withdrawal does not happen and the call answers 503 `pack-unchecked`. An
+ entry still waiting for its first verdict is not checked, because no pull
+ request has held it. Neither is one
+ already withdrawn or recorded as landed: the stored record alone refuses it. So
+ when eDeng no longer holds a landed entry, a withdrawal answers 409 until a
+ publishing run, at the latest the hourly sweep, settles the language. One
+ withdrawal check runs at a time on a server (`OneAtATimeLandingCheck`). The
+ others wait without a database connection and answer 503 after ten seconds, so
+ withdrawals cannot use up the pool. The check and the
+ withdrawal are not one step: an entry merged between them is withdrawn, and the
+ next run proposes its removal. The only spelling of a pack is the exception:
+ without one the run proposes nothing, so the word stays in eDeng until another
+ spelling is confirmed or a maintainer removes it by hand. A change of a landed entry records it in
  `replaces_landed`, and later changes inherit the reference. Withdrawing or
  rejecting such a change gives the old entry back the status it had
  (`superseded_from`). If another live entry holds its key by then, nothing
@@ -138,9 +164,9 @@ it's enforced by convention and PR review only.
  credit to none and keeps its sources.
 * *A second speaker reviews each volunteer entry* (#166). `GET
  /languages/{code}/entries/next` gives a speaker the oldest waiting entry that
- is not theirs and that they have not reviewed; `POST .../{id}/review` records
- the verdict. Only speakers review, maintainers included, and nobody reviews
- their own entry. `POST .../{id}/override` lets a maintainer confirm a waiting
+ they are no author of and have not reviewed; `POST .../{id}/review` records
+ the verdict. Only speakers review, maintainers included, and no author reviews
+ an entry. `POST .../{id}/override` lets a maintainer confirm a waiting
  entry alone, which sets `one_speaker` and `overridden_by`; the entry response
  shows the mark as `oneSpeaker`. That maintainer cannot settle the mark.
  Another speaker's approval removes it, and a rejection reopens the entry as
@@ -150,8 +176,10 @@ it's enforced by convention and PR review only.
  reviewed the entry. The status changes only while the entry still has the status, mark
  and round the request read, in the transaction that stores the review. A
  reopened entry that is in the pack stays `landed = true`: approving it lands
- it again, overriding it lands it with the mark, and a second rejection makes
- it `rejected` until the pack drops it.
+ it again, and a second rejection makes it `rejected` until the pack drops it.
+ While the latest verdict on an entry is a rejection, `override` changes
+ nothing and answers 409 `rejected-by-speaker`: a second speaker approves the
+ entry, or a maintainer saves a corrected one in its place.
 * *Volunteer pack entries reach eDeng through one pull request per language*
  (`PackPublisher` against the `PackTarget` port, #169). A verdict, override,
  change or withdrawal asks `PackPublishing` for a run after it has committed.
@@ -174,7 +202,10 @@ it's enforced by convention and PR review only.
  cancels the retry that waits. A new request runs at once. An answer that would
  not change, such as a refused request or a file
  Werger did not write, is not retried. On start, every language with an entry
- gets a run, and reading that list is retried the same way. The file is
+ gets a run, and reading that list is retried the same way. The same happens
+ every hour after that, so a merge is recorded without a change in Werger, and a
+ pull request that was closed without a merge while entries wait is opened
+ again. The file is
  `crates/edeng-<code>/pack/language.toml` when eDeng has it, otherwise
  `drafts/<code>/language.toml`. It holds confirmed entries, and landed ones
  until a confirmed change or a rejection takes them out. An entry eDeng's
@@ -236,7 +267,9 @@ written	say	note
 ----
 +
 The maintainer also adds its `[[data]]` entry to `language.toml`, with
-`licence = "CC0-1.0"` and a `source`. Without the file, nothing is published, as
+`licence = "CC0-1.0"` and a `source`, through a pull request of their own: a
+commit on Werger's branch is lost with the next run that proposes. The body of
+Werger's pull request says so. Without the file, nothing is published, as
 above. Werger owns the file while it is byte for byte the header and the sorted
 rows of its own entries, without notes. A spelling gives one row: its written
 example, and its reading between slashes. Letter rules and sounds have no place
@@ -290,14 +323,29 @@ because the file names none.
 * *A language without a voice is heard in a base voice* (#168). `GET
  /languages/{code}/base-voices` lists the installed voices that name a sound
  set, ordered by how many of the language's sounds each shares, then by key; the
- stored voice, or else the first, is marked selected. The language's sounds are
+ stored voice is marked selected, or the first voice when none is stored. A
+ stored voice that is not listed leaves no voice selected, so that sending the
+ selection back cannot replace it. The language's sounds are
  those of its live sound and spelling entries. `PUT
  /languages/{code}/base-voice` stores the choice under the rules for adding an
- entry. `POST /languages/{code}/speech` takes phonemes and returns WAV audio in
- the stored voice; a symbol outside the voice's sound set is refused with 422,
- never dropped. The server holds no sound table and the engine gets no text.
+ entry, and a change of the stored voice asks for a publish run, so that an
+ open pull request names the new voice. `POST /languages/{code}/speech` takes
+ phonemes and returns WAV audio in
+ the stored voice. A voice reads a symbol as given when its sound set holds it,
+ or holds every code point of it. Otherwise each character of the NFC form is
+ sent as the canonically equal symbol of the set, or else as its decomposed
+ characters, so `ĩ` reaches a voice that has `i` and U+0303. That form counts
+ only if the engine, which reads phonemes by the longest key, gets the same
+ symbols from it. The ranking uses the same rule. Any other symbol is refused
+ with 422 and named as posted, never dropped. A request is also refused,
+ naming the symbol, when the engine would read one key across the start or end
+ of a symbol that is sent in another form than posted; a request with no such
+ symbol is sent even if neighbouring symbols merge. The server holds no sound
+ table and the engine gets no text.
  `DengjenBaseVoices` loads each installed voice once to read its sound set and
- keeps the descriptor. No transaction is open during an engine call. While the
+ keeps the descriptor. A voice that fails to load is logged and left out of the
+ list, which fails only when nothing can be listed. No transaction is open
+ during an engine call. While the
  engine is down these calls answer 503 and entries still list and save.
 * *The Data API roles get nothing from the tables* (#178). Every table has row
  level security with no policy (`V13`), so a role that is neither the owner nor
@@ -314,7 +362,8 @@ because the file names none.
  own migration, and an integration test names one that lacks it.
 * *Deleting an account keeps a hash of the sign-in subject.* `DELETE /me`
  deletes the caller's own account through `AccountDeletionService`; the page
- asks for a confirmation first. A new pack run is asked for each language the
+ asks for a confirmation first. A suspended person can send this request and no
+ other; the page then offers only sign-out and the deletion. A new pack run is asked for each language the
  person has pack entries in. A deletion removes the email and the Supabase
  subject from the `users` row, sets the credit to none, and keeps the row, so
  approved contributions and their sources stay attributed. A name credit

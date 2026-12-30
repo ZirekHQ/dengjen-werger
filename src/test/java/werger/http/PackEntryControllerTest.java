@@ -256,6 +256,19 @@ class PackEntryControllerTest {
     }
 
     @Test
+    void aWithdrawalThatCannotBeCheckedAgainstEdengAsksToTryAgain() throws Exception {
+        when(service.withdraw(ACTIVE, SOUND.id())).thenReturn(Result.err(new EntryError.PackUnchecked()));
+
+        mvc.perform(signedIn(delete(ENTRY), ""))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error").value("pack-unchecked"))
+                .andExpect(
+                        jsonPath("$.detail")
+                                .value(
+                                        "eDeng could not be fully checked for a merge, so the entry was not withdrawn; try again"));
+    }
+
+    @Test
     void withdrawingThroughAnotherLanguageIsNotFound() throws Exception {
         mvc.perform(signedIn(delete("/languages/abc/entries/" + SOUND.id()), ""))
                 .andExpect(status().isNotFound())
@@ -438,6 +451,17 @@ class PackEntryControllerTest {
         mvc.perform(signedIn(post(ENTRY + "/override"), ""))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error").value("not-a-maintainer"));
+    }
+
+    @Test
+    void anOverrideOfARejectedEntrySaysWhy() throws Exception {
+        when(service.override(ACTIVE, SOUND.id())).thenReturn(Result.err(new EntryError.RejectedBySpeaker()));
+
+        mvc.perform(signedIn(post(ENTRY + "/override"), ""))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("rejected-by-speaker"))
+                .andExpect(jsonPath("$.detail")
+                        .value("a speaker rejected this entry; a maintainer can save a corrected one"));
     }
 
     @Test

@@ -25,7 +25,6 @@ import werger.adapters.db.ItFixture;
 import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.UserRepo;
 import werger.domain.Credit;
-import werger.domain.EntryView;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
 import werger.domain.ReviewState;
@@ -216,7 +215,7 @@ class PackEntryReviewIT {
             }
         });
 
-        assertThat(late.override(maintainer, id)).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(late.override(maintainer, id)).isEqualTo(Result.err(new EntryError.RejectedBySpeaker()));
         assertThat(row(id)).isEqualTo("pending_review false 2");
     }
 
@@ -276,12 +275,63 @@ class PackEntryReviewIT {
     }
 
     @Test
-    void overriding_a_reopened_landed_entry_lands_it_with_the_mark() {
+    void a_maintainer_does_not_confirm_alone_a_reopened_landed_entry() {
         UUID id = reopenedLanded("a");
 
-        assertThat(service.override(maintainer, id)).isEqualTo(Result.ok(PackEntryStatus.LANDED));
-        assertThat(row(id)).isEqualTo("landed true 2");
-        assertThat(service.list(language)).extracting(EntryView::oneSpeaker).containsExactly(true);
+        assertThat(service.override(maintainer, id)).isEqualTo(Result.err(new EntryError.RejectedBySpeaker()));
+        assertThat(row(id)).isEqualTo("pending_review false 2");
+    }
+
+    @Test
+    void a_maintainer_does_not_confirm_alone_a_rejected_one_speaker_entry_but_a_second_speaker_does() {
+        UUID id = marked("a", "one_speaker");
+        reject(second, id);
+
+        assertThat(service.override(maintainer, id)).isEqualTo(Result.err(new EntryError.RejectedBySpeaker()));
+        assertThat(row(id)).isEqualTo("pending_review false 2");
+        assertThat(approve(third, id)).isEqualTo(Result.ok(PackEntryStatus.APPROVED));
+    }
+
+    @Test
+    void a_maintainer_confirms_alone_the_correction_of_a_rejected_entry() {
+        UUID id = marked("a", "one_speaker");
+        reject(second, id);
+        service.acceptTerms(maintainer, "my own speech", new Credit.None());
+        UUID corrected = service.replace(maintainer, id, spelling("b")).fold(error -> null, PackEntry::id);
+
+        assertThat(service.override(maintainer, corrected)).isEqualTo(Result.ok(PackEntryStatus.ONE_SPEAKER));
+    }
+
+    @Test
+    void a_rejection_that_commits_after_the_check_is_not_overridden() {
+        UUID id = saved("a");
+        var late = serviceOn(new PackEntryRepo(db.jdbc()) {
+            @Override
+            public boolean lastVerdictRejects(UUID entry) {
+                boolean rejected = super.lastVerdictRejects(entry);
+                onItsOwnThread(() -> reject(second, entry)).join();
+                return rejected;
+            }
+        });
+
+        assertThat(late.override(maintainer, id)).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(row(id)).isEqualTo("rejected false 1");
+    }
+
+    @Test
+    void a_rejection_that_commits_after_the_maintainers_read_is_not_overridden() {
+        UUID id = saved("a");
+        var late = serviceOn(new PackEntryRepo(db.jdbc()) {
+            @Override
+            public Optional<ReviewState> reviewState(UUID entry) {
+                Optional<ReviewState> read = super.reviewState(entry);
+                onItsOwnThread(() -> reject(second, entry)).join();
+                return read;
+            }
+        });
+
+        assertThat(late.override(maintainer, id)).isEqualTo(Result.err(new EntryError.RejectedBySpeaker()));
+        assertThat(row(id)).isEqualTo("rejected false 1");
     }
 
     @Test
@@ -371,6 +421,45 @@ class PackEntryReviewIT {
         assertThat(service.nextForReview(second, language)).isEmpty();
         assertThat(approve(third, id)).isEqualTo(Result.ok(PackEntryStatus.LANDED));
         assertThat(reviews(id)).isEqualTo(2);
+    }
+
+    /** The submitter's word after the maintainer, who also speaks the language, edited it twice. */
+    private UUID editedTwice(UUID old) {
+        User editor = speakingMaintainer();
+        service.acceptTerms(editor, "my own speech", new Credit.None());
+        UUID first = service.replace(editor, old, spelling("b")).fold(error -> null, PackEntry::id);
+        return service.replace(editor, first, spelling("c")).fold(error -> null, PackEntry::id);
+    }
+
+    private void assertNoAuthorReviews(UUID id) {
+        for (User author : List.of(submitter, maintainer)) {
+            assertThat(service.nextForReview(author, language)).isEmpty();
+            assertThat(approve(author, id)).isEqualTo(Result.err(new EntryError.OwnEntry()));
+            assertThat(reject(author, id)).isEqualTo(Result.err(new EntryError.OwnEntry()));
+        }
+        assertThat(reviews(id)).isZero();
+    }
+
+    @Test
+    void no_author_reviews_an_entry_that_a_maintainer_edited() {
+        UUID id = editedTwice(saved("a"));
+
+        assertNoAuthorReviews(id);
+        assertThat(approve(second, id)).isEqualTo(Result.ok(PackEntryStatus.APPROVED));
+    }
+
+    @Test
+    void no_author_reviews_an_edit_of_a_landed_entry() {
+        assertNoAuthorReviews(editedTwice(marked("a", "landed")));
+    }
+
+    @Test
+    void no_author_settles_the_mark_of_a_maintainers_own_edit() {
+        UUID id = editedTwice(saved("a"));
+        service.override(maintainer, id);
+
+        assertNoAuthorReviews(id);
+        assertThat(row(id)).isEqualTo("one_speaker true 1");
     }
 
     @Test

@@ -91,7 +91,8 @@ test("moves the focus on for a user who waited on the button", async () => {
 });
 
 for (const [name, answer, message] of [
-  ["a refusal", [404, { detail: "no such rule" }], "Not confirmed: no such rule."],
+  ["a refusal", [409, { detail: "this rule is being changed; try again" }],
+    "Not confirmed: this rule is being changed; try again."],
   ["a server error", [500, {}],
     "It is not clear if the confirmation was saved: the server answered 500. You can try again."],
   ["an unreachable server", "offline", `It is not clear if the confirmation was saved: ${DOWN}. You can try again.`],
@@ -103,6 +104,15 @@ for (const [name, answer, message] of [
     assert.deepEqual(lines(p), [SPELLING_LINE]);
   });
 }
+
+test("removes a rule that is gone and says so", async () => {
+  const p = await signedIn([200, [SPELLING, SOUND]], { [confirmOf(1)]: [404, { detail: "no such rule" }] });
+  const next = button(p, 1);
+  await press(p, 0);
+  assert.equal(p.status(), `${SPELLING_LINE} is no longer on the list.`);
+  assert.deepEqual(lines(p), [SOUND_LINE]);
+  assert.equal(p.focused(), next);
+});
 
 test("keeps the confirmation when a second click on the same rule fails late", async () => {
   const releases = [];

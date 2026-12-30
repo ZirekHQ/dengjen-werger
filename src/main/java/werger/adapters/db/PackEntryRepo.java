@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -161,7 +162,7 @@ public class PackEntryRepo {
 
     /**
      * Records a verdict on one round of an entry. Returns false when the round already has a verdict or the reviewer has
-     * reviewed the entry before. Throws if the reviewer submitted the entry: a trigger is the backstop.
+     * reviewed the entry before. Throws if the reviewer is an author of it: a trigger is the backstop.
      */
     public boolean addReview(UUID id, int round, UUID reviewer, ReviewVerdict verdict, Optional<String> comment) {
         return jdbc.update("""
@@ -169,6 +170,14 @@ public class PackEntryRepo {
                         values (?, ?, ?, ?::review_verdict, ?)
                         on conflict do nothing
                         """, id, round, reviewer, sqlName(verdict), comment.orElse(null)) == 1;
+    }
+
+    /** True when the verdict of the newest reviewed round of the entry is a rejection. */
+    public boolean lastVerdictRejects(UUID id) {
+        return jdbc.queryForList("""
+                        select verdict = 'rejected' from pack_entry_reviews
+                        where entry_id = ? order by review_round desc limit 1
+                        """, Boolean.class, id).contains(true);
     }
 
     /** True only while the entry still stands at {@code from}, so a concurrent change is never overwritten. */
@@ -192,11 +201,19 @@ public class PackEntryRepo {
                 == 1;
     }
 
-    /** The oldest waiting entry of the language that {@code reviewer} neither submitted nor reviewed. */
+    /** The submitters of the entries {@code ids} and of every entry they replaced, directly or through others. */
+    public Set<UUID> authorsOf(List<UUID> ids) {
+        return Set.copyOf(jdbc.queryForList(
+                "select pack_entry_authors(e.id) from unnest(?::uuid[]) as e(id)", UUID.class, (Object)
+                        ids.stream().map(UUID::toString).toArray(String[]::new)));
+    }
+
+    /** The oldest waiting entry of the language that {@code reviewer} neither reviewed nor is an author of. */
     public Optional<EntryView> oldestPendingFor(String language, UUID reviewer) {
         return jdbc.query("""
                         select * from pack_entries e
-                        where language_code = ? and status = 'pending_review' and submitter_id <> ?
+                        where language_code = ? and status = 'pending_review'
+                          and ? not in (select pack_entry_authors(e.id))
                           and not exists
                             (select 1 from pack_entry_reviews r where r.entry_id = e.id and r.reviewer_id = ?)
                         order by submitted_at, id
@@ -225,7 +242,7 @@ public class PackEntryRepo {
                 language);
     }
 
-    /** The volunteer terms of everyone who submitted an entry of the language. */
+    /** The volunteer terms of everyone who submitted an entry of the language, replaced entries included. */
     public List<Contributor> contributors(String language) {
         return jdbc.query("""
                         select t.user_id, t.sources, t.credit_kind, t.credit_text from volunteer_terms t

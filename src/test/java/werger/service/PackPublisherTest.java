@@ -1,6 +1,7 @@
 package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static werger.service.PackEntries.sound;
 import static werger.service.PackEntries.spelling;
@@ -10,11 +11,16 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.CannotCreateTransactionException;
 import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Contributor;
@@ -24,6 +30,7 @@ import werger.domain.PackEntryStatus;
 import werger.domain.PackRow;
 import werger.domain.ReviewState;
 import werger.domain.SoundClass;
+import werger.ports.PackLock;
 import werger.ports.PackTarget;
 import werger.ports.Result;
 import werger.ports.SourceError;
@@ -56,12 +63,23 @@ class PackPublisherTest {
         }
 
         @Override
+        public Set<UUID> authorsOf(List<UUID> ids) {
+            return rows.stream()
+                    .filter(row -> ids.contains(row.entry().id()))
+                    .map(row -> row.entry().submitter())
+                    .collect(Collectors.toSet());
+        }
+
+        @Override
         public Optional<String> baseVoice(String language) {
             return baseVoice;
         }
 
+        Runnable beforeLock = () -> {};
+
         @Override
         public List<PackRow> lockRows(String language) {
+            beforeLock.run();
             events.add("lock");
             return List.copyOf(rows);
         }
@@ -236,6 +254,47 @@ class PackPublisherTest {
             assertThat(row.state().landed()).isFalse();
             assertThat(row.state().status()).isEqualTo(PackEntryStatus.APPROVED);
         });
+    }
+
+    @Test
+    void an_entry_reviewed_during_the_check_says_it_was_not_checked() {
+        PackEntry a = vowel("a");
+        target.content = Optional.of(packOf(a));
+        base();
+        approved(a);
+        entries.beforeLock =
+                () -> entries.rows.replaceAll(old -> old.entry().id().equals(a.id())
+                        ? new PackRow(
+                                a,
+                                new ReviewState(PackEntryStatus.PENDING_REVIEW, Optional.empty(), 2, false),
+                                old.replaces(),
+                                old.supersedes(),
+                                old.supersededFrom())
+                        : old);
+
+        assertThat(publisher.recordLanded("zxx")).isFalse();
+    }
+
+    @Test
+    void a_database_failure_during_the_check_says_it_was_not_checked() {
+        for (RuntimeException failure : List.of(
+                new DataAccessResourceFailureException("the publish lock failed"),
+                new CannotCreateTransactionException("no connection"))) {
+            PackPublisher broken = failingAtTheLock(failure);
+
+            assertThat(broken.recordLanded("zxx")).isFalse();
+            assertThatThrownBy(() -> broken.publish("zxx")).isSameAs(failure);
+        }
+    }
+
+    private PackPublisher failingAtTheLock(RuntimeException failure) {
+        PackLock failing = new PackLock() {
+            @Override
+            public <T> Optional<T> holding(String language, Function<BooleanSupplier, T> work) {
+                throw failure;
+            }
+        };
+        return new PackPublisher(entries, mock(HandRuleRepo.class), target, NoTransactions.template(), failing);
     }
 
     @Test

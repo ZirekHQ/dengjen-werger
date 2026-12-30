@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  DOWN, FRESH, ME, NO_SENTENCES, SUPABASE, UNREAD, expired, load, newer, page, session,
+  DOWN, FRESH, HIDDEN_AT_START, ME, NO_SENTENCES, SUPABASE, UNREAD, expired, held, load, newer, page, session, tick,
 } from "./page.mjs";
 
 const signedIn = { "/me": ME, "/listening/sentences": NO_SENTENCES };
+
+test("the stub page hides at start what the served page hides", () => {
+  const markup = readFileSync(new URL("../../main/resources/page/index.html", import.meta.url), "utf8");
+  const tags = markup.match(/<[a-z][^>]*\shidden(?=[\s>=])[^>]*>/g);
+  const hidden = tags.map((tag) => /\sid="([^"]+)"/.exec(tag)?.[1]);
+  assert.deepEqual([...HIDDEN_AT_START].sort(), hidden.sort());
+});
 
 for (const [name, meta] of [
   ["both settings", {}],
@@ -42,9 +50,50 @@ test("shows the sign-in form on a first visit and says nothing", async () => {
   assert.deepEqual(p.log, ["sign-in"]);
 });
 
-test("says that the account is suspended", async () => {
-  const p = await load({ "/me": [403, {}] });
+const SUSPENDED = [403, { detail: "account suspended" }];
+
+test("shows a suspended person only sign-out and the account deletion", async () => {
+  const p = await load({ "/me": SUSPENDED });
   assert.deepEqual(p.log, ["say:This account is suspended."]);
+  const shown = ["sign-in", "listen", "suggest", "review", "account", "who", "sign-out", "hand-rules"]
+    .filter((id) => !p.element(id).hidden);
+  assert.deepEqual(shown, ["account", "sign-out"]);
+  assert.equal(p.ownRequests().length, 1);
+});
+
+/** `press` also reaches a hidden control, so a test names the control and every parent that can be hidden. */
+const assertVisible = (p, ...ids) => {
+  for (const id of ids) assert.equal(p.element(id).hidden, false, `${id} is hidden`);
+};
+
+test("lets a suspended person sign out", async () => {
+  const p = await load({ "/me": SUSPENDED });
+  assertVisible(p, "sign-out", "account");
+  p.press("sign-out");
+  assert.equal(p.status(), "Signed out.");
+  assert.equal(p.signInShown(), true);
+  assert.equal(p.element("account").hidden, true);
+  assert.equal(p.stored(), null);
+});
+
+test("lets a suspended person delete the account", async () => {
+  const p = await load({ "/me": SUSPENDED });
+  p.routes["/me"] = [204, ""];
+  assertVisible(p, "delete-start", "account");
+  assert.equal(p.element("delete-confirm").hidden, true);
+  p.press("delete-start");
+  assertVisible(p, "delete-yes", "delete-confirm", "account");
+  await p.press("delete-yes");
+  assert.equal(p.status(), "Your account and your sign-in record are deleted.");
+  assert.equal(p.signInShown(), true);
+  assert.equal(p.stored(), null);
+});
+
+test("does not call another refusal a suspension", async () => {
+  const p = await load({ "/me": [403, { detail: "blocked by a proxy" }] });
+  assert.equal(p.status(), "Sign-in check failed: blocked by a proxy.");
+  assert.equal(p.element("account").hidden, true);
+  assert.equal(p.signInShown(), true);
 });
 
 for (const [name, body, message] of [
@@ -98,9 +147,57 @@ for (const [name, answer, why] of [
     p.routes["/listening/sentences"] = [200, [{ index: 1, text: "av" }]];
     await p.press("retry");
     assert.equal(p.element("sentence").textContent, "av");
-    assert.equal(p.status(), "");
+    assert.equal(p.status(), "Sentences loaded.");
+    assert.equal(p.focused(), p.element("sentence"));
   });
 }
+
+for (const [name, focused, expected] of [
+  ["stays on a field the person moved to", "written", "written"],
+  ["leaves the retry control for the sentence", "retry", "sentence"],
+]) {
+  test(`after a retry that works, focus ${name}`, async () => {
+    const p = await load({ "/me": ME, "/listening/sentences": "offline" });
+    const answer = held();
+    p.routes["/listening/sentences"] = answer.route;
+    const pressed = p.press("retry");
+    // The page asks for the token before it asks for the sentences.
+    await tick();
+    p.element(focused).focus();
+    answer.release([200, [{ index: 1, text: "av" }]]);
+    await pressed;
+    assert.equal(p.status(), "Sentences loaded.");
+    assert.equal(p.focused(), p.element(expected));
+  });
+}
+
+for (const [name, answer] of [["sentences", [200, [{ index: 1, text: "av" }]]], ["a failure", [500, {}]]]) {
+  for (const [when, then] of [
+    ["a sign-out", () => {}],
+    ["a sign-out and a new sign-in", (p) => p.store(newer())],
+  ]) {
+    test(`drops ${name} that a retry gets after ${when}`, async () => {
+      const p = await load({ "/me": ME, "/listening/sentences": "offline" });
+      const slow = held();
+      p.routes["/listening/sentences"] = slow.route;
+      const pressed = p.press("retry");
+      await tick();
+      p.press("sign-out");
+      then(p);
+      slow.release(answer);
+      await pressed;
+      assert.equal(p.status(), "Signed out.");
+      assert.equal(p.element("sentence").textContent, "The test sentences could not be loaded.");
+      assert.equal(p.focused(), p.element("email"));
+    });
+  }
+}
+
+test("says nothing and keeps the focus when the sentences load the first time", async () => {
+  const p = await load({ "/me": ME, "/listening/sentences": [200, [{ index: 1, text: "av" }]] });
+  assert.equal(p.status(), "");
+  assert.equal(p.focused(), undefined);
+});
 
 for (const [name, answer, message] of [
   ["cannot be reached", "offline", `Sign-in failed: ${DOWN}. Sign in again.`],

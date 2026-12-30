@@ -36,6 +36,7 @@ final class PackSettlement {
     // Entries that a later run settles together with the one that changed during this run.
     private final Set<UUID> deferred = new HashSet<>();
     private final Holding holding;
+    private boolean leftForLater;
 
     /**
      * How a file is read: whether it names an entry, which entries it cannot tell apart, which of those is the one it
@@ -45,7 +46,12 @@ final class PackSettlement {
             Predicate<PackEntry> held,
             Function<PackEntry, PackRows.Key> key,
             Comparator<PackRow> preference,
-            Predicate<PackEntry> keptWhileOpen) {}
+            Predicate<PackEntry> keptWhileOpen) {
+        /** A file that names each of its entries. */
+        static Holding naming(Predicate<PackEntry> held) {
+            return new Holding(held, PackRows.Key::of, PREFERENCE, _ -> false);
+        }
+    }
 
     private PackSettlement(List<PackRow> read, List<PackRow> now, Holding holding) {
         this.read = byId(read);
@@ -56,21 +62,23 @@ final class PackSettlement {
     }
 
     /**
-     * The rows to store, those that stop being live first. {@code read} are the rows as they were when the run began,
-     * {@code now} the same rows locked for this change, and {@code held} says whether the file names an entry. An entry
-     * whose status, mark or round differs between the two is left for a later run, with all that hangs on it.
+     * The rows to store, those that stop being live first, and whether that settles everything: {@code complete} is false
+     * when something was left for a later run.
      */
-    static List<PackRow> changes(List<PackRow> read, List<PackRow> now, Predicate<PackEntry> held) {
-        return changes(read, now, new Holding(held, PackRows.Key::of, PREFERENCE, _ -> false));
-    }
+    record Settled(List<PackRow> changes, boolean complete) {}
 
-    static List<PackRow> changes(List<PackRow> read, List<PackRow> now, Holding holding) {
+    /**
+     * Settles the entries against a file. {@code read} are the rows as they were when the run began, {@code now} the same
+     * rows locked for this change, and {@code holding} says how the file is read. An entry whose status, mark or round
+     * differs between the two is left for a later run, with all that hangs on it.
+     */
+    static Settled settled(List<PackRow> read, List<PackRow> now, Holding holding) {
         PackSettlement settlement = new PackSettlement(read, now, holding);
         List<PackRow> winners = settlement.winners();
         Set<UUID> ids = winners.stream().map(PackSettlement::id).collect(Collectors.toSet());
         winners.forEach(winner -> settlement.land(winner, ids));
         settlement.dropUnheld();
-        return settlement.changed();
+        return new Settled(settlement.changed(), !settlement.leftForLater);
     }
 
     private static Map<UUID, PackRow> byId(List<PackRow> rows) {
@@ -148,6 +156,7 @@ final class PackSettlement {
                 .toList();
         if (stale(winner) || gone.stream().anyMatch(this::stale)) {
             gone.forEach(row -> deferred.add(id(row)));
+            leftForLater = true;
             return;
         }
         next.put(id(winner), landed(next.get(id(winner))));
@@ -213,14 +222,15 @@ final class PackSettlement {
 
     /** An entry the file no longer holds has left the pack, and nothing stands in for it. */
     private void dropUnheld() {
-        next.values().stream()
-                .filter(row -> row.state().landed() && !holding.held().test(row.entry()) && !stale(now.get(id(row))))
+        List<PackRow> unheld = next.values().stream()
+                .filter(row -> row.state().landed() && !holding.held().test(row.entry()))
                 .filter(row -> !deferred.contains(id(row)) && !awaited(row))
-                .toList()
-                .forEach(row -> {
-                    next.put(id(row), outOfPack(next.get(id(row)), false));
-                    repoint(row, Optional.empty());
-                });
+                .toList();
+        leftForLater |= unheld.stream().anyMatch(row -> stale(now.get(id(row))));
+        unheld.stream().filter(row -> !stale(now.get(id(row)))).forEach(row -> {
+            next.put(id(row), outOfPack(next.get(id(row)), false));
+            repoint(row, Optional.empty());
+        });
     }
 
     private boolean stale(PackRow row) {

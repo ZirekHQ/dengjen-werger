@@ -180,6 +180,29 @@ class PronunciationFixControllerTest {
     }
 
     @Test
+    void anEmailAddressInASuggestionNamesTheField() throws Exception {
+        when(service.submit("", "", "", Optional.empty(), ACTIVE.id()))
+                .thenReturn(Result.err(new LexiconRowError.EmailAddress(LexiconRowError.Column.NOTE)));
+
+        mvc.perform(signedIn(post("/pronunciation-fixes"), "{}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.error").value("email-address"))
+                .andExpect(jsonPath("$.detail").value("the note must not hold an email address"));
+    }
+
+    @Test
+    void anEmailAddressInAReviewCommentNamesTheField() throws Exception {
+        when(fixes.find(FIX.id())).thenReturn(Optional.of(FIX));
+        when(service.review(FIX, ACTIVE.id(), ReviewVerdict.APPROVED, Optional.empty()))
+                .thenReturn(Result.err(new ReviewError.EmailAddress("comment")));
+
+        mvc.perform(signedIn(post("/pronunciation-fixes/" + FIX.id() + "/review"), "{\"verdict\":\"APPROVED\"}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.error").value("email-address"))
+                .andExpect(jsonPath("$.detail").value("the comment must not hold an email address"));
+    }
+
+    @Test
     void aSuggestionForAnUnknownLanguageIsRefused() throws Exception {
         when(service.submit(eq("xx"), anyString(), anyString(), any(), eq(ACTIVE.id())))
                 .thenThrow(new DataIntegrityViolationException("fk"));
@@ -266,7 +289,8 @@ class PronunciationFixControllerTest {
                 new LexiconRowError.UnclosedPhonemes(),
                 new LexiconRowError.EmptyPhonemes(),
                 new LexiconRowError.ForbiddenCharacters("!"),
-                new LexiconRowError.TooLong(LexiconRowError.Column.NOTE, 1_000));
+                new LexiconRowError.TooLong(LexiconRowError.Column.NOTE, 1_000),
+                new LexiconRowError.EmailAddress(LexiconRowError.Column.NOTE));
 
         org.assertj.core.api.Assertions.assertThat(errors.stream()
                         .map(PronunciationFixController::problem)

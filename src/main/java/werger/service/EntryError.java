@@ -37,8 +37,14 @@ public sealed interface EntryError {
 
     record NotYours() implements EntryError {}
 
-    /** Nobody reviews their own entry. */
+    /** eDeng could not be fully checked for a merge, so the entry was not withdrawn. The call can be tried again. */
+    record PackUnchecked() implements EntryError {}
+
+    /** Nobody reviews an entry they submitted, or one that replaced such an entry, directly or through others. */
     record OwnEntry() implements EntryError {}
 
     record TermsMissing() implements EntryError {}
+
+    /** A speaker rejected the entry, and nobody has judged it since, so one maintainer alone cannot confirm it. */
+    record RejectedBySpeaker() implements EntryError {}
 }

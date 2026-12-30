@@ -20,7 +20,9 @@ final class PackDescription {
 
     private static final String WORDS_INTRO = "Words from volunteers on Werger. A second speaker approved each one,"
             + " except those listed under \"One speaker only\". eDeng's check stops when a word is also in `words.tsv`,"
-            + " and its error names the word and both files.";
+            + " and its error names the word and both files. When `language.toml` has no `[[data]]` entry for"
+            + " `volunteers.tsv`, a maintainer adds it with `licence = \"CC0-1.0\"` in a pull request of its own and"
+            + " merges that first: Werger overwrites commits on this branch.";
 
     private PackDescription() {}
 
@@ -71,7 +73,7 @@ final class PackDescription {
 
     /**
      * Names what a reviewer has to check: {@code rows} are the pack's entries, {@code dropped} those the file on main
-     * holds and this one cannot, {@code people} the submitters. Past the length limit, the lists of entries are cut
+     * holds and this one cannot, {@code people} the authors. Past the length limit, the lists of entries are cut
      * before the credits and the sources, and each cut list says how many lines it leaves out.
      */
     static String of(

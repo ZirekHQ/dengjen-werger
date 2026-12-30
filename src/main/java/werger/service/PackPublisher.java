@@ -7,9 +7,11 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
-import java.util.function.Supplier;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.PackEntryRepo;
@@ -29,6 +31,7 @@ import werger.ports.SourceError;
  * where a maintainer has created one; otherwise it closes its open pull request.
  */
 public class PackPublisher {
+    private static final Logger LOG = LoggerFactory.getLogger(PackPublisher.class);
     // The code becomes part of a path and of a branch name.
     private static final Pattern LANGUAGE = Pattern.compile("[a-z]{3}");
 
@@ -63,56 +66,117 @@ public class PackPublisher {
                 .orElseGet(() -> Result.ok(new PackPublication.Busy()));
     }
 
-    private Result<SourceError, PackPublication> publishLocked(String language, BooleanSupplier held) {
-        return target.current(language)
-                .<Result<SourceError, PackPublication>>fold(
-                        Result::err, current -> publishOnto(language, current, held));
+    /**
+     * Records which entries of {@code language} are in the file on the default branch, and proposes and closes nothing.
+     * False when the file cannot be read, the lock stayed taken, the database failed, or an entry that changed during
+     * the check was left for a later run.
+     */
+    public boolean recordLanded(String language) {
+        if (!LANGUAGE.matcher(language).matches()) {
+            return true;
+        }
+        try {
+            return lock.holding(language, _ -> recordLocked(language)).orElse(false);
+        } catch (DataAccessException | TransactionException e) {
+            // The messages can carry SQL and stored values, so only the type is logged.
+            LOG.warn(
+                    "The pack of {} could not be checked: {}",
+                    language,
+                    e.getClass().getSimpleName());
+            return false;
+        }
     }
 
-    private Result<SourceError, PackPublication> publishOnto(
-            String language, PackTarget.Snapshot snapshot, BooleanSupplier held) {
+    private boolean recordLocked(String language) {
+        return settleFromMain(language)
+                .fold(
+                        error -> {
+                            LOG.warn("The pack of {} could not be checked: {}", language, error);
+                            return false;
+                        },
+                        Main::complete);
+    }
+
+    private Result<SourceError, PackPublication> publishLocked(String language, BooleanSupplier held) {
+        return settleFromMain(language)
+                .<Result<SourceError, PackPublication>>fold(Result::err, main -> proposeFrom(language, main, held));
+    }
+
+    private Result<SourceError, PackPublication> proposeFrom(String language, Main main, BooleanSupplier held) {
+        return switch (main) {
+            case Main.Foreign(String file) -> nothingToPropose(language, new PackPublication.Foreign(file), held);
+            case Main.Words found -> proposeWords(language, found.words(), found.rules(), held);
+            case Main.Manifest manifest -> {
+                handRules.clear(language);
+                yield proposeChanges(language, manifest.file(), manifest.existing(), held);
+            }
+        };
+    }
+
+    /** What the default branch holds of a language, once the entries are settled against it. */
+    private sealed interface Main {
+        /** False when the settlement left something for a later run. */
+        boolean complete();
+
+        record Manifest(PackTarget.Snapshot file, Optional<ExistingPack> existing, boolean complete) implements Main {}
+
+        record Words(PackTarget.Snapshot words, WordRules rules, boolean complete) implements Main {}
+
+        /** Nothing was settled, because {@code file} holds what Werger did not write. */
+        record Foreign(String file) implements Main {
+            @Override
+            public boolean complete() {
+                return true;
+            }
+        }
+    }
+
+    private Result<SourceError, Main> settleFromMain(String language) {
+        return target.current(language)
+                .<Result<SourceError, Main>>fold(Result::err, current -> settleAgainst(language, current));
+    }
+
+    private Result<SourceError, Main> settleAgainst(String language, PackTarget.Snapshot snapshot) {
         List<PackRow> rows = entries.packRows(language);
         Optional<ExistingPack> existing =
                 snapshot.content().flatMap(text -> ExistingPack.read(text, language, entriesOf(rows)));
         if (snapshot.content().isPresent() && existing.isEmpty()) {
-            return publishBeside(language, rows, snapshot, held);
+            return settleBeside(language, snapshot);
         }
         Predicate<PackEntry> holds =
                 entry -> existing.map(pack -> pack.holds(entry)).orElse(false);
-        settle(() -> PackSettlement.changes(rows, entries.lockRows(language), holds));
-        handRules.clear(language);
-        return proposeChanges(language, snapshot, existing, held);
+        boolean complete = settle(language, rows, PackSettlement.Holding.naming(holds));
+        return Result.ok(new Main.Manifest(snapshot, existing, complete));
     }
 
-    private void settle(Supplier<List<PackRow>> changes) {
-        transactions.executeWithoutResult(status -> changes.get().forEach(entries::store));
+    private boolean settle(String language, List<PackRow> read, PackSettlement.Holding holding) {
+        return Objects.requireNonNull(transactions.execute(status -> {
+            PackSettlement.Settled settled = PackSettlement.settled(read, entries.lockRows(language), holding);
+            settled.changes().forEach(entries::store);
+            return settled.complete();
+        }));
     }
 
     /** The manifest holds hand-written parts, so only the word file beside it may change. */
-    private Result<SourceError, PackPublication> publishBeside(
-            String language, List<PackRow> rows, PackTarget.Snapshot manifest, BooleanSupplier held) {
+    private Result<SourceError, Main> settleBeside(String language, PackTarget.Snapshot manifest) {
         return target.beside(manifest, WordFile.NAME)
-                .<Result<SourceError, PackPublication>>fold(
-                        Result::err, words -> publishWords(language, rows, manifest, words, held));
+                .<Result<SourceError, Main>>fold(
+                        Result::err, words -> Result.ok(settleWords(language, manifest, words)));
     }
 
-    private Result<SourceError, PackPublication> publishWords(
-            String language,
-            List<PackRow> rows,
-            PackTarget.Snapshot manifest,
-            PackTarget.Snapshot words,
-            BooleanSupplier held) {
+    private Main settleWords(String language, PackTarget.Snapshot manifest, PackTarget.Snapshot words) {
+        // Read after GitHub answered: a row reviewed during that call would be stale and left for a later run.
+        List<PackRow> rows = entries.packRows(language);
         Optional<String> file = words.content();
         Optional<WordRules> rules = file.flatMap(_ -> manifest.content()).flatMap(WordRules::of);
         if (rules.isEmpty()) {
-            return nothingToPropose(language, new PackPublication.Foreign(manifest.path()), held);
+            return new Main.Foreign(manifest.path());
         }
         if (!WordFile.wrote(file.orElseThrow(), entriesOf(rows))) {
-            return nothingToPropose(language, new PackPublication.Foreign(words.path()), held);
+            return new Main.Foreign(words.path());
         }
         PackSettlement.Holding holding = WordFile.holding(file.orElseThrow(), rules.orElseThrow());
-        settle(() -> PackSettlement.changes(rows, entries.lockRows(language), holding));
-        return proposeWords(language, words, rules.orElseThrow(), held);
+        return new Main.Words(words, rules.orElseThrow(), settle(language, rows, holding));
     }
 
     private Result<SourceError, PackPublication> proposeWords(
@@ -122,7 +186,7 @@ public class PackPublisher {
             return nothingToPropose(language, new PackPublication.UpToDate(), held);
         }
         String description = PackDescription.ofWords(
-                list.rows(), list.leftOut(), contributorsOf(language, list.rows()), borrowedVoice(language, words));
+                list.rows(), list.leftOut(), contributorsOf(language, list.written()), borrowedVoice(language, words));
         return send(language, words, list.content(), description, list.waiting(), held);
     }
 
@@ -219,11 +283,12 @@ public class PackPublisher {
         return snapshot.path().startsWith("drafts/") ? entries.baseVoice(language) : Optional.empty();
     }
 
-    /** The submitters of {@code rows}, without any email address they typed. */
+    /** The authors of {@code rows}, without any email address they typed. */
     private List<Contributor> contributorsOf(String language, List<PackRow> rows) {
-        Set<UUID> submitters = rows.stream().map(row -> row.entry().submitter()).collect(Collectors.toSet());
+        Set<UUID> authors =
+                entries.authorsOf(rows.stream().map(row -> row.entry().id()).toList());
         return entries.contributors(language).stream()
-                .filter(person -> submitters.contains(person.user()))
+                .filter(person -> authors.contains(person.user()))
                 .map(person -> new Contributor(person.user(), Emails.masked(person.sources()), masked(person.credit())))
                 .toList();
     }

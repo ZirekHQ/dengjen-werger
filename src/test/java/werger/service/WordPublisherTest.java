@@ -10,8 +10,10 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import werger.adapters.db.HandRuleRepo;
@@ -51,6 +53,14 @@ class WordPublisherTest {
         @Override
         public List<Contributor> contributors(String language) {
             return contributors;
+        }
+
+        @Override
+        public Set<UUID> authorsOf(List<UUID> ids) {
+            return rows.stream()
+                    .filter(row -> ids.contains(row.entry().id()))
+                    .map(row -> row.entry().submitter())
+                    .collect(Collectors.toSet());
         }
 
         @Override
@@ -379,6 +389,31 @@ class WordPublisherTest {
     }
 
     @Test
+    void only_the_authors_of_words_in_the_file_are_credited() {
+        PackEntry written = approved(word("k", "ka", "k", "a"));
+        PackEntry leftOut = approved(word("x", "ko", "o"));
+        contributor(written, "a book", new Credit.Named("@written"));
+        contributor(leftOut, "a song", new Credit.Named("@leftout"));
+
+        publish();
+
+        assertThat(target.descriptions.getFirst())
+                .contains("@written", "a book", "spelling x (ko)")
+                .doesNotContain("@leftout", "a song");
+    }
+
+    @Test
+    void the_body_says_how_a_missing_data_entry_gets_in() {
+        approved(word("k", "ka", "k", "a"));
+
+        publish();
+
+        assertThat(target.descriptions.getFirst())
+                .contains("When `language.toml` has no `[[data]]` entry for `volunteers.tsv`, a maintainer adds it"
+                        + " with `licence = \"CC0-1.0\"` in a pull request of its own and merges that first");
+    }
+
+    @Test
     void a_row_of_a_sound_the_manifest_no_longer_has_is_removed_and_listed() {
         row(word("k", "ko", "o"), PackEntryStatus.LANDED, true);
         target.words = Optional.of(HEADER + "ko\t/o/\t\n");
@@ -403,13 +438,12 @@ class WordPublisherTest {
                 .contains(
                         "Licence: CC0-1.0",
                         "Credits:\n@octocat",
-                        "Sources:\nmy grandmother\na book",
                         "One speaker only:\nsound e (example of e)",
                         "Letter rules to check against the hand-written rules:\nkk -> ka (ka /ka/)",
                         "Sounds to check against the hand-written rules:\nvowel e (example of e)",
                         "eDeng's check stops when a word is also in `words.tsv`");
         assertThat(body.indexOf("\n```\n")).isLessThan(body.indexOf("@octocat"));
-        assertThat(body).endsWith("\n```\n");
+        assertThat(body).endsWith("\nSources:\nmy grandmother\n```\n");
     }
 
     @Test

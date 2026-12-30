@@ -220,12 +220,12 @@ class BaseVoiceServiceTest {
     }
 
     @Test
-    void aStoredVoiceThatIsGoneLeavesTheFirstSelected() {
+    void aStoredVoiceThatIsNotListedLeavesNoneSelected() {
         entries.stored = Optional.of("removed");
 
         assertThat(ok(service.choices("zxx")))
                 .extracting(BaseVoiceService.Choice::selected)
-                .containsExactly(true, false, false);
+                .containsExactly(false, false, false);
     }
 
     @Test
@@ -238,12 +238,21 @@ class BaseVoiceServiceTest {
     }
 
     @Test
-    void choosingAsksTheEngineBeforeTheTransactionAndStartsNoPublishRun() {
+    void choosingAsksTheEngineBeforeTheTransactionAndStartsAPublishRunAfterTheCommit() {
         assertThat(service.choose(SPEAKER, "zxx", "fa-voice")).isEqualTo(Result.ok(null));
 
         assertThat(entries.stored).contains("fa-voice");
-        assertThat(events).containsExactly("voices", "begin", "store", "commit");
+        assertThat(events).containsExactly("voices", "begin", "store", "commit", "publish");
         assertThat(entries.speakers).isEmpty();
+    }
+
+    @Test
+    void choosingTheStoredVoiceAgainStartsNoPublishRun() {
+        entries.stored = Optional.of("fa-voice");
+
+        assertThat(service.choose(SPEAKER, "zxx", "fa-voice")).isEqualTo(Result.ok(null));
+
+        assertThat(events).doesNotContain("publish");
     }
 
     @Test
@@ -307,5 +316,126 @@ class BaseVoiceServiceTest {
         assertThat(service.speak("zxx", List.of("\n")))
                 .isEqualTo(Result.err(new BaseVoiceError.UnknownPhoneme("\"\\n\"")));
         assertThat(spoken).isEmpty();
+    }
+
+    @Test
+    void aSymbolWrittenWithSeveralSoundsOfTheSetIsSpoken() {
+        entries.stored = Optional.of("fa-voice");
+        single = _ -> Result.ok(Optional.of(new BaseVoice("fa-voice", "fa_IR", Set.of("k", "ʰ", "a", "ː"))));
+
+        assertThat(service.speak("zxx", List.of("kʰ", "aː"))).isEqualTo(Result.ok(SPEECH));
+    }
+
+    @Test
+    void aSymbolWithOnePartMissingIsNamedWhole() {
+        entries.stored = Optional.of("fa-voice");
+
+        assertThat(service.speak("zxx", List.of("aʃ", "aː")))
+                .isEqualTo(Result.err(new BaseVoiceError.UnknownPhoneme("\"aː\"")));
+        assertThat(service.speak("zxx", List.of(""))).isEqualTo(Result.err(new BaseVoiceError.UnknownPhoneme("\"\"")));
+        assertThat(spoken).isEmpty();
+    }
+
+    private static BaseVoice voiceOf(String... soundSet) {
+        return new BaseVoice("v", "kmr", Set.of(soundSet));
+    }
+
+    @Test
+    void aSymbolTheVoiceHasAsGivenIsKept() {
+        assertThat(voiceOf("\u0129", "i", "\u0303").formOf("\u0129")).contains("\u0129");
+        assertThat(voiceOf("\u0129", "i", "\u0303").formOf("i\u0303")).contains("i\u0303");
+    }
+
+    @Test
+    void anAccentedLetterIsReadInTheFormTheVoiceHas() {
+        assertThat(voiceOf("\u0129").formOf("i\u0303")).contains("\u0129");
+        assertThat(voiceOf("i", "\u0303").formOf("\u0129")).contains("i\u0303");
+        assertThat(voiceOf("i\u0303", "ː").formOf("\u0129ː")).contains("i\u0303ː");
+    }
+
+    @Test
+    void aVoiceWithOnlyTheBaseLetterDoesNotReadTheAccentedOne() {
+        assertThat(voiceOf("i").formOf("\u0129")).isEmpty();
+    }
+
+    @Test
+    void aFormThatTheLongestMatchReadsAsOtherSymbolsIsRefused() {
+        assertThat(voiceOf("a", "i", "\u0303", "ai").formOf("a\u0129")).isEmpty();
+    }
+
+    @Test
+    void speechSendsTheFormTheVoiceReads() {
+        entries.stored = Optional.of("fa-voice");
+        single = _ -> Result.ok(Optional.of(voiceOf("i", "\u0303")));
+
+        assertThat(service.speak("zxx", List.of("\u0129", " ", "i"))).isEqualTo(Result.ok(SPEECH));
+        assertThat(spoken).containsExactly("v [i\u0303,  , i]");
+    }
+
+    @Test
+    void aRefusedLetterIsNamedAsTheCallerSentIt() {
+        entries.stored = Optional.of("fa-voice");
+        single = _ -> Result.ok(Optional.of(voiceOf("i")));
+
+        assertThat(service.speak("zxx", List.of("\u0129")))
+                .isEqualTo(Result.err(new BaseVoiceError.UnknownPhoneme("\"\u0129\"")));
+        assertThat(spoken).isEmpty();
+    }
+
+    private void storedVoiceWith(String... soundSet) {
+        entries.stored = Optional.of("fa-voice");
+        single = _ -> Result.ok(Optional.of(voiceOf(soundSet)));
+    }
+
+    @Test
+    void aRespelledSymbolThatTheSymbolBeforeItWouldMergeWithIsRefused() {
+        storedVoiceWith("a", "i", "\u0303", "ai");
+
+        assertThat(service.speak("zxx", List.of("a", "\u0129")))
+                .isEqualTo(Result.err(new BaseVoiceError.UnknownPhoneme("\"\u0129\"")));
+        assertThat(spoken).isEmpty();
+    }
+
+    @Test
+    void aWordBreakKeepsARespelledSymbolApart() {
+        storedVoiceWith("a", "i", "\u0303", "ai");
+
+        assertThat(service.speak("zxx", List.of("a", " ", "\u0129"))).isEqualTo(Result.ok(SPEECH));
+        assertThat(spoken).containsExactly("v [a,  , i\u0303]");
+    }
+
+    @Test
+    void aRespelledSymbolThatTheSymbolAfterItWouldMergeWithIsRefused() {
+        storedVoiceWith("a", "i", "\u0303", "\u0303a");
+
+        assertThat(service.speak("zxx", List.of("\u0129", "a")))
+                .isEqualTo(Result.err(new BaseVoiceError.UnknownPhoneme("\"\u0129\"")));
+        assertThat(spoken).isEmpty();
+    }
+
+    @Test
+    void anAmbiguousRequestWithoutARespelledSymbolIsSpoken() {
+        storedVoiceWith("a", "i", "\u0303", "ai");
+
+        assertThat(service.speak("zxx", List.of("a", "i"))).isEqualTo(Result.ok(SPEECH));
+        assertThat(spoken).containsExactly("v [a, i]");
+    }
+
+    @Test
+    void anAccentedLetterTheVoiceHasInPartsCountsAsShared() {
+        var ranked = BaseVoiceService.ranked(Set.of("\u0129"), List.of(voiceOf("i", "\u0303")));
+
+        assertThat(ranked.getFirst().shared()).isEqualTo(1);
+    }
+
+    @Test
+    void symbolsWrittenWithSeveralSoundsCountAsShared() {
+        var parts = new BaseVoice("parts", "de_DE", Set.of("t", "ʃ"));
+        var one = new BaseVoice("one", "de_DE", Set.of("t"));
+
+        var ranked = BaseVoiceService.ranked(Set.of("t", "tʃ"), List.of(one, parts));
+
+        assertThat(keys(ranked)).containsExactly("parts", "one");
+        assertThat(ranked.getFirst().shared()).isEqualTo(2);
     }
 }

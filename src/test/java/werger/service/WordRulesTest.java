@@ -5,9 +5,13 @@ import static werger.service.PackEntries.spelling;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import werger.domain.PackEntry;
 
 /** The rules repeat eDeng's word list loader, {@code crates/edeng/src/lexicon.rs}. */
+@ExtendWith(OutputCaptureExtension.class)
 class WordRulesTest {
     private static final String MANIFEST = """
             # A comment, and tables Werger does not know.
@@ -44,6 +48,13 @@ class WordRulesTest {
             """;
 
     private final WordRules rules = WordRules.of(MANIFEST).orElseThrow();
+
+    @Test
+    void aManifestThatDoesNotParseIsLoggedByTypeWithoutItsContent(CapturedOutput output) {
+        assertThat(WordRules.of("private-word = [")).isEmpty();
+
+        assertThat(output).contains("WARN", "Exception").doesNotContain("private-word");
+    }
 
     private boolean takes(String written, String... said) {
         return rules.takes(entry(written, said));

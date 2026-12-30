@@ -29,11 +29,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import werger.domain.BaseVoice;
 import werger.domain.Speech;
 import werger.ports.Result;
 import werger.ports.SynthesisError;
 
+@ExtendWith(OutputCaptureExtension.class)
 class DengjenBaseVoicesTest {
     private static final Speech SPEECH = new Speech(new byte[] {1, 2}, 22050, 1, 2);
     private static final DengjenProto.Installed FARSI = new DengjenProto.Installed("fa-voice", "piper", "fa_IR");
@@ -209,8 +213,20 @@ class DengjenBaseVoicesTest {
     }
 
     @Test
-    void anyOtherFailedLoadFailsTheWholeList() throws IOException {
+    void aVoiceThatFailsToLoadIsLeftOutLoggedAndTriedAgain(CapturedOutput output) throws IOException {
         DengjenBaseVoices voices = engine();
+        loadFailures.put(path("fa-voice"), Status.RESOURCE_EXHAUSTED.withDescription("no memory left"));
+
+        assertThat(ok(voices.voices())).extracting(BaseVoice::key).containsExactly("ar-voice");
+        assertThat(output).contains("fa-voice", "RESOURCE_EXHAUSTED: no memory left");
+        loadFailures.clear();
+        assertThat(ok(voices.voices())).extracting(BaseVoice::key).containsExactly("fa-voice", "ar-voice");
+    }
+
+    @Test
+    void theListFailsWhenAVoiceFailsAndNoneLoads() throws IOException {
+        DengjenBaseVoices voices = engine();
+        loadFailures.put(path("fa-voice"), Status.NOT_FOUND);
         loadFailures.put(path("ar-voice"), Status.RESOURCE_EXHAUSTED);
 
         assertThat(voices.voices()).isEqualTo(Result.err(new SynthesisError.Unavailable("RESOURCE_EXHAUSTED")));

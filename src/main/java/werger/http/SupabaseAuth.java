@@ -32,7 +32,7 @@ public class SupabaseAuth {
     private static final Pattern PROJECT_URL = Pattern.compile("https://[a-z0-9-]+\\.supabase\\.co");
 
     /** Paths served without a token. */
-    private static final String[] PUBLIC_PATHS = {"/healthz", "/", "/index.html", "/app.js", "/app.css"};
+    static final String[] PUBLIC_PATHS = {"/healthz", "/", "/index.html", "/app.js", "/app.css"};
 
     /**
      * Every route needs a valid token except the health check, which the platform probes without one, and the page

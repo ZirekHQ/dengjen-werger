@@ -1,6 +1,7 @@
 package werger.http;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -153,6 +155,17 @@ class HandRuleControllerTest {
 
         mvc.perform(signedIn(post(CONFIRM))).andExpect(status().isNoContent());
         mvc.perform(signedIn(post(CONFIRM))).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void aConfirmationThatFindsTheRuleLockedSaysToTryAgain() throws Exception {
+        signedInAs(Role.MAINTAINER, UserStatus.ACTIVE);
+        doThrow(new PessimisticLockingFailureException("locked")).when(accounts).save(any(), any(), any());
+
+        mvc.perform(signedIn(post(CONFIRM)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("conflict"))
+                .andExpect(jsonPath("$.detail").value("this rule is being changed; try again"));
     }
 
     @Test

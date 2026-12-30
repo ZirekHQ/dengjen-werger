@@ -8,6 +8,8 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.toml.TomlMapper;
@@ -21,12 +23,15 @@ import werger.domain.PackEntry;
 record WordRules(PackInventory inventory, Optional<String> alphabet, Map<Integer, String> folds, String joiners) {
     private static final int MAX_WRITTEN = 64;
     private static final int MAX_SAY = 128;
+    private static final Logger LOG = LoggerFactory.getLogger(WordRules.class);
 
     /** Empty when the manifest is not TOML or does not list its sounds. */
     static Optional<WordRules> of(String manifest) {
         try {
             return rules(new TomlMapper().readTree(manifest));
-        } catch (JacksonException _) {
+        } catch (JacksonException e) {
+            // The message quotes the file, so only the type is logged.
+            LOG.warn("a pack manifest does not parse: {}", e.getClass().getSimpleName());
             return Optional.empty();
         }
     }

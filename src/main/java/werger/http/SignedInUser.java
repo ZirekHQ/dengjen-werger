@@ -19,7 +19,8 @@ import werger.service.SignInService;
 
 /**
  * Gives a controller method the signed-in {@link User}: the token's subject, provisioned on first sign-in. A suspended
- * user is refused here, so no controller has to remember to check.
+ * user is refused here, so no controller has to remember to check. Only a parameter marked {@link AllowSuspended}
+ * receives one.
  */
 public class SignedInUser implements HandlerMethodArgumentResolver {
     private final SignInService signIns;
@@ -51,9 +52,9 @@ public class SignedInUser implements HandlerMethodArgumentResolver {
      * @param mavContainer unused
      * @param webRequest unused
      * @param binderFactory unused
-     * @return the active signed-in user
+     * @return the signed-in user, active unless the parameter is marked {@link AllowSuspended}
      * @throws ResponseStatusException 401 without a verified token or for a subject that deleted its account, 403 for a
-     *     suspended user
+     *     suspended user where the parameter does not allow one
      */
     @Override
     public User resolveArgument(
@@ -66,10 +67,15 @@ public class SignedInUser implements HandlerMethodArgumentResolver {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         }
         User user = admitted(token.getToken());
-        if (user.status() != UserStatus.ACTIVE) {
+        if (!allows(parameter, user.status())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "account suspended");
         }
         return user;
+    }
+
+    private static boolean allows(MethodParameter parameter, UserStatus status) {
+        return status == UserStatus.ACTIVE
+                || status == UserStatus.SUSPENDED && parameter.hasParameterAnnotation(AllowSuspended.class);
     }
 
     private User admitted(Jwt token) {

@@ -24,6 +24,7 @@ import werger.domain.EntryView;
 import werger.domain.Language;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
+import werger.domain.ReviewState;
 import werger.domain.Role;
 import werger.domain.SoundClass;
 import werger.domain.User;
@@ -113,28 +114,28 @@ class PackEntryServiceTest {
 
         @Override
         public boolean restoreLanded(UUID standIn) {
-            UUID landed = standIns.get(standIn);
-            if (landed == null) {
+            UUID landedId = standIns.get(standIn);
+            if (landedId == null) {
                 return true;
             }
-            String key = key(rows.get(landed).entry());
+            String key = key(rows.get(landedId).entry());
             if (rows.values().stream()
                     .anyMatch(row -> row.status() != PackEntryStatus.SUPERSEDED
                             && key(row.entry()).equals(key))) {
                 return false;
             }
-            set(landed, PackEntryStatus.LANDED);
+            set(landedId, PackEntryStatus.LANDED);
             standIns.remove(standIn);
             return true;
         }
 
         @Override
         public Optional<UUID> holderOfLandedKey(UUID standIn) {
-            UUID landed = standIns.get(standIn);
-            if (landed == null) {
+            UUID landedId = standIns.get(standIn);
+            if (landedId == null) {
                 return Optional.empty();
             }
-            String key = key(rows.get(landed).entry());
+            String key = key(rows.get(landedId).entry());
             return rows.values().stream()
                     .filter(row -> row.status() != PackEntryStatus.SUPERSEDED
                             && key(row.entry()).equals(key))
@@ -174,7 +175,16 @@ class PackEntryServiceTest {
 
         @Override
         public boolean withdraw(UUID id) {
-            return move(id, Set.of(PackEntryStatus.SUPERSEDED, PackEntryStatus.LANDED));
+            return !landed.contains(id) && move(id, Set.of(PackEntryStatus.SUPERSEDED, PackEntryStatus.LANDED));
+        }
+
+        final Map<UUID, Integer> rounds = new LinkedHashMap<>();
+        final Set<UUID> landed = new LinkedHashSet<>();
+
+        @Override
+        public Optional<ReviewState> reviewState(UUID id) {
+            return find(id).map(view ->
+                    new ReviewState(view.status(), Optional.empty(), rounds.getOrDefault(id, 1), landed.contains(id)));
         }
 
         void set(UUID id, PackEntryStatus status) {
@@ -532,6 +542,63 @@ class PackEntryServiceTest {
         assertThat(status(first)).isEqualTo(PackEntryStatus.SUPERSEDED);
         assertThat(status(second)).isEqualTo(PackEntryStatus.SUPERSEDED);
         assertThat(service.withdraw(SPEAKER, UUID.randomUUID())).isEqualTo(Result.err(new EntryError.NotFound()));
+    }
+
+    private PackEntryService checking(LandingCheck landing) {
+        return new PackEntryService(
+                entries, NoTransactions.accounts(), Clock.fixed(NOW, ZoneOffset.UTC), language -> {}, landing);
+    }
+
+    @Test
+    void an_entry_never_confirmed_is_withdrawn_without_asking_edeng() {
+        PackEntry waiting = saved(SPEAKER, "ç");
+
+        var result = checking(language -> {
+                    throw new AssertionError("no pull request ever held this entry");
+                })
+                .withdraw(SPEAKER, waiting.id());
+
+        assertThat(result).isInstanceOf(Result.Ok.class);
+    }
+
+    @Test
+    void a_confirmed_or_reopened_entry_is_not_withdrawn_while_edeng_cannot_be_checked() {
+        PackEntry approved = saved(SPEAKER, "ç");
+        entries.set(approved.id(), PackEntryStatus.APPROVED);
+        PackEntry reopened = saved(SPEAKER, "ş");
+        entries.rounds.put(reopened.id(), 2);
+        List<String> asked = new java.util.ArrayList<>();
+        PackEntryService unchecked = checking(language -> {
+            asked.add(language);
+            return false;
+        });
+
+        for (PackEntry entry : List.of(approved, reopened)) {
+            assertThat(unchecked.withdraw(SPEAKER, entry.id())).isEqualTo(Result.err(new EntryError.PackUnchecked()));
+        }
+
+        assertThat(asked).containsExactly("kmr", "kmr");
+        assertThat(status(approved)).isEqualTo(PackEntryStatus.APPROVED);
+        assertThat(status(reopened)).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+    }
+
+    @Test
+    void a_withdrawn_or_landed_entry_is_refused_without_asking_edeng() {
+        PackEntry withdrawn = saved(SPEAKER, "ç");
+        entries.set(withdrawn.id(), PackEntryStatus.SUPERSEDED);
+        PackEntry landed = saved(SPEAKER, "ş");
+        entries.set(landed.id(), PackEntryStatus.LANDED);
+        entries.landed.add(landed.id());
+        PackEntry reopened = saved(SPEAKER, "ê");
+        entries.rounds.put(reopened.id(), 2);
+        entries.landed.add(reopened.id());
+        PackEntryService unasked = checking(language -> {
+            throw new AssertionError("nothing left to check");
+        });
+
+        for (PackEntry entry : List.of(withdrawn, landed, reopened)) {
+            assertThat(unasked.withdraw(SPEAKER, entry.id())).isEqualTo(Result.err(new EntryError.Conflict()));
+        }
     }
 
     @Test
