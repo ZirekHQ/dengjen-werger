@@ -77,6 +77,7 @@ async function auth(path, body) {
 async function accessToken() {
   const session = saved();
   if (!session) {
+    say("You are signed out. Sign in again.");
     return null;
   }
   if (session.expiresAt - Date.now() > 60_000) {
@@ -116,7 +117,15 @@ async function problem(response) {
   }
 }
 
-// For a request that got no usable answer. A signed-out volunteer has already been told why.
+// Turns a request that got no usable answer into a value. Callers catch only the request, never the rendering.
+function unanswered(error) {
+  if (!(error instanceof SignedOut)) {
+    console.error(error);
+  }
+  return { error };
+}
+
+// A signed-out volunteer has already been told why.
 function sayFailure(what, error) {
   if (error instanceof SignedOut) {
     return;
@@ -135,29 +144,30 @@ function showSignIn() {
 async function fetchAccount() {
   const response = await api("/me");
   if (response.status === 403) {
-    say("This account is suspended.");
-    return null;
+    return { message: "This account is suspended." };
   }
   if (!response.ok) {
-    say(`Sign-in check failed: ${await problem(response)}.`);
-    showSignIn();
-    return null;
+    return { message: `Sign-in check failed: ${await problem(response)}.`, offerSignIn: true };
   }
-  return response.json();
+  return { me: await response.json() };
 }
 
 async function showSignedIn() {
-  let me;
-  try {
-    me = await fetchAccount();
-  } catch (error) {
-    sayFailure("Sign-in check failed", error);
+  const answer = await fetchAccount().catch(unanswered);
+  if (answer.me) {
+    await showAccount(answer.me);
+  } else if (answer.message) {
+    say(answer.message);
+    if (answer.offerSignIn) {
+      showSignIn();
+    }
+  } else {
+    sayFailure("Sign-in check failed", answer.error);
     showSignIn();
-    return;
   }
-  if (!me) {
-    return;
-  }
+}
+
+async function showAccount(me) {
   $("who").textContent = `Signed in as a ${me.role}.`;
   for (const id of SIGNED_IN) {
     $(id).hidden = false;
@@ -319,14 +329,12 @@ $("suggest-form").addEventListener("submit", async (event) => {
 async function fetchSuggestion() {
   const response = await api("/pronunciation-fixes/next");
   if (response.status === 204) {
-    say("Nothing is waiting for review right now.");
-    return null;
+    return { message: "Nothing is waiting for review right now." };
   }
   if (!response.ok) {
-    say(`No suggestion: ${await problem(response)}.`);
-    return null;
+    return { message: `No suggestion: ${await problem(response)}.` };
   }
-  return response.json();
+  return { suggestion: await response.json() };
 }
 
 function showSuggestion(suggestion) {
@@ -342,16 +350,27 @@ function showSuggestion(suggestion) {
   $("fix-written").closest("dl").focus();
 }
 
-$("next").addEventListener("click", async () => {
+// isStale says whether a newer request replaced this one, so a late answer never changes the page.
+async function nextSuggestion(isStale) {
   $("fix").hidden = true;
-  try {
-    const suggestion = await fetchSuggestion();
-    if (suggestion) {
-      showSuggestion(suggestion);
-    }
-  } catch (error) {
-    sayFailure("No suggestion", error);
+  const answer = await fetchSuggestion().catch(unanswered);
+  if (isStale()) {
+    return;
   }
+  if (answer.suggestion) {
+    showSuggestion(answer.suggestion);
+  } else if (answer.message) {
+    say(answer.message);
+  } else {
+    sayFailure("No suggestion", answer.error);
+  }
+}
+
+let asked = 0;
+$("next").addEventListener("click", () => {
+  asked += 1;
+  const mine = asked;
+  return nextSuggestion(() => asked !== mine);
 });
 
 async function decide(verdict) {
