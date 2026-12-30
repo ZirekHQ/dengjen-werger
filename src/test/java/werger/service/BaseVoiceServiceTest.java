@@ -308,4 +308,41 @@ class BaseVoiceServiceTest {
                 .isEqualTo(Result.err(new BaseVoiceError.UnknownPhoneme("\"\\n\"")));
         assertThat(spoken).isEmpty();
     }
+
+    @Test
+    void aSymbolWrittenWithSeveralSoundsOfTheSetIsSpoken() {
+        entries.stored = Optional.of("fa-voice");
+        single = _ -> Result.ok(Optional.of(new BaseVoice("fa-voice", "fa_IR", Set.of("k", "ʰ", "a", "ː"))));
+
+        assertThat(service.speak("zxx", List.of("kʰ", "aː"))).isEqualTo(Result.ok(SPEECH));
+    }
+
+    @Test
+    void aSymbolWithOnePartMissingIsNamedWhole() {
+        entries.stored = Optional.of("fa-voice");
+
+        assertThat(service.speak("zxx", List.of("aʃ", "aː")))
+                .isEqualTo(Result.err(new BaseVoiceError.UnknownPhoneme("\"aː\"")));
+        assertThat(service.speak("zxx", List.of(""))).isEqualTo(Result.err(new BaseVoiceError.UnknownPhoneme("\"\"")));
+        assertThat(spoken).isEmpty();
+    }
+
+    @Test
+    void theUnicodeFormOfASymbolIsKept() {
+        var voice = new BaseVoice("v", "kmr", Set.of("i", "\u0303"));
+
+        assertThat(voice.accepts("i\u0303")).isTrue();
+        assertThat(voice.accepts("\u0129")).isFalse();
+    }
+
+    @Test
+    void symbolsWrittenWithSeveralSoundsCountAsShared() {
+        var parts = new BaseVoice("parts", "de_DE", Set.of("t", "ʃ"));
+        var one = new BaseVoice("one", "de_DE", Set.of("t"));
+
+        var ranked = BaseVoiceService.ranked(Set.of("t", "tʃ"), List.of(one, parts));
+
+        assertThat(keys(ranked)).containsExactly("parts", "one");
+        assertThat(ranked.getFirst().shared()).isEqualTo(2);
+    }
 }

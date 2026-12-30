@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import werger.domain.BaseVoice;
@@ -48,11 +49,33 @@ public class DengjenBaseVoices implements VoiceCatalogue, PhonemeSynthesizer {
             return noDirectory();
         }
         try {
-            return Result.ok(installed().stream()
-                    .flatMap(voice -> catalogued(voice).stream())
-                    .toList());
+            return listed(installed());
         } catch (StatusRuntimeException e) {
             return unavailable(e.getStatus());
+        }
+    }
+
+    // One voice that fails to load must not hide the others.
+    private Result<SynthesisError, List<BaseVoice>> listed(List<DengjenProto.Installed> voices) {
+        List<Result<Status, Optional<BaseVoice>>> attempts =
+                voices.stream().map(this::attempted).toList();
+        List<BaseVoice> found = attempts.stream()
+                .flatMap(attempt -> attempt.fold(_ -> Stream.<BaseVoice>empty(), Optional::stream))
+                .toList();
+        Optional<Status> failure = attempts.stream()
+                .flatMap(attempt -> attempt.fold(Stream::of, _ -> Stream.<Status>empty()))
+                .findFirst();
+        return failure.filter(_ -> found.isEmpty())
+                .map(DengjenBaseVoices::<List<BaseVoice>>unavailable)
+                .orElseGet(() -> Result.ok(found));
+    }
+
+    private Result<Status, Optional<BaseVoice>> attempted(DengjenProto.Installed installed) {
+        try {
+            return Result.ok(catalogued(installed));
+        } catch (StatusRuntimeException e) {
+            warnUnloadable(installed.key(), path(installed), e.getStatus());
+            return Result.err(e.getStatus());
         }
     }
 
@@ -160,7 +183,7 @@ public class DengjenBaseVoices implements VoiceCatalogue, PhonemeSynthesizer {
 
     private synchronized Optional<Loaded> load(DengjenProto.Installed installed) {
         String key = installed.key();
-        String path = String.join("/", voicesDir, installed.modelType(), key, key + ".onnx.json");
+        String path = path(installed);
         try {
             Loaded found = Optional.ofNullable(loaded.get(key)).orElseGet(() -> loadFrom(path));
             loaded.put(key, found);
@@ -169,14 +192,19 @@ public class DengjenBaseVoices implements VoiceCatalogue, PhonemeSynthesizer {
             if (e.getStatus().getCode() != Status.Code.NOT_FOUND) {
                 throw e;
             }
-            return unloadable(key, path, e.getStatus());
+            warnUnloadable(key, path, e.getStatus());
+            return Optional.empty();
         }
     }
 
-    private Optional<Loaded> unloadable(String key, String path, Status status) {
+    private String path(DengjenProto.Installed installed) {
+        String key = installed.key();
+        return String.join("/", voicesDir, installed.modelType(), key, key + ".onnx.json");
+    }
+
+    private static void warnUnloadable(String key, String path, Status status) {
         String detail = DengjenGrpcSynthesizer.detail(status);
         LOG.warn("the engine cannot load the installed voice {} from {}: {}", key, path, detail);
-        return Optional.empty();
     }
 
     // Another request may have loaded the voice again, or dropped it, while this one waited.

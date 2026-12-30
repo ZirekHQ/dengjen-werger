@@ -294,10 +294,15 @@ because the file names none.
  those of its live sound and spelling entries. `PUT
  /languages/{code}/base-voice` stores the choice under the rules for adding an
  entry. `POST /languages/{code}/speech` takes phonemes and returns WAV audio in
- the stored voice; a symbol outside the voice's sound set is refused with 422,
- never dropped. The server holds no sound table and the engine gets no text.
+ the stored voice. A voice accepts a symbol that its sound set holds, or whose
+ every code point the set holds, as the engine reads phonemes by the longest
+ key; the ranking uses the same rule. Any other symbol is refused with 422,
+ never dropped. Werger does not change the Unicode form of a posted phoneme.
+ The server holds no sound table and the engine gets no text.
  `DengjenBaseVoices` loads each installed voice once to read its sound set and
- keeps the descriptor. No transaction is open during an engine call. While the
+ keeps the descriptor. A voice that fails to load is logged and left out of the
+ list, which fails only when nothing can be listed. No transaction is open
+ during an engine call. While the
  engine is down these calls answer 503 and entries still list and save.
 * *The Data API roles get nothing from the tables* (#178). Every table has row
  level security with no policy (`V13`), so a role that is neither the owner nor

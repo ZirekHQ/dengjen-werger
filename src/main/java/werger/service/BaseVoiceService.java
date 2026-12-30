@@ -118,8 +118,7 @@ public class BaseVoiceService {
 
     private Result<BaseVoiceError, Speech> speak(BaseVoice voice, List<String> phonemes) {
         Optional<String> unknown = phonemes.stream()
-                .filter(symbol ->
-                        !symbol.equals(WORD_BREAK) && !voice.soundSet().contains(symbol))
+                .filter(symbol -> !symbol.equals(WORD_BREAK) && !voice.accepts(symbol))
                 .findFirst();
         if (unknown.isPresent()) {
             return Result.err(new BaseVoiceError.UnknownPhoneme(PackFile.quoted(unknown.get())));
@@ -134,7 +133,7 @@ public class BaseVoiceService {
     }
 
     private static int shared(Set<String> sounds, BaseVoice voice) {
-        return (int) sounds.stream().filter(voice.soundSet()::contains).count();
+        return (int) sounds.stream().filter(voice::accepts).count();
     }
 
     private static Set<String> sounds(List<EntryView> views) {
