@@ -190,7 +190,11 @@ async function dropRefusedSession(response, token) {
   }
   // The visible sign-in form means this tab has already said why.
   const told = !$("sign-in").hidden;
+  const losesFocus = SIGNED_IN.some((id) => $(id).contains(document.activeElement));
   showSignIn();
+  if (losesFocus) {
+    $("email").focus();
+  }
   if (savedToken) {
     localStorage.removeItem(STORE);
     say(`Werger no longer accepts your sign-in${detail ? `: ${detail}` : ". Sign in again"}.`);
@@ -657,7 +661,7 @@ async function requestDeletion() {
     return { done: true, waiting: response.status === 202 };
   }
   const why = await problem(response);
-  // A 401 that gets here refused a replaced session, so the account may already be gone.
+  // A 401 here can mean a replaced session or an account an earlier request deleted, so the outcome is unknown.
   const refused = response.status >= 400 && response.status < 500 && response.status !== 401;
   return refused ? { rejected: why } : { unclear: why };
 }
@@ -665,7 +669,9 @@ async function requestDeletion() {
 async function deleteAccount() {
   const answer = await requestDeletion().catch(unanswered);
   const unsure = "It is not clear if your account was deleted";
-  const check = " Reload the page to check.";
+  // A reload shows whichever account is saved now.
+  const replaced = saved() && saved().account !== account;
+  const check = replaced ? " Sign in to the account you tried to delete to check." : " Reload the page to check.";
   if (answer.done) {
     // Another tab may have signed in another account while the request ran.
     if (saved()?.account === account) {
