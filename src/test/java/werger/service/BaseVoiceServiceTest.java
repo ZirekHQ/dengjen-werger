@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,6 +26,7 @@ import werger.domain.User;
 import werger.domain.UserStatus;
 import werger.ports.Result;
 import werger.ports.SynthesisError;
+import werger.ports.VoiceCatalogue;
 
 class BaseVoiceServiceTest {
     private static final Speech SPEECH = new Speech(new byte[] {1, 0}, 8000, 1, 2);
@@ -40,6 +42,8 @@ class BaseVoiceServiceTest {
     private final List<String> spoken = new ArrayList<>();
     private final StubEntries entries = new StubEntries();
     private Result<SynthesisError, List<BaseVoice>> installed = Result.ok(VOICES);
+    private Function<String, Result<SynthesisError, Optional<BaseVoice>>> single =
+            key -> Result.ok(amongInstalled(key));
     private BaseVoiceService service;
 
     private final class StubEntries extends PackEntryRepo {
@@ -106,17 +110,40 @@ class BaseVoiceServiceTest {
                 NoTransactions.accounts(NoTransactions.recording(events)),
                 Clock.fixed(Instant.EPOCH, ZoneOffset.UTC),
                 language -> events.add("publish"));
-        service = new BaseVoiceService(
-                entries,
-                packEntries,
-                () -> {
-                    events.add("voices");
-                    return installed;
-                },
-                (voice, phonemes) -> {
-                    spoken.add(voice + " " + phonemes);
-                    return Result.ok(SPEECH);
-                });
+        service = new BaseVoiceService(entries, packEntries, new StubCatalogue(), (voice, phonemes) -> {
+            spoken.add(voice + " " + phonemes);
+            return Result.ok(SPEECH);
+        });
+    }
+
+    private final class StubCatalogue implements VoiceCatalogue {
+        @Override
+        public Result<SynthesisError, List<BaseVoice>> voices() {
+            events.add("voices");
+            return installed;
+        }
+
+        @Override
+        public Result<SynthesisError, Optional<BaseVoice>> voice(String key) {
+            events.add("voice " + key);
+            return single.apply(key);
+        }
+    }
+
+    private Optional<BaseVoice> amongInstalled(String key) {
+        return installed.fold(
+                _ -> Optional.empty(),
+                voices -> voices.stream().filter(v -> v.key().equals(key)).findFirst());
+    }
+
+    @Test
+    void speechAsksOnlyForTheStoredVoice() {
+        entries.stored = Optional.of("fa-voice");
+        installed = Result.err(new SynthesisError.Unavailable("another voice does not load"));
+        single = _ -> Result.ok(Optional.of(FARSI));
+
+        assertThat(service.speak("zxx", List.of("a"))).isEqualTo(Result.ok(SPEECH));
+        assertThat(events).containsExactly("voice fa-voice");
     }
 
     private static User user(Role role) {

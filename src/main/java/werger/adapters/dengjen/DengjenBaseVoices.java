@@ -57,6 +57,18 @@ public class DengjenBaseVoices implements VoiceCatalogue, PhonemeSynthesizer {
     }
 
     @Override
+    public Result<SynthesisError, Optional<BaseVoice>> voice(String key) {
+        if (voicesDir.isEmpty()) {
+            return noDirectory();
+        }
+        try {
+            return Result.ok(installed(key).flatMap(this::catalogued));
+        } catch (StatusRuntimeException e) {
+            return unavailable(e.getStatus());
+        }
+    }
+
+    @Override
     public Result<SynthesisError, Speech> speak(String voiceKey, List<String> phonemes) {
         if (voicesDir.isEmpty()) {
             return noDirectory();
@@ -91,14 +103,18 @@ public class DengjenBaseVoices implements VoiceCatalogue, PhonemeSynthesizer {
     }
 
     private Result<SynthesisError, Speech> speakAfterReload(String key, Loaded stale, String phonemes) {
-        Loaded fresh;
+        Optional<Loaded> fresh;
         try {
             fresh = reload(key, stale);
         } catch (StatusRuntimeException e) {
             return unavailable(e.getStatus());
         }
+        return fresh.map(voice -> speakOnce(voice, phonemes)).orElseGet(() -> unavailable(Status.NOT_FOUND));
+    }
+
+    private Result<SynthesisError, Speech> speakOnce(Loaded voice, String phonemes) {
         try {
-            return Result.ok(speakWith(fresh, phonemes));
+            return Result.ok(speakWith(voice, phonemes));
         } catch (StatusRuntimeException e) {
             return Result.err(DengjenGrpcSynthesizer.error(e.getStatus()));
         }
@@ -131,11 +147,11 @@ public class DengjenBaseVoices implements VoiceCatalogue, PhonemeSynthesizer {
     }
 
     private Optional<Loaded> descriptor(String key) {
-        return Optional.ofNullable(loaded.get(key))
-                .or(() -> installed().stream()
-                        .filter(voice -> voice.key().equals(key))
-                        .findFirst()
-                        .flatMap(this::loadedOnce));
+        return Optional.ofNullable(loaded.get(key)).or(() -> installed(key).flatMap(this::loadedOnce));
+    }
+
+    private Optional<DengjenProto.Installed> installed(String key) {
+        return installed().stream().filter(voice -> voice.key().equals(key)).findFirst();
     }
 
     private Optional<Loaded> loadedOnce(DengjenProto.Installed installed) {
@@ -146,27 +162,46 @@ public class DengjenBaseVoices implements VoiceCatalogue, PhonemeSynthesizer {
         String key = installed.key();
         String path = String.join("/", voicesDir, installed.modelType(), key, key + ".onnx.json");
         try {
-            Loaded known = loaded.get(key);
-            Loaded found = known != null ? known : new Loaded(path, calls.load(path));
+            Loaded found = Optional.ofNullable(loaded.get(key)).orElseGet(() -> loadFrom(path));
             loaded.put(key, found);
             return Optional.of(found);
         } catch (StatusRuntimeException e) {
             if (e.getStatus().getCode() != Status.Code.NOT_FOUND) {
                 throw e;
             }
-            LOG.warn("the engine cannot load the installed voice {}", key);
-            return Optional.empty();
+            return unloadable(key, path, e.getStatus());
         }
     }
 
-    // Another request may have loaded the voice again while this one waited.
-    private synchronized Loaded reload(String key, Loaded stale) {
-        Loaded current = loaded.get(key);
-        if (current != stale) {
+    private Optional<Loaded> unloadable(String key, String path, Status status) {
+        String detail = DengjenGrpcSynthesizer.detail(status);
+        LOG.warn("the engine cannot load the installed voice {} from {}: {}", key, path, detail);
+        return Optional.empty();
+    }
+
+    // Another request may have loaded the voice again, or dropped it, while this one waited.
+    private synchronized Optional<Loaded> reload(String key, Loaded stale) {
+        Optional<Loaded> current = Optional.ofNullable(loaded.get(key));
+        if (current.filter(voice -> voice == stale).isEmpty()) {
             return current;
         }
-        Loaded fresh = new Loaded(stale.path(), calls.load(stale.path()));
-        loaded.put(key, fresh);
-        return fresh;
+        return Optional.of(replace(key, stale.path()));
+    }
+
+    private Loaded replace(String key, String path) {
+        try {
+            Loaded fresh = loadFrom(path);
+            loaded.put(key, fresh);
+            return fresh;
+        } catch (StatusRuntimeException e) {
+            if (e.getStatus().getCode() == Status.Code.NOT_FOUND) {
+                loaded.remove(key);
+            }
+            throw e;
+        }
+    }
+
+    private Loaded loadFrom(String path) {
+        return new Loaded(path, calls.load(path));
     }
 }

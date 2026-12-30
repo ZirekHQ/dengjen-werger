@@ -78,7 +78,7 @@ Postgres that matches the database defaults:
 |`DENGJEN_VOICE_CONFIG`
 |The voice's `.onnx.json` path as the gRPC server sees it. Unset, the page shows the sentences but has no audio
 |`DENGJEN_VOICES_DIR`
-|The gRPC server's voice directory as that server sees it, for hearing volunteer entries in a base voice (`<model type>/<key>/<key>.onnx.json` below it). Unset, base voices are unavailable. Needs a dengjen release later than 5.1.0, and `DENGJEN_GRPC_MAX_VOICES` on the gRPC server must be at least the number of installed voices plus one
+|The gRPC server's voice directory as that server sees it, for hearing volunteer entries in a base voice (`<model type>/<key>/<key>.onnx.json` below it). Unset, base voices are unavailable. Needs a dengjen release later than 5.1.0. The gRPC server also needs `DENGJEN_GRPC_VOICES_DIR` (that same directory), `DENGJEN_GRPC_VOICES_CATALOGUE_URL` and `DENGJEN_GRPC_VOICES_FILES_BASE_URL`, or it cannot list the installed voices, and `DENGJEN_GRPC_MAX_VOICES` on the gRPC server must be at least the number of installed voices plus one
 |`DENGJEN_GRPC_DEADLINE`
 |How long one engine call may take; defaults to `30s`
 |`GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`

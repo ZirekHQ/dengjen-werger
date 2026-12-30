@@ -77,7 +77,9 @@ class VolunteerSpeechControllerTest {
         when(signIns.signIn(SUBJECT)).thenReturn(Result.ok(ACTIVE));
         when(entries.hasLanguage("kmr")).thenReturn(true);
         when(entries.baseVoice("kmr")).thenReturn(Optional.of("fa-voice"));
-        when(engine.voices()).thenReturn(Result.ok(List.of(new BaseVoice("fa-voice", "fa_IR", Set.of("ʃ", "c", "a")))));
+        var farsi = new BaseVoice("fa-voice", "fa_IR", Set.of("ʃ", "c", "a"));
+        when(engine.voices()).thenReturn(Result.ok(List.of(farsi)));
+        when(engine.voice("fa-voice")).thenReturn(Result.ok(Optional.of(farsi)));
         when(engine.speak("fa-voice", List.of("c", "a"))).thenReturn(Result.ok(SPEECH));
     }
 
@@ -90,6 +92,15 @@ class VolunteerSpeechControllerTest {
     private void engineDown() {
         var down = new SynthesisError.Unavailable("down");
         when(engine.voices()).thenReturn(Result.err(down));
+        when(engine.voice("fa-voice")).thenReturn(Result.err(down));
+    }
+
+    @Test
+    void aFailureElsewhereInTheCatalogueLeavesSpeechWorking() throws Exception {
+        when(engine.voices()).thenReturn(Result.err(new SynthesisError.Unavailable("RESOURCE_EXHAUSTED")));
+
+        mvc.perform(signedIn(post(SPEAK), "{\"phonemes\":[\"c\",\"a\"]}")).andExpect(status().isOk());
+        mvc.perform(signedIn(get(VOICES), "")).andExpect(status().isServiceUnavailable());
     }
 
     @Test

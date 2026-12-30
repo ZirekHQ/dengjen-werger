@@ -241,10 +241,7 @@ final class PackSettlement {
     }
 
     private static boolean live(PackRow row) {
-        return switch (row.state().status()) {
-            case PENDING_REVIEW, APPROVED, ONE_SPEAKER, LANDED -> true;
-            case REJECTED, SUPERSEDED -> false;
-        };
+        return row.state().status().live();
     }
 
     private List<PackRow> changed() {

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import werger.adapters.db.ItFixture;
 import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.UserRepo;
+import werger.domain.BaseVoice;
 import werger.domain.Credit;
 import werger.domain.PackEntry;
 import werger.domain.Role;
@@ -21,6 +22,8 @@ import werger.domain.SoundClass;
 import werger.domain.User;
 import werger.domain.UserStatus;
 import werger.ports.Result;
+import werger.ports.SynthesisError;
+import werger.ports.VoiceCatalogue;
 
 class BaseVoiceIT {
     private ItFixture db;
@@ -99,6 +102,32 @@ class BaseVoiceIT {
             assertThat(service.chooseBaseVoice(allowed, language, "ar-voice")).isEqualTo(Result.ok(null));
         }
         assertThat(entries.baseVoice(language)).contains("ar-voice");
+    }
+
+    @Test
+    void whileTheEngineIsDownEntriesStillSaveAndList() {
+        var down = new SynthesisError.Unavailable("UNAVAILABLE");
+        var voices = new BaseVoiceService(entries, service, new DownCatalogue(down), (_, _) -> Result.err(down));
+        entries.setBaseVoice(language, "fa-voice");
+        var speechless = Result.err(new BaseVoiceError.Speechless(down));
+        assertThat((Object) voices.choices(language)).isEqualTo(speechless);
+        assertThat((Object) voices.speak(language, List.of("a"))).isEqualTo(speechless);
+
+        makeSpeaker(volunteer(Role.CONTRIBUTOR));
+
+        assertThat(service.list(language)).hasSize(1);
+    }
+
+    private record DownCatalogue(SynthesisError down) implements VoiceCatalogue {
+        @Override
+        public Result<SynthesisError, List<BaseVoice>> voices() {
+            return Result.err(down);
+        }
+
+        @Override
+        public Result<SynthesisError, Optional<BaseVoice>> voice(String key) {
+            return Result.err(down);
+        }
     }
 
     @Test

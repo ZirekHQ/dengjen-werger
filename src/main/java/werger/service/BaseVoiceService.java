@@ -10,7 +10,6 @@ import werger.adapters.db.PackEntryRepo;
 import werger.domain.BaseVoice;
 import werger.domain.EntryView;
 import werger.domain.PackEntry;
-import werger.domain.PackEntryStatus;
 import werger.domain.Speech;
 import werger.domain.User;
 import werger.ports.PhonemeSynthesizer;
@@ -82,19 +81,18 @@ public class BaseVoiceService {
         if (stored.isEmpty()) {
             return Result.err(new BaseVoiceError.NoBaseVoice());
         }
-        return installed()
+        return catalogue
+                .voice(stored.get())
                 .fold(
-                        Result::err,
-                        voices -> find(voices, stored.get())
-                                .map(voice -> speak(voice, phonemes))
+                        error -> Result.err(new BaseVoiceError.Speechless(error)),
+                        found -> found.map(voice -> speak(voice, phonemes))
                                 .orElseGet(() -> Result.err(new BaseVoiceError.NoBaseVoice())));
     }
 
     private Result<BaseVoiceError, List<BaseVoice>> installed(String language) {
-        return entries.hasLanguage(language) ? installed() : Result.err(unknownLanguage());
-    }
-
-    private Result<BaseVoiceError, List<BaseVoice>> installed() {
+        if (!entries.hasLanguage(language)) {
+            return Result.err(unknownLanguage());
+        }
         return catalogue.voices().fold(error -> Result.err(new BaseVoiceError.Speechless(error)), Result::ok);
     }
 
@@ -141,16 +139,9 @@ public class BaseVoiceService {
 
     private static Set<String> sounds(List<EntryView> views) {
         return views.stream()
-                .filter(view -> live(view.status()))
+                .filter(view -> view.status().live())
                 .flatMap(view -> sounds(view.entry()))
                 .collect(Collectors.toUnmodifiableSet());
-    }
-
-    private static boolean live(PackEntryStatus status) {
-        return switch (status) {
-            case PENDING_REVIEW, APPROVED, ONE_SPEAKER, LANDED -> true;
-            case REJECTED, SUPERSEDED -> false;
-        };
     }
 
     private static Stream<String> sounds(PackEntry entry) {

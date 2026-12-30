@@ -16,8 +16,11 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -33,7 +36,8 @@ class DengjenBaseVoicesTest {
     private static final Set<String> SOUNDS = Set.of("a", "ʃ", "t͡ʃ", "ǝ̃", "𝼆");
 
     private final List<String> loaded = Collections.synchronizedList(new ArrayList<>());
-    private final List<DengjenProto.Utterance> spoken = new ArrayList<>();
+    private final List<DengjenProto.Utterance> spoken = Collections.synchronizedList(new ArrayList<>());
+    private Runnable beforeForgetting = () -> {};
     private final List<DengjenProto.Installed> installed = new ArrayList<>(List.of(FARSI, ARABIC));
     private final Map<String, Status> loadFailures = new HashMap<>();
     private final Map<String, Set<String>> soundSets = new HashMap<>();
@@ -84,6 +88,7 @@ class DengjenBaseVoicesTest {
                 .addMethod(DengjenProto.SYNTHESIZE, ServerCalls.asyncServerStreamingCall((utterance, response) -> {
                     spoken.add(utterance);
                     if (forgetVoiceTimes.getAndDecrement() > 0) {
+                        beforeForgetting.run();
                         response.onError(Status.NOT_FOUND.asRuntimeException());
                     } else if (synthesisFailure != null) {
                         response.onError(synthesisFailure.asRuntimeException());
@@ -208,6 +213,75 @@ class DengjenBaseVoicesTest {
         assertThat(engine().speak("removed", List.of("a")))
                 .isEqualTo(Result.err(new SynthesisError.Unavailable("the voice is not installed")));
         assertThat(loaded).isEmpty();
+    }
+
+    private static void awaitBoth(CountDownLatch latch) {
+        latch.countDown();
+        try {
+            if (!latch.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("the other request never arrived");
+            }
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    void twoRequestsThatFindTheSameVoiceForgottenLoadItAgainOnce() throws IOException {
+        DengjenBaseVoices voices = engine();
+        voices.speak("fa-voice", List.of("a"));
+        CountDownLatch bothRefused = new CountDownLatch(2);
+        beforeForgetting = () -> awaitBoth(bothRefused);
+        forgetVoiceTimes.set(2);
+
+        var first = CompletableFuture.supplyAsync(() -> voices.speak("fa-voice", List.of("a")));
+        var second = CompletableFuture.supplyAsync(() -> voices.speak("fa-voice", List.of("a")));
+
+        assertThat(first.join()).isEqualTo(Result.ok(SPEECH));
+        assertThat(second.join()).isEqualTo(Result.ok(SPEECH));
+        assertThat(loaded).containsExactly(path("fa-voice"), path("fa-voice"));
+    }
+
+    @Test
+    void aForgottenVoiceThatCannotBeLoadedAgainIsDropped() throws IOException {
+        DengjenBaseVoices voices = engine();
+        voices.speak("fa-voice", List.of("a"));
+        loadFailures.put(path("fa-voice"), Status.NOT_FOUND);
+        forgetVoiceTimes.set(1);
+
+        assertThat(voices.speak("fa-voice", List.of("a")))
+                .isEqualTo(Result.err(new SynthesisError.Unavailable("NOT_FOUND")));
+        assertThat(ok(voices.voices())).extracting(BaseVoice::key).containsExactly("ar-voice");
+        assertThat(voices.voice("fa-voice")).isEqualTo(Result.ok(Optional.empty()));
+    }
+
+    @Test
+    void oneVoiceIsAskedForWithoutLoadingTheOthers() throws IOException {
+        DengjenBaseVoices voices = engine();
+        loadFailures.put(path("ar-voice"), Status.RESOURCE_EXHAUSTED);
+
+        assertThat(voices.voice("fa-voice"))
+                .isEqualTo(Result.ok(Optional.of(new BaseVoice("fa-voice", "fa_IR", SOUNDS))));
+        assertThat(voices.voice("removed")).isEqualTo(Result.ok(Optional.empty()));
+        assertThat(loaded).containsExactly(path("fa-voice"));
+        assertThat(voices.voice("ar-voice"))
+                .isEqualTo(Result.err(new SynthesisError.Unavailable("RESOURCE_EXHAUSTED")));
+    }
+
+    @Test
+    void aSingleVoiceThatIsGoneOrHasNoSoundsIsAbsent() throws IOException {
+        DengjenBaseVoices voices = engine();
+        voices.voice("fa-voice");
+        installed.remove(FARSI);
+        soundSets.put(path("ar-voice"), Set.of());
+
+        assertThat(voices.voice("fa-voice")).isEqualTo(Result.ok(Optional.empty()));
+        assertThat(voices.voice("ar-voice")).isEqualTo(Result.ok(Optional.empty()));
+        listFailure = Status.FAILED_PRECONDITION;
+        assertThat(voices.voice("ar-voice"))
+                .isEqualTo(Result.err(new SynthesisError.Unavailable("FAILED_PRECONDITION")));
+        assertThat(new DengjenBaseVoices(channel, "", Duration.ofSeconds(5)).voice("ar-voice"))
+                .isEqualTo(Result.err(new SynthesisError.Unavailable("no voice directory is configured")));
     }
 
     @Test
