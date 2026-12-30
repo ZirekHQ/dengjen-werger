@@ -131,7 +131,7 @@ public class PackPublisher {
         return Objects.requireNonNull(transactions.execute(status -> {
             List<PackRow> stored = entries.packRows(language);
             WordList list = WordList.of(stored, rules);
-            HandRules.of(stored, list.rows(), rules.inventory()).update(language, handRules);
+            HandRules.of(stored, list.ruled(), rules.inventory()).update(language, handRules);
             return list;
         }));
     }

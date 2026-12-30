@@ -36,6 +36,7 @@ import werger.domain.UserStatus;
 import werger.ports.Result;
 import werger.ports.SynthesisError;
 import werger.service.EntryError;
+import werger.service.HandRuleService;
 import werger.service.PackEntryService;
 import werger.service.SignInService;
 
@@ -71,6 +72,9 @@ class VolunteerSpeechControllerTest {
 
     @MockitoBean
     private DengjenBaseVoices engine;
+
+    @MockitoBean
+    private HandRuleService handRules;
 
     @BeforeEach
     void signIn() {

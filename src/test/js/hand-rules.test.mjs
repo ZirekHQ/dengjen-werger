@@ -104,6 +104,20 @@ for (const [name, answer, message] of [
   });
 }
 
+test("keeps the confirmation when a second click on the same rule fails late", async () => {
+  const releases = [];
+  const route = () => new Promise((resolve) => releases.push(resolve));
+  const p = await signedIn([200, [SPELLING]], { [confirmOf(1)]: route });
+  const first = press(p, 0);
+  const second = press(p, 0);
+  await tick();
+  releases[0]([204, {}]);
+  await first;
+  releases[1]([500, {}]);
+  await second;
+  assert.equal(p.status(), `Confirmed: ${SPELLING_LINE}.`);
+});
+
 test("ignores a list that arrives after sign-out", async () => {
   const late = held();
   const p = page({ "/me": MAINTAINER, "/listening/sentences": NO_SENTENCES, [RULES]: late.route });

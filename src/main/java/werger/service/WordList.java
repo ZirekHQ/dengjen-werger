@@ -11,9 +11,9 @@ import werger.domain.PackRow;
 
 /**
  * The word file a language's entries give. {@code rows} are the entries in the pack, sounds included, which the file
- * cannot hold.
+ * cannot hold. {@code ruled} are those whose hand rules count: the sounds and the spellings the file renders.
  */
-record WordList(String content, List<PackRow> rows, List<PackRow> leftOut, List<UUID> waiting) {
+record WordList(String content, List<PackRow> rows, List<PackRow> ruled, List<PackRow> leftOut, List<UUID> waiting) {
     static WordList of(List<PackRow> stored, WordRules rules) {
         List<PackRow> rows = PackRows.inWords(
                 stored,
@@ -21,11 +21,17 @@ record WordList(String content, List<PackRow> rows, List<PackRow> leftOut, List<
                 entry -> WordFile.key(entry, rules));
         List<PackEntry.Spelling> spellings =
                 WordFile.spellings(rows.stream().map(PackRow::entry).toList());
-        String content = WordFile.render(lastOfEachWord(spellings, rules));
-        return of(content, rows);
+        List<PackEntry.Spelling> rendered = lastOfEachWord(spellings, rules);
+        return of(WordFile.render(rendered), rows, ruled(rows, Set.copyOf(rendered)));
     }
 
-    private static WordList of(String content, List<PackRow> rows) {
+    private static List<PackRow> ruled(List<PackRow> rows, Set<PackEntry> rendered) {
+        return rows.stream()
+                .filter(row -> row.entry() instanceof PackEntry.Sound || rendered.contains(row.entry()))
+                .toList();
+    }
+
+    private static WordList of(String content, List<PackRow> rows, List<PackRow> ruled) {
         Set<String> written = content.lines().collect(Collectors.toSet());
         List<PackRow> words = rows.stream()
                 .filter(row -> row.entry() instanceof PackEntry.Spelling)
@@ -36,7 +42,7 @@ record WordList(String content, List<PackRow> rows, List<PackRow> leftOut, List<
                 .filter(row -> holds(written, row) && !row.state().landed())
                 .map(row -> row.entry().id())
                 .toList();
-        return new WordList(content, rows, leftOut, waiting);
+        return new WordList(content, rows, ruled, leftOut, waiting);
     }
 
     private static boolean holds(Set<String> written, PackRow row) {

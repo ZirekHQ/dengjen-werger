@@ -565,7 +565,7 @@ async function confirmRule(id, text, item, button) {
   if (answer.done) {
     say(`Confirmed: ${text}.`);
     dropRule(item, button);
-  } else {
+  } else if (ruleButtons.includes(button)) {
     sayUnconfirmed(answer);
   }
 }

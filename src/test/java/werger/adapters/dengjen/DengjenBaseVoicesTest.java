@@ -10,8 +10,10 @@ import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.inprocess.InProcessServerBuilder;
 import io.grpc.stub.ServerCalls;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -22,7 +24,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import werger.domain.BaseVoice;
@@ -45,7 +49,7 @@ class DengjenBaseVoicesTest {
     private final AtomicInteger forgetVoiceTimes = new AtomicInteger();
     private Status listFailure;
     private Status synthesisFailure;
-    private long loadMillis;
+    private Runnable whileLoading = () -> {};
     private Server server;
     private ManagedChannel channel;
 
@@ -76,7 +80,7 @@ class DengjenBaseVoicesTest {
                 }))
                 .addMethod(DengjenProto.LOAD_VOICE, ServerCalls.asyncUnaryCall((path, response) -> {
                     loaded.add(path);
-                    pause();
+                    whileLoading.run();
                     Status failure = loadFailures.get(path);
                     if (failure != null) {
                         response.onError(failure.asRuntimeException());
@@ -108,12 +112,21 @@ class DengjenBaseVoicesTest {
         return new DengjenBaseVoices(channel, " /voices ", Duration.ofSeconds(5));
     }
 
-    private void pause() {
-        try {
-            Thread.sleep(loadMillis);
-        } catch (InterruptedException e) {
-            throw new IllegalStateException(e);
+    /** Returns once another caller waits for a lock of this one, or has started a load of its own. */
+    private void awaitSecondCaller() {
+        long loader = Thread.currentThread().threadId();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (loaded.size() < 2 && !blocksAThread(loader)) {
+            if (System.nanoTime() > deadline) {
+                throw new IllegalStateException("the second caller never reached the load");
+            }
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
         }
+    }
+
+    private static boolean blocksAThread(long owner) {
+        return Arrays.stream(ManagementFactory.getThreadMXBean().dumpAllThreads(false, false))
+                .anyMatch(thread -> thread.getLockOwnerId() == owner);
     }
 
     private static List<BaseVoice> ok(Result<SynthesisError, List<BaseVoice>> result) {
@@ -145,16 +158,28 @@ class DengjenBaseVoicesTest {
     @Test
     void twoThreadsThatAskAtOnceLoadEachVoiceOnce() throws IOException {
         DengjenBaseVoices voices = engine();
-        loadMillis = 100;
+        AtomicBoolean firstLoad = new AtomicBoolean(true);
+        whileLoading = () -> {
+            if (firstLoad.getAndSet(false)) {
+                awaitSecondCaller();
+            }
+        };
 
         try (var threads = Executors.newFixedThreadPool(2)) {
-            CompletableFuture.allOf(
-                            CompletableFuture.runAsync(voices::voices, threads),
-                            CompletableFuture.runAsync(voices::voices, threads))
-                    .join();
+            var first = CompletableFuture.supplyAsync(voices::voices, threads);
+            var second = CompletableFuture.supplyAsync(voices::voices, threads);
+
+            assertBothVoices(first);
+            assertBothVoices(second);
         }
 
         assertThat(loaded).containsExactlyInAnyOrder(path("fa-voice"), path("ar-voice"));
+    }
+
+    private static void assertBothVoices(CompletableFuture<Result<SynthesisError, List<BaseVoice>>> listing) {
+        assertThat(listing)
+                .succeedsWithin(Duration.ofSeconds(10))
+                .satisfies(result -> assertThat(ok(result)).hasSize(2));
     }
 
     @Test

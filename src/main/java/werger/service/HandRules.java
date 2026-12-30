@@ -19,11 +19,11 @@ import werger.domain.SoundClass;
  * entries under review would need, and the sounds the manifest already holds.
  */
 record HandRules(Set<HandRule> inPack, Set<HandRule> pending, Set<HandRule> inventory) {
-    static HandRules of(List<PackRow> stored, List<PackRow> inWords, PackInventory inventory) {
+    static HandRules of(List<PackRow> stored, List<PackRow> ruled, PackInventory inventory) {
         Stream<PackRow> heldOpen = stored.stream().filter(HandRules::landedWithAnOpenChange);
         Stream<PackRow> pending = stored.stream().filter(row -> row.state().status() == PackEntryStatus.PENDING_REVIEW);
         return new HandRules(
-                rules(Stream.concat(inWords.stream(), heldOpen).filter(Predicate.not(PackRows::dead))),
+                rules(Stream.concat(ruled.stream(), heldOpen).filter(Predicate.not(PackRows::dead))),
                 rules(pending),
                 sounds(inventory));
     }

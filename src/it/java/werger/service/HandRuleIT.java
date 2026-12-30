@@ -421,6 +421,29 @@ class HandRuleIT {
     }
 
     @Test
+    void a_spelling_with_a_sound_the_inventory_lacks_is_listed_once_the_sound_is_added() {
+        approved(saved(sound("ʃ", SoundClass.CONSONANT, "shev")));
+        approved(saved(spelling("x", "ʃ", "xo")));
+        publishUpToDate();
+        assertThat(waiting()).containsExactly(SH);
+        target.manifest = MANIFEST.replace("[\"m\"]", "[\"m\", \"ʃ\"]");
+
+        publish();
+
+        assertThat(waiting()).containsExactly(new HandRule.Letters("x", List.of("ʃ")));
+    }
+
+    @Test
+    void of_two_spellings_of_one_word_only_the_newer_one_has_a_rule() {
+        approved(saved(spelling("x", "m", "xo")));
+        approved(saved(spelling("y", "m", "xo")));
+
+        publish();
+
+        assertThat(waiting()).containsExactly(new HandRule.Letters("y", List.of("m")));
+    }
+
+    @Test
     void a_rejected_entry_that_is_still_landed_has_no_rule() {
         PackEntry x = approved(saved(filed()));
         publishUpToDate();
