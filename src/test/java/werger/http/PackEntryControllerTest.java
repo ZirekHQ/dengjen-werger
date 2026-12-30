@@ -33,7 +33,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import werger.adapters.db.PackEntryRepo;
-import werger.adapters.db.UserRepo;
 import werger.domain.Credit;
 import werger.domain.EntryView;
 import werger.domain.Language;
@@ -47,6 +46,7 @@ import werger.domain.UserStatus;
 import werger.ports.Result;
 import werger.service.EntryError;
 import werger.service.PackEntryService;
+import werger.service.SignInService;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -79,7 +79,7 @@ class PackEntryControllerTest {
     private MockMvc mvc;
 
     @MockitoBean
-    private UserRepo users;
+    private SignInService signIns;
 
     @MockitoBean
     private PackEntryRepo entries;
@@ -89,7 +89,7 @@ class PackEntryControllerTest {
 
     @BeforeEach
     void signIn() {
-        when(users.findOrProvision(SUBJECT)).thenReturn(ACTIVE);
+        when(signIns.signIn(eq(SUBJECT), any())).thenReturn(Result.ok(ACTIVE));
         when(entries.find(SOUND.id())).thenReturn(Optional.of(new EntryView(SOUND, PackEntryStatus.PENDING_REVIEW)));
     }
 

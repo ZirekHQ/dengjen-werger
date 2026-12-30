@@ -13,11 +13,18 @@ import werger.ports.Result;
  * Turns a volunteer's input into a row of dengjen's lexicon file ({@code crates/text/kurmanji-phonemizer/lexicon/kmr.tsv},
  * format in {@code docs/modules/ROOT/pages/pronunciation-lexicon.adoc}). The checks here mirror the parser there so a
  * volunteer hears about a problem in the form, not on a failed pull request. The phoneme symbol set is left to that
- * parser, which the lexicon pull request's CI runs: copying it here would drift whenever the voice's set changes.
+ * parser, which the lexicon pull request's CI runs: copying it here would drift whenever the voice's set changes. The
+ * length limits are Werger's own, not the parser's.
  */
 public final class LexiconRow {
     private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}\\p{Cc}]+");
     private static final String RESPELLING_LETTERS = "abcdefghijklmnopqrstuvwxyzîêûçşöü";
+
+    private static final int MAX_NOTE_LENGTH = 1_000;
+
+    // Checked on the input as typed: NFC takes more than linear time on a long run of combining marks.
+    private static final int MAX_WRITTEN_LENGTH = 100;
+    private static final int MAX_SAY_LENGTH = 300;
 
     private LexiconRow() {}
 
@@ -26,6 +33,9 @@ public final class LexiconRow {
      * capitalised entry matches only that spelling.
      */
     public static Result<LexiconRowError, String> parseWritten(String raw) {
+        if (raw.length() > MAX_WRITTEN_LENGTH) {
+            return tooLong(LexiconRowError.Column.WRITTEN, MAX_WRITTEN_LENGTH);
+        }
         String written = nfc(raw).strip();
         if (written.isEmpty()) {
             return Result.err(new LexiconRowError.EmptyWritten());
@@ -41,6 +51,9 @@ public final class LexiconRow {
      * spaces, hyphens and apostrophes. Runs of whitespace collapse to one space.
      */
     public static Result<LexiconRowError, PronunciationSay> parseSay(String raw) {
+        if (raw.length() > MAX_SAY_LENGTH) {
+            return tooLong(LexiconRowError.Column.SAY, MAX_SAY_LENGTH);
+        }
         String say = nfc(raw).strip();
         if (say.isEmpty()) {
             return Result.err(new LexiconRowError.EmptySay());
@@ -56,6 +69,14 @@ public final class LexiconRow {
         return forbidden(say, LexiconRow::isRespellingChar)
                 .<Result<LexiconRowError, PronunciationSay>>map(Result::err)
                 .orElseGet(() -> Result.ok(new PronunciationSay.Respelling(collapseSpaces(say))));
+    }
+
+    /** Checks the {@code note} column: trimmed, and absent when blank. */
+    public static Result<LexiconRowError, Optional<String>> parseNote(Optional<String> raw) {
+        if (raw.filter(note -> note.length() > MAX_NOTE_LENGTH).isPresent()) {
+            return tooLong(LexiconRowError.Column.NOTE, MAX_NOTE_LENGTH);
+        }
+        return Result.ok(raw.map(String::strip).filter(note -> !note.isEmpty()));
     }
 
     /** The fix as one line of the lexicon file, without the line break. */
@@ -75,6 +96,10 @@ public final class LexiconRow {
         return forbidden(ipa, c -> c == ' ' || !(Character.isWhitespace(c) || Character.isISOControl(c) || c == '/'))
                 .<Result<LexiconRowError, PronunciationSay>>map(Result::err)
                 .orElseGet(() -> Result.ok(new PronunciationSay.Phonemes(collapseSpaces(ipa))));
+    }
+
+    private static <A> Result<LexiconRowError, A> tooLong(LexiconRowError.Column column, int limit) {
+        return Result.err(new LexiconRowError.TooLong(column, limit));
     }
 
     private static Optional<LexiconRowError> forbidden(String text, IntPredicate allowed) {

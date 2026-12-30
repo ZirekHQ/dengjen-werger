@@ -41,16 +41,18 @@ public class PronunciationFixService {
                 switch (LexiconRow.parseSay(say)) {
                     case Result.Err<LexiconRowError, PronunciationSay>(LexiconRowError error) -> Result.err(error);
                     case Result.Ok<LexiconRowError, PronunciationSay>(PronunciationSay parsed) ->
-                        Result.ok(fixes.insert(new PronunciationFix(
-                                UUID.randomUUID(),
-                                language,
-                                word,
-                                parsed,
-                                note.map(String::strip).filter(text -> !text.isEmpty()),
-                                submitter,
-                                clock.instant())));
+                        store(language, word, parsed, note, submitter);
                 };
         };
+    }
+
+    private Result<LexiconRowError, PronunciationFix> store(
+            String language, String word, PronunciationSay say, Optional<String> note, UUID submitter) {
+        return LexiconRow.parseNote(note)
+                .fold(
+                        Result::err,
+                        kept -> Result.ok(fixes.insert(new PronunciationFix(
+                                UUID.randomUUID(), language, word, say, kept, submitter, clock.instant()))));
     }
 
     public Optional<PronunciationFix> nextForReview(UUID reviewerId) {

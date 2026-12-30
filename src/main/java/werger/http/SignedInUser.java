@@ -4,30 +4,33 @@ import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.support.WebDataBinderFactory;
 import org.springframework.web.context.request.NativeWebRequest;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.method.support.ModelAndViewContainer;
 import org.springframework.web.server.ResponseStatusException;
-import werger.adapters.db.UserRepo;
 import werger.domain.User;
 import werger.domain.UserStatus;
+import werger.ports.Result;
+import werger.service.SignInError;
+import werger.service.SignInService;
 
 /**
  * Gives a controller method the signed-in {@link User}: the token's subject, provisioned on first sign-in. A suspended
  * user is refused here, so no controller has to remember to check.
  */
 public class SignedInUser implements HandlerMethodArgumentResolver {
-    private final UserRepo users;
+    private final SignInService signIns;
 
     /**
-     * Resolves users through {@code users}.
+     * Resolves users through {@code signIns}.
      *
-     * @param users the user repository
+     * @param signIns decides which sign-ins have an account
      */
-    public SignedInUser(UserRepo users) {
-        this.users = users;
+    public SignedInUser(SignInService signIns) {
+        this.signIns = signIns;
     }
 
     /**
@@ -49,7 +52,8 @@ public class SignedInUser implements HandlerMethodArgumentResolver {
      * @param webRequest unused
      * @param binderFactory unused
      * @return the active signed-in user
-     * @throws ResponseStatusException 401 without a verified token, 403 for a suspended user
+     * @throws ResponseStatusException 401 without a verified token or with one from before the account's deletion, 403
+     *     for a suspended user
      */
     @Override
     public User resolveArgument(
@@ -61,10 +65,24 @@ public class SignedInUser implements HandlerMethodArgumentResolver {
         if (!(authentication instanceof JwtAuthenticationToken token)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         }
-        User user = users.findOrProvision(token.getToken().getSubject());
+        User user = admitted(token.getToken());
         if (user.status() != UserStatus.ACTIVE) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "account suspended");
         }
         return user;
+    }
+
+    private User admitted(Jwt token) {
+        return switch (signIns.signIn(token.getSubject(), SignInTime.of(token))) {
+            case Result.Ok<SignInError, User>(User user) -> user;
+            case Result.Err<SignInError, User>(SignInError reason) -> throw refused(reason);
+        };
+    }
+
+    private static ResponseStatusException refused(SignInError reason) {
+        return switch (reason) {
+            case SignInError.SignedInBeforeDeletion _ ->
+                new ResponseStatusException(HttpStatus.UNAUTHORIZED, "account deleted, sign in again");
+        };
     }
 }

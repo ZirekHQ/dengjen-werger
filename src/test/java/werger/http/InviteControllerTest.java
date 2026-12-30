@@ -1,5 +1,7 @@
 package werger.http;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -20,13 +22,13 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import werger.adapters.db.UserRepo;
 import werger.domain.Role;
 import werger.domain.User;
 import werger.domain.UserStatus;
 import werger.ports.Result;
 import werger.service.InviteError;
 import werger.service.InviteService;
+import werger.service.SignInService;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -48,14 +50,14 @@ class InviteControllerTest {
     private MockMvc mvc;
 
     @MockitoBean
-    private UserRepo users;
+    private SignInService signIns;
 
     @MockitoBean
     private InviteService service;
 
     @BeforeEach
     void signIn() {
-        when(users.findOrProvision(SUBJECT)).thenReturn(ACTIVE);
+        when(signIns.signIn(eq(SUBJECT), any())).thenReturn(Result.ok(ACTIVE));
     }
 
     private static MockHttpServletRequestBuilder signedIn(String path) {

@@ -1,5 +1,7 @@
 package werger.http;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -20,7 +22,6 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import werger.adapters.db.UserRepo;
 import werger.domain.Role;
 import werger.domain.Speech;
 import werger.domain.User;
@@ -28,6 +29,7 @@ import werger.domain.UserStatus;
 import werger.ports.Result;
 import werger.ports.SynthesisError;
 import werger.service.ListeningService;
+import werger.service.SignInService;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -39,7 +41,7 @@ class ListeningControllerTest {
     private MockMvc mvc;
 
     @MockitoBean
-    private UserRepo users;
+    private SignInService signIns;
 
     @MockitoBean
     private ListeningService listening;
@@ -47,8 +49,8 @@ class ListeningControllerTest {
     /** Signs in an active contributor. */
     @BeforeEach
     void signIn() {
-        when(users.findOrProvision(SUBJECT))
-                .thenReturn(new User(
+        when(signIns.signIn(eq(SUBJECT), any()))
+                .thenReturn(Result.ok(new User(
                         UUID.randomUUID(),
                         SUBJECT,
                         Role.CONTRIBUTOR,
@@ -56,7 +58,7 @@ class ListeningControllerTest {
                         ZoneId.of("UTC"),
                         Optional.empty(),
                         Optional.empty(),
-                        false));
+                        false)));
     }
 
     @Test

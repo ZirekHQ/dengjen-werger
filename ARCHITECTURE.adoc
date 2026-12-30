@@ -54,9 +54,10 @@ src/main/java/werger/
 │   └── db/              Db, DbConfig, *Repo (UserRepo, PronunciationFixRepo, ...) — HikariCP pool over pgjdbc
 ├── service/   DraftCredit           — pure: scores a submission against its machine-translated draft
 │              ListeningService      — test sentences and their audio, cached once spoken
+│              SignInService         — finds or creates the user, refuses sign-ins from before a deletion
 ├── http/      HealthController, MeController, PronunciationFixController, PackEntryController,
 │              PackRenderController, ListeningController — HTTP entrypoints;
-│              SupabaseAuth checks sign-in tokens, SignedInUser provisions the user
+│              SupabaseAuth checks sign-in tokens, SignedInUser asks SignInService for the user
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
 └── WergerApplication                — Spring Boot entrypoint
 ----
@@ -225,6 +226,24 @@ it's enforced by convention and PR review only.
  accepting account, then the link and its sender's account, so two users cannot
  both use it, a purged or suspended account cannot join, and the sender cannot
  be purged or suspended during an accept. The site sends no email.
+* *Deleting an account keeps a hash of the sign-in subject.* A deletion
+ removes the email and the Supabase subject from the `users` row and keeps
+ the row, so contributions stay attributed. It also writes the SHA-256 hash of
+ the subject and the time of the deletion to `account_deletions` (`V12`),
+ which has no reference to the deleted row. Without that record, a token
+ issued before the deletion would create a new account on its next request.
+ The record has no end date, because a Supabase refresh token does not expire.
+ `SignInService` refuses, with 401, a token whose sign-in is not more than one
+ second later than the deletion. The sign-in time is the earliest one in the
+ token's `amr` claim, which a refresh keeps; `iat` stands in only when `amr` is
+ absent or an empty list. An `amr` that is not a list, or that holds a method
+ without a readable time, gives no sign-in time. Such a token is refused only
+ for a subject that deleted an account. A new sign-in creates a new account; one
+ made within about two seconds of the deletion has to be repeated. A request
+ that creates an account inserts the row first and reads `account_deletions`
+ afterwards, in one transaction: if an uncommitted deletion has already cleared
+ the subject from its row, the insert waits for it to end, and the later read
+ then sees the deletion if it was committed.
 * *GraalVM native-image on Cloud Run* remains the target, chosen for
  cold-start latency given request-driven (not always-on) traffic. The
  build ships a JVM image today (see `Dockerfile`); a native build via
