@@ -621,6 +621,32 @@ class PackPublisherIT {
         return result.fold(EntryError.PackUnchecked.class::isInstance, _ -> true);
     }
 
+    @Test
+    void an_only_spelling_merged_between_the_check_and_the_withdrawal_stays_until_another_is_confirmed() {
+        language = newCode();
+        target.content = Optional.empty();
+        User author = author();
+        confirmed(vowel("a"));
+        PackEntry only = confirmed(saved(author, example("x", "ox")));
+        publish();
+        PackEntryService checking = checkingWith(code -> {
+            boolean checked = publisher.recordLanded(code);
+            target.merge();
+            return checked;
+        });
+        assertThat(checking.withdraw(author, only.id())).isInstanceOf(Result.Ok.class);
+        int proposals = target.proposed.size();
+
+        assertThat(publish()).isEqualTo(Result.ok(new PackPublication.NoSpelling()));
+        assertThat(target.proposed).hasSize(proposals);
+        assertThat(target.content.orElseThrow()).contains("\"x\"");
+
+        confirmed(saved(author, example("y", "oy")));
+        publish();
+
+        assertThat(target.proposed.getLast()).contains("\"y\"").doesNotContain("\"x\"");
+    }
+
     private User account(UUID id, Role role) {
         return new User(
                 id, "unused", role, UserStatus.ACTIVE, ZoneId.of("UTC"), Optional.empty(), Optional.empty(), false);

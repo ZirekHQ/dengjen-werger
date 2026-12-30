@@ -142,7 +142,9 @@ it's enforced by convention and PR review only.
  others wait without a database connection and answer 503 after ten seconds, so
  withdrawals cannot use up the pool. The check and the
  withdrawal are not one step: an entry merged between them is withdrawn, and the
- next run proposes its removal. A change of a landed entry records it in
+ next run proposes its removal. The only spelling of a pack is the exception:
+ without one the run proposes nothing, so the word stays in eDeng until another
+ spelling is confirmed or a maintainer removes it by hand. A change of a landed entry records it in
  `replaces_landed`, and later changes inherit the reference. Withdrawing or
  rejecting such a change gives the old entry back the status it had
  (`superseded_from`). If another live entry holds its key by then, nothing
@@ -329,7 +331,9 @@ because the file names none.
  sent as the canonically equal symbol of the set, or else as its decomposed
  characters, so `ĩ` reaches a voice that has `i` and U+0303. That form counts
  only if the engine, which reads phonemes by the longest key, gets the same
- symbols from it. The ranking uses the same rule. Any other symbol is refused
+ symbols from it. This check covers one symbol at a time, so it does not see the
+ engine read the end of one symbol and the start of the next as one key. The
+ ranking uses the same rule. Any other symbol is refused
  with 422 and named as posted, never dropped. The server holds no sound table and the engine gets no text.
  `DengjenBaseVoices` loads each installed voice once to read its sound set and
  keeps the descriptor. A voice that fails to load is logged and left out of the
