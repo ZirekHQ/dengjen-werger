@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -433,13 +434,20 @@ class PackPublisherIT {
 
             whileARunHoldsTheLock(() -> {
                 second.set(executor.submit(this::publish));
-                assertThatThrownBy(() -> second.get().get(500, TimeUnit.MILLISECONDS))
-                        .isInstanceOf(TimeoutException.class);
+                Awaitility.await().atMost(Duration.ofSeconds(10)).until(this::aSessionWaitsOnAnAdvisoryLock);
+                assertThat(second.get().isDone()).isFalse();
             });
 
             assertThat(second.get().get(10, TimeUnit.SECONDS))
                     .matches(result -> result.fold(error -> false, PackPublication.Proposed.class::isInstance));
         }
+    }
+
+    private boolean aSessionWaitsOnAnAdvisoryLock() {
+        Integer waiting = fixture.jdbc()
+                .queryForObject(
+                        "select count(*) from pg_locks where locktype = 'advisory' and not granted", Integer.class);
+        return waiting != null && waiting > 0;
     }
 
     @Test

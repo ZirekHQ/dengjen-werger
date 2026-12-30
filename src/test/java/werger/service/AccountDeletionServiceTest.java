@@ -31,6 +31,7 @@ class AccountDeletionServiceTest {
             false);
 
     private final List<String> events = new ArrayList<>();
+    private final List<String> writes = new ArrayList<>();
     private boolean known = true;
     private boolean readable = true;
     private boolean recordGone = true;
@@ -40,12 +41,14 @@ class AccountDeletionServiceTest {
             new UserRepo(new JdbcTemplate()) {
                 @Override
                 public boolean purge(UUID user) {
+                    writes.add("purge " + user);
                     return known;
                 }
             },
             new WorkItemRepo(new JdbcTemplate()) {
                 @Override
                 public int releaseUnfinishedWorkOf(UUID user) {
+                    writes.add("release " + user);
                     return 0;
                 }
             },
@@ -69,6 +72,22 @@ class AccountDeletionServiceTest {
                 events.add("remove " + subject);
                 return recordGone;
             });
+
+    @Test
+    void a_deletion_purges_the_account_and_releases_its_unfinished_work() {
+        service.delete(USER);
+
+        assertThat(writes).containsExactly("purge " + USER.id(), "release " + USER.id());
+    }
+
+    @Test
+    void deleting_an_unknown_account_reports_it_and_releases_nothing() {
+        known = false;
+
+        assertThat(service.delete(USER)).isEqualTo(Result.err(new DeletionError.UnknownUser()));
+
+        assertThat(writes).containsExactly("purge " + USER.id());
+    }
 
     @Test
     void a_deletion_asks_for_pack_runs_and_removes_the_sign_in_record_after_it_commits() {
