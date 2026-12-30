@@ -57,10 +57,26 @@ async function takeSessionFromUrl() {
   }
   try {
     save(await auth("token?grant_type=refresh_token", { refresh_token: refreshToken }));
-  } catch {
-    say("Sign-in failed: the link did not carry a valid session.");
+  } catch (error) {
+    const unchecked = error instanceof TypeError || error instanceof SyntaxError ||
+      (error instanceof AuthError && !isRefusal(error));
+    if (unchecked) {
+      sayFailure("Sign-in failed", error, " Sign in again.");
+    } else {
+      say("Sign-in failed: the link did not carry a valid session.");
+    }
   }
 }
+
+class AuthError extends Error {
+  constructor(status) {
+    super(`Supabase answered ${status}`);
+    this.status = status;
+  }
+}
+
+// Supabase answers 400 for a refresh token it will not accept. Other statuses say nothing about the token.
+const isRefusal = (error) => error instanceof AuthError && error.status === 400;
 
 async function auth(path, body) {
   const response = await fetch(`${config.supabaseUrl}/auth/v1/${path}`, {
@@ -69,28 +85,62 @@ async function auth(path, body) {
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    throw new Error(`Supabase answered ${response.status}`);
+    throw new AuthError(response.status);
   }
   return response.status === 204 ? null : response.json();
 }
 
-async function accessToken() {
+function currentToken() {
   const session = saved();
   if (!session) {
     say("You are signed out. Sign in again.");
     return null;
   }
-  if (session.expiresAt - Date.now() > 60_000) {
-    return session.accessToken;
+  return session.accessToken;
+}
+
+class NotRenewed extends Error {}
+
+// Another tab may have replaced the session being renewed, so both functions compare before they write.
+const isStillSaved = (refreshToken) => saved()?.refreshToken === refreshToken;
+
+function forgetIfRefused(error, refreshToken) {
+  if (!isRefusal(error)) {
+    throw new NotRenewed();
   }
+  if (!isStillSaved(refreshToken)) {
+    return false;
+  }
+  localStorage.removeItem(STORE);
+  say("Your session could not be renewed. Sign in again.");
+  return true;
+}
+
+async function renew(refreshToken) {
   try {
-    save(await auth("token?grant_type=refresh_token", { refresh_token: session.refreshToken }));
-    return saved().accessToken;
-  } catch {
-    localStorage.removeItem(STORE);
-    say("Your session could not be renewed. Sign in again.");
-    return null;
+    const session = await auth("token?grant_type=refresh_token", { refresh_token: refreshToken });
+    if (isStillSaved(refreshToken)) {
+      save(session);
+    }
+  } catch (error) {
+    if (forgetIfRefused(error, refreshToken)) {
+      return null;
+    }
   }
+  return currentToken();
+}
+
+let renewal;
+
+async function accessToken() {
+  const session = saved();
+  if (!session || session.expiresAt - Date.now() > 60_000) {
+    return currentToken();
+  }
+  renewal ??= renew(session.refreshToken).finally(() => {
+    renewal = undefined;
+  });
+  return renewal;
 }
 
 class SignedOut extends Error {}
@@ -125,13 +175,37 @@ function unanswered(error) {
   return { error };
 }
 
-// A signed-out volunteer has already been told why.
-function sayFailure(what, error) {
-  if (error instanceof SignedOut) {
-    return;
+function reason(error) {
+  if (error instanceof NotRenewed) {
+    return "your session could not be renewed, because the server could not be reached. Try again";
   }
-  const why = error instanceof SyntaxError ? "the page could not read the answer" : "the server could not be reached";
-  say(`${what}: ${why}.`);
+  if (error instanceof AuthError) {
+    return `the server answered ${error.status}`;
+  }
+  return error instanceof SyntaxError ? "the page could not read the answer" : "the server could not be reached";
+}
+
+// A signed-out volunteer has already been told why.
+function sayFailure(what, error, advice = "") {
+  if (!(error instanceof SignedOut)) {
+    say(`${what}: ${reason(error)}.${advice}`);
+  }
+}
+
+function sayProblem(what, { message, error }, advice) {
+  if (message) {
+    say(message);
+  } else {
+    sayFailure(what, error, advice);
+  }
+}
+
+function sayUnsaved(error, notSent, unclear, advice) {
+  if (error instanceof NotRenewed) {
+    sayFailure(notSent, error);
+  } else {
+    sayFailure(unclear, error, advice);
+  }
 }
 
 function showSignIn() {
@@ -161,6 +235,8 @@ async function showSignedIn() {
     if (answer.offerSignIn) {
       showSignIn();
     }
+  } else if (answer.error instanceof NotRenewed) {
+    say("Your session could not be renewed: the server could not be reached. Reload the page to try again.");
   } else {
     sayFailure("Sign-in check failed", answer.error);
     showSignIn();
@@ -176,20 +252,28 @@ async function showAccount(me) {
   await loadSentences();
 }
 
+async function fetchAudio(path, init) {
+  const response = await api(path, init);
+  if (!response.ok) {
+    return { message: `No audio: ${await problem(response)}.` };
+  }
+  return { audio: await response.blob() };
+}
+
 // Plays audio the API returns, or says why there is none.
 // isStale says whether the page moved on while the audio loaded, so old audio is never played over a new sentence.
-async function play(response, isStale = () => false) {
-  if (!response.ok) {
-    say(`No audio: ${await problem(response)}.`);
+async function play(path, init, isStale = () => false) {
+  const answer = await fetchAudio(path, init).catch(unanswered);
+  if (isStale()) {
     return false;
   }
-  const audio = await response.blob();
-  if (isStale()) {
+  if (!answer.audio) {
+    sayProblem("No audio", answer);
     return false;
   }
   const player = $("player");
   URL.revokeObjectURL(player.src);
-  player.src = URL.createObjectURL(audio);
+  player.src = URL.createObjectURL(answer.audio);
   try {
     await player.play();
   } catch {
@@ -199,23 +283,35 @@ async function play(response, isStale = () => false) {
   return true;
 }
 
-async function loadSentences() {
+async function fetchSentences() {
   const response = await api("/listening/sentences");
   if (!response.ok) {
-    sentences = [];
-    for (const id of ["play", "right", "wrong"]) {
-      $(id).disabled = true;
-    }
-    $("sentence-count").textContent = "";
-    $("sentence").textContent = "The test sentences could not be loaded.";
-    $("retry").hidden = false;
-    say(`Sentences not loaded: ${await problem(response)}.`);
+    return { message: `Sentences not loaded: ${await problem(response)}.` };
+  }
+  return { loaded: await response.json() };
+}
+
+function showNoSentences() {
+  sentences = [];
+  for (const id of ["play", "right", "wrong"]) {
+    $(id).disabled = true;
+  }
+  $("sentence-count").textContent = "";
+  $("sentence").textContent = "The test sentences could not be loaded.";
+  $("retry").hidden = false;
+}
+
+async function loadSentences() {
+  const answer = await fetchSentences().catch(unanswered);
+  if ("loaded" in answer) {
+    $("retry").hidden = true;
+    sentences = answer.loaded;
+    current = 0;
+    showSentence();
     return;
   }
-  $("retry").hidden = true;
-  sentences = await response.json();
-  current = 0;
-  showSentence();
+  showNoSentences();
+  sayProblem("Sentences not loaded", answer);
 }
 
 $("retry").addEventListener("click", loadSentences);
@@ -234,8 +330,8 @@ function showSentence() {
 $("play").addEventListener("click", async () => {
   const playing = current;
   say("Loading the sentence.");
-  const response = await api(`/listening/sentences/${sentences[playing].index}/audio`);
-  if (await play(response, () => current !== playing)) {
+  const path = `/listening/sentences/${sentences[playing].index}/audio`;
+  if (await play(path, {}, () => current !== playing)) {
     say("");
   }
 });
@@ -269,7 +365,7 @@ $("wrong").addEventListener("click", () => {
 });
 
 async function preview(text) {
-  await play(await api("/listening/preview", { method: "POST", body: JSON.stringify({ text }) }));
+  await play("/listening/preview", { method: "POST", body: JSON.stringify({ text }) });
 }
 
 $("hear-say").addEventListener("click", () => {
@@ -306,24 +402,42 @@ $("sign-out").addEventListener("click", () => {
   $("email").focus();
 });
 
-$("suggest-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const response = await api("/pronunciation-fixes", {
-    method: "POST",
-    body: JSON.stringify({
-      language: "kmr",
-      written: $("written").value,
-      say: $("say").value,
-      note: $("note").value || null,
-    }),
-  });
-  if (response.status === 201) {
-    event.target.reset();
+// A 4xx answer is a definite rejection. After a server error the change may or may not be saved.
+async function post(path, body, accepted) {
+  const response = await api(path, { method: "POST", body: JSON.stringify(body) });
+  if (response.status === accepted) {
+    return { done: true };
+  }
+  const why = await problem(response);
+  return response.status < 500 ? { rejected: why } : { unclear: why };
+}
+
+const typedSuggestion = () => ({
+  language: "kmr",
+  written: $("written").value,
+  say: $("say").value,
+  note: $("note").value || null,
+});
+
+async function sendSuggestion(form) {
+  const suggestion = typedSuggestion();
+  const answer = await post("/pronunciation-fixes", suggestion, 201).catch(unanswered);
+  if (answer.done) {
+    form.reset();
     say("Thank you. Another speaker will review your suggestion.");
     $("written").focus();
+  } else if (answer.rejected) {
+    say(`Not sent: ${answer.rejected}.`);
+  } else if (answer.unclear) {
+    say(`It is not clear if your suggestion was saved: ${answer.unclear}. You can send it again.`);
   } else {
-    say(`Not sent: ${await problem(response)}.`);
+    sayUnsaved(answer.error, "Not sent", "It is not clear if your suggestion was saved", " You can send it again.");
   }
+}
+
+$("suggest-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  return sendSuggestion(event.target);
 });
 
 async function fetchSuggestion() {
@@ -374,22 +488,47 @@ $("next").addEventListener("click", () => {
 });
 
 async function decide(verdict) {
-  const response = await api(`/pronunciation-fixes/${fix.id}/review`, {
-    method: "POST",
-    body: JSON.stringify({ verdict, comment: $("comment").value || null }),
-  });
-  $("fix").hidden = true;
-  say(response.status === 204 ? "Thank you, your review is saved." : `Not saved: ${await problem(response)}.`);
-  $("next").focus();
+  const review = { verdict, comment: $("comment").value || null };
+  const answer = await post(`/pronunciation-fixes/${fix.id}/review`, review, 204).catch(unanswered);
+  if (answer.done || answer.rejected) {
+    $("fix").hidden = true;
+    say(answer.done ? "Thank you, your review is saved." : `Not saved: ${answer.rejected}.`);
+    $("next").focus();
+  } else if (answer.unclear) {
+    say(`It is not clear if your review was saved: ${answer.unclear}. You can try again.`);
+  } else {
+    sayUnsaved(answer.error, "Not saved", "It is not clear if your review was saved", " You can try again.");
+  }
 }
 
 $("approve").addEventListener("click", () => decide("APPROVED"));
 $("reject").addEventListener("click", () => decide("REJECTED"));
 
-config = await (await fetch("/page-config")).json();
-await takeSessionFromUrl();
-if (saved()) {
-  await showSignedIn();
+async function fetchConfig() {
+  const response = await fetch("/page-config");
+  if (!response.ok) {
+    return { message: `The page could not start: ${await problem(response)}. Reload the page.` };
+  }
+  const settings = await response.json();
+  if (!settings?.supabaseUrl || !settings.publishableKey) {
+    throw new SyntaxError("not the page settings");
+  }
+  return { settings };
+}
+
+async function openSession() {
+  await takeSessionFromUrl();
+  if (saved()) {
+    await showSignedIn();
+  } else {
+    showSignIn();
+  }
+}
+
+const answer = await fetchConfig().catch(unanswered);
+if (answer.settings) {
+  config = answer.settings;
+  await openSession();
 } else {
-  showSignIn();
+  sayProblem("The page could not start", answer, " Reload the page.");
 }
