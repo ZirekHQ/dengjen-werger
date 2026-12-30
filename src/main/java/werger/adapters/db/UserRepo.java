@@ -85,13 +85,13 @@ public class UserRepo {
                 set email = null, email_opt_in = false, auth_provider_ref = null, status = 'deleted'
                 where id = ?
                 """, id);
-        // Its own statement, so that it sees terms committed while this purge waited for the account's lock.
         jdbc.update("update volunteer_terms set credit_kind = 'none', credit_text = null where user_id = ?", id);
         return rows == 1;
     }
 
     private void recordDeletion(UUID id) {
-        // Locked in its own statement, so that the recorded time is not from before a wait for the lock.
+        // Locked in its own statement, so that the recorded time is not from before a wait for the lock,
+        // and purge's later statements see the terms committed during that wait.
         jdbc.queryForList("select id from users where id = ? for update", UUID.class, id);
         jdbc.update("""
                 insert into account_deletions (subject_hash, deleted_at)
