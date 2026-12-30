@@ -253,23 +253,16 @@ class PackPublisherIT {
         User author = author();
         PackEntry a = merged("a");
         PackEntry b = changed(author, a, "e");
-        CountDownLatch inside = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            Future<PackEntry> change =
-                    executor.submit(() -> fixture.transactions().execute(status -> {
-                        PackEntry c = changed(author, b, "i");
-                        inside.countDown();
-                        await(release);
-                        return c;
-                    }));
-            await(inside);
-            Future<Result<SourceError, PackPublication>> run = executor.submit(this::publish);
-            assertThatThrownBy(() -> run.get(500, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
-            release.countDown();
-            PackEntry c = change.get(10, TimeUnit.SECONDS);
+            AtomicReference<Future<Result<SourceError, PackPublication>>> run = new AtomicReference<>();
+            PackEntry c = fixture.transactions().execute(status -> {
+                PackEntry newest = changed(author, b, "i");
+                run.set(executor.submit(this::publish));
+                fixture.awaitBlockedByThisTransaction(run.get());
+                return newest;
+            });
 
-            assertThat(run.get(10, TimeUnit.SECONDS)).isInstanceOf(Result.Ok.class);
+            assertThat(run.get().get(10, TimeUnit.SECONDS)).isInstanceOf(Result.Ok.class);
             assertThat(row(c).replaces()).contains(a.id());
             assertThat(state(a).status()).isEqualTo(PackEntryStatus.SUPERSEDED);
         }
