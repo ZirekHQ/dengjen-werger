@@ -111,7 +111,7 @@ it's enforced by convention and PR review only.
  which has no reference to the deleted row. Without that record, a token
  issued before the deletion would create a new account on its next request.
  The record has no end date, because a Supabase refresh token does not expire.
- `SignInService` refuses, with 401, a token whose sign-in is not at least a
+ `SignInService` refuses, with 401, a token whose sign-in is not more than one
  second later than the deletion. The sign-in time is the earliest one in the
  token's `amr` claim, which a refresh keeps; `iat` stands in when `amr` has no
  time. A new sign-in creates a new account; one made within about two seconds

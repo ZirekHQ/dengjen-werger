@@ -12,6 +12,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -114,7 +116,9 @@ class PronunciationFixControllerTest {
     void aSuspendedVolunteerIsRefused() throws Exception {
         when(signIns.signIn(eq(SUBJECT), any())).thenReturn(Result.ok(user(UserStatus.SUSPENDED)));
 
-        mvc.perform(get("/me").with(jwt().jwt(token -> token.subject(SUBJECT)))).andExpect(status().isForbidden());
+        mvc.perform(get("/me").with(jwt().jwt(token -> token.subject(SUBJECT))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail").value("account suspended"));
     }
 
     @Test
@@ -124,6 +128,24 @@ class PronunciationFixControllerTest {
                 .thenReturn(Result.err(new SignInError.SignedInBeforeDeletion()));
 
         mvc.perform(get("/me").with(jwt().jwt(token -> token.subject(SUBJECT).issuedAt(signedInAt))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail").value("account deleted, sign in again"));
+    }
+
+    @Test
+    void aRefreshedTokenIsJudgedByItsFirstSignIn() throws Exception {
+        Instant signedInAt = Instant.parse("2026-11-11T12:00:00Z");
+        Instant refreshedAt = signedInAt.plusSeconds(3600);
+        when(signIns.signIn(SUBJECT, Optional.of(signedInAt)))
+                .thenReturn(Result.err(new SignInError.SignedInBeforeDeletion()));
+
+        mvc.perform(get("/me")
+                        .with(jwt().jwt(token -> token.subject(SUBJECT)
+                                .issuedAt(refreshedAt)
+                                .claim(
+                                        "amr",
+                                        List.of(Map.of(
+                                                "method", "password", "timestamp", signedInAt.getEpochSecond()))))))
                 .andExpect(status().isUnauthorized());
     }
 

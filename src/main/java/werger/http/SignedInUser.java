@@ -75,8 +75,14 @@ public class SignedInUser implements HandlerMethodArgumentResolver {
     private User admitted(Jwt token) {
         return switch (signIns.signIn(token.getSubject(), SignInTime.of(token))) {
             case Result.Ok<SignInError, User>(User user) -> user;
-            case Result.Err<SignInError, User>(SignInError.SignedInBeforeDeletion _) ->
-                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "account deleted, sign in again");
+            case Result.Err<SignInError, User>(SignInError reason) -> throw refused(reason);
+        };
+    }
+
+    private static ResponseStatusException refused(SignInError reason) {
+        return switch (reason) {
+            case SignInError.SignedInBeforeDeletion _ ->
+                new ResponseStatusException(HttpStatus.UNAUTHORIZED, "account deleted, sign in again");
         };
     }
 }
