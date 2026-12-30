@@ -105,11 +105,10 @@ public class PackPublisher {
     private Result<SourceError, PackPublication> proposeFrom(String language, Main main, BooleanSupplier held) {
         return switch (main) {
             case Main.Foreign(String file) -> nothingToPropose(language, new PackPublication.Foreign(file), held);
-            case Main.Words(PackTarget.Snapshot words, WordRules rules, var _) ->
-                proposeWords(language, words, rules, held);
-            case Main.Manifest(PackTarget.Snapshot file, Optional<ExistingPack> existing, var _) -> {
+            case Main.Words found -> proposeWords(language, found.words(), found.rules(), held);
+            case Main.Manifest manifest -> {
                 handRules.clear(language);
-                yield proposeChanges(language, file, existing, held);
+                yield proposeChanges(language, manifest.file(), manifest.existing(), held);
             }
         };
     }
