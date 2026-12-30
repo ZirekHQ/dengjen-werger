@@ -50,8 +50,7 @@ public class AccountDeletionService {
     }
 
     /**
-     * Deletes the account of {@code user}. The subject is taken from the argument, because the purge clears it in the
-     * row, and so may a concurrent deletion.
+     * Deletes the account of {@code user}. The subject comes from the argument, because a purge clears it in the row.
      */
     public Result<DeletionError, SignInRecordState> delete(User user) {
         Result<DeletionError, List<String>> purged =

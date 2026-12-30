@@ -190,11 +190,7 @@ async function dropRefusedSession(response, token) {
   }
   // The visible sign-in form means this tab has already said why.
   const told = !$("sign-in").hidden;
-  const losesFocus = SIGNED_IN.some((id) => $(id).contains(document.activeElement));
   showSignIn();
-  if (losesFocus) {
-    $("email").focus();
-  }
   if (savedToken) {
     localStorage.removeItem(STORE);
     say(`Werger no longer accepts your sign-in${detail ? `: ${detail}` : ". Sign in again"}.`);
@@ -268,11 +264,15 @@ function sayUnsaved(error, notSent, unclear, advice) {
 }
 
 function showSignIn() {
+  const losesFocus = SIGNED_IN.some((id) => $(id).contains(document.activeElement));
   for (const id of SIGNED_IN) {
     $(id).hidden = true;
   }
   $("sign-in").hidden = false;
   askToDelete(false);
+  if (losesFocus) {
+    $("email").focus();
+  }
 }
 
 function askToDelete(asking) {
@@ -661,7 +661,8 @@ async function requestDeletion() {
     return { done: true, waiting: response.status === 202 };
   }
   const why = await problem(response);
-  // A 401 here can mean a replaced session or an account an earlier request deleted, so the outcome is unknown.
+  // A 401 gets here only after another tab replaced the session. An earlier request may have deleted the account,
+  // so the outcome is unknown.
   const refused = response.status >= 400 && response.status < 500 && response.status !== 401;
   return refused ? { rejected: why } : { unclear: why };
 }
@@ -671,7 +672,10 @@ async function deleteAccount() {
   const unsure = "It is not clear if your account was deleted";
   // A reload shows whichever account is saved now.
   const replaced = saved() && saved().account !== account;
-  const check = replaced ? " Sign in to the account you tried to delete to check." : " Reload the page to check.";
+  // Signing in to a removed account creates a new one, so the advice deletes whatever the sign-in finds.
+  const check = replaced
+    ? " To make sure, sign in to the account you tried to delete and delete it again."
+    : " Reload the page to check.";
   if (answer.done) {
     // Another tab may have signed in another account while the request ran.
     if (saved()?.account === account) {
