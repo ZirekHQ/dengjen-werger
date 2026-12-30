@@ -267,7 +267,11 @@ function sayUnsaved(error, notSent, unclear, advice) {
   }
 }
 
+// A request made before the sign-in form came back must not change the page.
+let signOuts = 0;
+
 function showSignIn() {
+  signOuts += 1;
   const shown = [...SIGNED_IN, "hand-rules"];
   const losesFocus = shown.some((id) => $(id).contains(document.activeElement));
   for (const id of shown) {
@@ -407,7 +411,11 @@ function showNoSentences() {
 }
 
 async function loadSentences() {
+  const signOutsBefore = signOuts;
   const answer = await fetchSentences().catch(unanswered);
+  if (signOuts !== signOutsBefore) {
+    return false;
+  }
   if ("loaded" in answer) {
     $("retry").hidden = true;
     sentences = answer.loaded;

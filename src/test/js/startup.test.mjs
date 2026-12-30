@@ -162,6 +162,28 @@ for (const [name, focused, expected] of [
   });
 }
 
+for (const [name, answer] of [["sentences", [200, [{ index: 1, text: "av" }]]], ["a failure", [500, {}]]]) {
+  for (const [when, then] of [
+    ["a sign-out", () => {}],
+    ["a sign-out and a new sign-in", (p) => p.store(newer())],
+  ]) {
+    test(`drops ${name} that a retry gets after ${when}`, async () => {
+      const p = await load({ "/me": ME, "/listening/sentences": "offline" });
+      const slow = held();
+      p.routes["/listening/sentences"] = slow.route;
+      const pressed = p.press("retry");
+      await tick();
+      p.press("sign-out");
+      then(p);
+      slow.release(answer);
+      await pressed;
+      assert.equal(p.status(), "Signed out.");
+      assert.equal(p.element("sentence").textContent, "The test sentences could not be loaded.");
+      assert.equal(p.focused(), p.element("email"));
+    });
+  }
+}
+
 test("says nothing and keeps the focus when the sentences load the first time", async () => {
   const p = await load({ "/me": ME, "/listening/sentences": [200, [{ index: 1, text: "av" }]] });
   assert.equal(p.status(), "");
