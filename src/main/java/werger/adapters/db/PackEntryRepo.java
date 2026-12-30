@@ -122,7 +122,6 @@ public class PackEntryRepo {
                 "select distinct language_code from pack_entries order by language_code", String.class);
     }
 
-    /** The languages in which {@code user} has submitted an entry. */
     public List<String> languagesOf(UUID user) {
         return jdbc.queryForList(
                 "select distinct language_code from pack_entries where submitter_id = ? order by language_code",

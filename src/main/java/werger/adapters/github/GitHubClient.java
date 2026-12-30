@@ -218,7 +218,6 @@ public class GitHubClient {
         return Objects.requireNonNull(commit);
     }
 
-    /** Returns the SHA of the Git object GitHub created. */
     private String create(String path, Map<String, Object> body) {
         Created created = http.post()
                 .uri(at(path).build().toUri())

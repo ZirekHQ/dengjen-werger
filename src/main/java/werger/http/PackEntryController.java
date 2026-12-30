@@ -235,9 +235,11 @@ public class PackEntryController {
         }
         return service.addLanguage(user, new Language(code, name))
                 .fold(
-                        error -> error instanceof EntryError.Conflict
-                                ? problem(HttpStatus.CONFLICT, "language-exists", "this code is already in use")
-                                : refused(error),
+                        error -> switch (error) {
+                            case EntryError.Conflict _ ->
+                                problem(HttpStatus.CONFLICT, "language-exists", "this code is already in use");
+                            default -> refused(error);
+                        },
                         added -> ResponseEntity.status(HttpStatus.CREATED).body(added));
     }
 
