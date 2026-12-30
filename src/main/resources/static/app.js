@@ -673,8 +673,8 @@ async function deleteAccount() {
     }
     showSignIn();
     say(answer.waiting
-      ? "Your account is deleted. Your sign-in email is not removed yet. Werger keeps trying."
-      : "Your account and your sign-in email are deleted.");
+      ? "Your account is deleted. Your sign-in record is not removed yet. Werger keeps trying."
+      : "Your account and your sign-in record are deleted.");
     $("email").focus();
   } else if (answer.rejected) {
     say(`Your account was not deleted: ${answer.rejected}.`);
@@ -700,6 +700,7 @@ $("delete-yes").addEventListener("click", async () => {
     setDeleting(false);
   }
 });
+
 async function fetchConfig() {
   const response = await fetch("/page-config");
   if (!response.ok) {
