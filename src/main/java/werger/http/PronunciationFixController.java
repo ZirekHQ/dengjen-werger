@@ -155,6 +155,16 @@ public class PronunciationFixController {
             case LexiconRowError.EmptyPhonemes _ -> new Problem("empty-phonemes", "type phonemes between the slashes");
             case LexiconRowError.ForbiddenCharacters(String characters) ->
                 new Problem("forbidden-characters", "remove these characters: " + characters);
+            case LexiconRowError.TooLong(LexiconRowError.Column column, int limit) ->
+                new Problem("too-long", "the " + label(column) + " can have at most " + limit + " characters");
+        };
+    }
+
+    private static String label(LexiconRowError.Column column) {
+        return switch (column) {
+            case WRITTEN -> "word";
+            case SAY -> "pronunciation";
+            case NOTE -> "note";
         };
     }
 

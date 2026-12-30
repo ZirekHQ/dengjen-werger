@@ -106,6 +106,13 @@ class PronunciationFixServiceTest {
     }
 
     @Test
+    void aSuggestionWithAnOverlongNoteIsNotStored() {
+        assertThat(service.submit("kmr", "AB", "ab", Optional.of("a".repeat(1_001)), SUBMITTER))
+                .isEqualTo(Result.err(new LexiconRowError.TooLong(LexiconRowError.Column.NOTE, 1_000)));
+        assertThat(fixes.inserted).isEmpty();
+    }
+
+    @Test
     void nextForReviewNeverServesTheReviewersOwnSuggestion() {
         fixes.insert(FIX);
 
