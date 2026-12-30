@@ -64,6 +64,7 @@ class PackPublisherIT {
 
     private static final class StubTarget implements PackTarget {
         Optional<String> content = Optional.empty();
+        Optional<String> words = Optional.empty();
         final List<String> proposed = new CopyOnWriteArrayList<>();
         Runnable onCurrent = () -> {};
         Runnable onPropose = () -> {};
@@ -72,6 +73,11 @@ class PackPublisherIT {
         public Result<SourceError, Snapshot> current(String language) {
             onCurrent.run();
             return Result.ok(new Snapshot(content, "main-sha", "drafts/" + language + "/language.toml"));
+        }
+
+        @Override
+        public Result<SourceError, Snapshot> beside(Snapshot pack, String name) {
+            return Result.ok(new Snapshot(words, pack.revision(), "drafts/beside/" + name));
         }
 
         @Override
@@ -90,8 +96,14 @@ class PackPublisherIT {
             return Result.ok(null);
         }
 
+        /** Merges into the word file where there is one, as that is then what was proposed. */
         void merge() {
-            content = Optional.of(proposed.getLast());
+            Optional<String> merged = Optional.of(proposed.getLast());
+            if (words.isPresent()) {
+                words = merged;
+            } else {
+                content = merged;
+            }
         }
     }
 
@@ -268,6 +280,33 @@ class PackPublisherIT {
             assertThat(row(c).replaces()).contains(a.id());
             assertThat(state(a).status()).isEqualTo(PackEntryStatus.SUPERSEDED);
         }
+    }
+
+    @Test
+    void a_change_committed_while_a_run_waits_for_the_rows_stands_in_for_the_merged_word() throws Exception {
+        String manifest = "# by hand\n[inventory]\nvowels = [\"a\", \"e\", \"i\"]\nconsonants = [\"m\"]\n";
+        target.content = Optional.of(manifest);
+        target.words = Optional.of(WordFile.HEADER + "om\t/m/\t\n");
+        User author = author();
+        PackEntry a = confirmed(service.save(author, spellingDraft("x", "a")).fold(error -> null, entry -> entry));
+        mergePack();
+        PackEntry b = replaced(author, a, spellingDraft("x", "e"));
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            AtomicReference<Future<Result<SourceError, PackPublication>>> run = new AtomicReference<>();
+            PackEntry c = fixture.transactions().execute(status -> {
+                PackEntry newest = replaced(author, b, spellingDraft("x", "i"));
+                run.set(executor.submit(this::publish));
+                fixture.awaitBlockedByThisTransaction(run.get());
+                return newest;
+            });
+
+            assertThat(run.get().get(10, TimeUnit.SECONDS)).isInstanceOf(Result.Ok.class);
+            assertThat(row(c).replaces()).contains(a.id());
+            assertThat(state(a).status()).isEqualTo(PackEntryStatus.SUPERSEDED);
+            assertThat(state(a).landed()).isTrue();
+        }
+        assertThat(target.words).contains(WordFile.HEADER + "om\t/m/\t\nox\t/a/\t\n");
+        assertThat(target.content).contains(manifest);
     }
 
     private Result<SourceError, PackPublication> publish() {

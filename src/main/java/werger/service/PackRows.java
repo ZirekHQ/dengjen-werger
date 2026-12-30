@@ -44,29 +44,41 @@ final class PackRows {
         return Stream.concat(sounds.stream(), spellings.stream()).toList();
     }
 
+    /**
+     * {@link #inPack} for a word file: the manifest names the sounds, so every confirmed sound counts, and spellings
+     * share {@code key} when they give the same word.
+     */
+    static List<PackRow> inWords(List<PackRow> rows, Predicate<PackEntry> takes, Function<PackEntry, Key> key) {
+        Map<Boolean, List<PackRow>> bySound =
+                rows.stream().collect(Collectors.partitioningBy(row -> row.entry() instanceof PackEntry.Sound));
+        List<PackRow> sounds = select(bySound.get(true), row -> true, Key::of);
+        List<PackRow> spellings = select(bySound.get(false), row -> takes.test(row.entry()), key);
+        return Stream.concat(sounds.stream(), spellings.stream()).toList();
+    }
+
     private static PackInventory inventory(List<PackRow> rows) {
         return PackInventory.of(rows.stream().map(PackRow::entry).toList());
     }
 
     private static List<PackRow> select(List<PackRow> rows, PackInventory inventory) {
-        return select(rows, row -> PackFile.keeps(inventory, row.entry()));
+        return select(rows, row -> PackFile.keeps(inventory, row.entry()), Key::of);
     }
 
-    private static List<PackRow> select(List<PackRow> rows, Predicate<PackRow> takes) {
-        List<PackRow> live = undisplaced(rows.stream().filter(PackRows::live).toList(), takes);
+    private static List<PackRow> select(List<PackRow> rows, Predicate<PackRow> takes, Function<PackEntry, Key> key) {
+        List<PackRow> live = undisplaced(rows.stream().filter(PackRows::live).toList(), takes, key);
         Set<UUID> replaced = live.stream()
                 .filter(takes.and(PackRows::confirmed))
                 .flatMap(row -> row.replaces().stream())
                 .collect(Collectors.toSet());
         Set<Key> taken =
-                live.stream().filter(takes).map(row -> Key.of(row.entry())).collect(Collectors.toSet());
+                live.stream().filter(takes).map(row -> key.apply(row.entry())).collect(Collectors.toSet());
         Collection<PackRow> kept = rows.stream()
                 .filter(row -> row.state().status() == PackEntryStatus.SUPERSEDED
                         && row.state().landed()
                         && !dead(row))
-                .filter(row -> !replaced.contains(row.entry().id()) && !taken.contains(Key.of(row.entry())))
+                .filter(row -> !replaced.contains(row.entry().id()) && !taken.contains(key.apply(row.entry())))
                 .collect(Collectors.toMap(
-                        row -> Key.of(row.entry()), Function.identity(), (_, later) -> later, LinkedHashMap::new))
+                        row -> key.apply(row.entry()), Function.identity(), (_, later) -> later, LinkedHashMap::new))
                 .values();
         return Stream.concat(live.stream(), kept.stream()).toList();
     }
@@ -76,13 +88,14 @@ final class PackRows {
         return row.supersededFrom().orElse(row.state().status()) == PackEntryStatus.REJECTED;
     }
 
-    private static List<PackRow> undisplaced(List<PackRow> live, Predicate<PackRow> takes) {
+    private static List<PackRow> undisplaced(
+            List<PackRow> live, Predicate<PackRow> takes, Function<PackEntry, Key> key) {
         Set<Key> held = live.stream()
                 .filter(takes.and(PackRows::confirmed))
-                .map(row -> Key.of(row.entry()))
+                .map(row -> key.apply(row.entry()))
                 .collect(Collectors.toSet());
         return live.stream()
-                .filter(row -> confirmed(row) || !held.contains(Key.of(row.entry())))
+                .filter(row -> confirmed(row) || !held.contains(key.apply(row.entry())))
                 .toList();
     }
 

@@ -1,0 +1,156 @@
+package werger.service;
+
+import java.text.Normalizer;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.dataformat.toml.TomlMapper;
+import werger.domain.PackEntry;
+
+/**
+ * What eDeng's word list loader accepts in a pack, and which words it takes for one. The rules repeat
+ * {@code crates/edeng/src/lexicon.rs} and {@code fold.rs} in eDeng, which refuses a whole pack for one row that breaks
+ * them. They come from the pack's manifest, which Werger reads and never writes.
+ */
+record WordRules(PackInventory inventory, Optional<String> alphabet, Map<Integer, String> folds, String joiners) {
+    private static final int MAX_WRITTEN = 64;
+    private static final int MAX_SAY = 128;
+
+    /** Empty when the manifest is not TOML or does not list its sounds. */
+    static Optional<WordRules> of(String manifest) {
+        try {
+            return rules(new TomlMapper().readTree(manifest));
+        } catch (JacksonException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static Optional<WordRules> rules(JsonNode manifest) {
+        Optional<List<String>> vowels = strings(manifest.path("inventory").path("vowels"));
+        Optional<List<String>> consonants = strings(manifest.path("inventory").path("consonants"));
+        JsonNode fold = manifest.path("fold");
+        Optional<String> alphabet = string(fold.path("alphabet")).map(WordRules::lower);
+        Map<Integer, String> folds = folds(fold.path("map"));
+        String joiners = string(manifest.path("tokens").path("joiners")).orElse("");
+        return vowels.flatMap(
+                v -> consonants.map(c -> new WordRules(new PackInventory(v, c), alphabet, folds, joiners)));
+    }
+
+    private static Map<Integer, String> folds(JsonNode map) {
+        return map.properties().stream()
+                .filter(entry -> !entry.getKey().isEmpty())
+                .collect(Collectors.toMap(
+                        entry -> lower(entry.getKey()).codePointAt(0),
+                        entry -> lower(string(entry.getValue()).orElse("")),
+                        (_, later) -> later));
+    }
+
+    private static Optional<String> string(JsonNode node) {
+        return node.isString() ? Optional.of(node.stringValue()) : Optional.empty();
+    }
+
+    private static Optional<List<String>> strings(JsonNode node) {
+        return node.isArray()
+                ? Optional.of(node.valueStream()
+                        .flatMap(item -> string(item).stream())
+                        .toList())
+                : Optional.empty();
+    }
+
+    /** Whether the loader accepts the entry's row, and the row may be published. */
+    boolean takes(PackEntry.Spelling spelling) {
+        String written = spelling.exampleWritten();
+        String said = String.join("", spelling.exampleSaid());
+        return Stream.of(written, said).noneMatch(text -> Emails.in(text) || text.contains(PackSource.PLACEHOLDER))
+                && written.codePointCount(0, written.length()) <= MAX_WRITTEN
+                && isWord(nfc(written))
+                && isReading(said);
+    }
+
+    private boolean isReading(String said) {
+        // The two slashes count towards the limit.
+        boolean fits = said.codePointCount(0, said.length()) + 2 <= MAX_SAY
+                && said.codePoints().noneMatch(Character::isISOControl);
+        List<String> groups = Stream.of(said.split("\\p{IsWhite_Space}+"))
+                .filter(group -> !group.isEmpty())
+                .toList();
+        return fits && !groups.isEmpty() && groups.stream().allMatch(inventory::splits);
+    }
+
+    private boolean isWord(String text) {
+        int[] letters = text.codePoints().toArray();
+        return letters.length > 0
+                && IntStream.range(0, letters.length).allMatch(at -> belongs(letters, at))
+                && text.codePoints().noneMatch(c -> fold(Character.toString(c)).isEmpty());
+    }
+
+    /** A letter, or after a letter or its marks: a mark, or a joiner before the next letter. */
+    private boolean belongs(int[] letters, int at) {
+        int c = letters[at];
+        boolean afterLetter = at > 0 && (isLetter(letters[at - 1]) || isMark(letters[at - 1]));
+        boolean joins = joiners.indexOf(c) >= 0 && at + 1 < letters.length && isLetter(letters[at + 1]);
+        return isLetter(c) || afterLetter && (isMark(c) || joins);
+    }
+
+    /**
+     * What two rows of one word share. A capitalized word is compared by its spelling, any other by what the pack folds
+     * it to.
+     */
+    String key(PackEntry.Spelling spelling) {
+        String written = spelling.exampleWritten();
+        return written.codePoints().anyMatch(Character::isUpperCase)
+                ? "exact:" + exact(written)
+                : "folded:" + fold(written);
+    }
+
+    private String exact(String written) {
+        return nfc(written)
+                .codePoints()
+                .mapToObj(c -> {
+                    String own = Character.toString(c);
+                    String folded = fold(own);
+                    return Character.isAlphabetic(c) || isMark(c) || folded.isEmpty() ? own : folded;
+                })
+                .collect(Collectors.joining());
+    }
+
+    private String fold(String text) {
+        return lower(text).codePoints().mapToObj(this::folded).collect(Collectors.joining());
+    }
+
+    private String folded(int c) {
+        String own = Character.toString(c);
+        boolean kept = c == '\''
+                || alphabet.map(letters -> letters.indexOf(c) >= 0)
+                        .orElseGet(() -> Character.isAlphabetic(c) || isMark(c));
+        int base = Normalizer.normalize(own, Normalizer.Form.NFD).codePointAt(0);
+        String fallback = kept ? own : base >= 'a' && base <= 'z' ? Character.toString(base) : "";
+        return folds.getOrDefault(c, fallback);
+    }
+
+    // One code point at a time, as the loader does: lowercasing a whole text treats a final sigma differently.
+    private static String lower(String text) {
+        return nfc(text.codePoints()
+                .mapToObj(c -> Character.toString(c).toLowerCase(Locale.ROOT))
+                .collect(Collectors.joining()));
+    }
+
+    private static String nfc(String text) {
+        return Normalizer.normalize(text, Normalizer.Form.NFC);
+    }
+
+    private static boolean isLetter(int c) {
+        return Character.isAlphabetic(c) && !isMark(c);
+    }
+
+    private static boolean isMark(int c) {
+        return IntStream.of(Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK)
+                .anyMatch(type -> Character.getType(c) == type);
+    }
+}

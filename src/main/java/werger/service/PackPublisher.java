@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -22,7 +23,8 @@ import werger.ports.SourceError;
 /**
  * Brings confirmed pack entries into eDeng through one pull request per language. Each run first settles the entries
  * against the file on the default branch, then proposes the pack if it differs from that file. A file that holds
- * anything Werger did not write is not changed, and Werger closes its open pull request for it.
+ * anything Werger did not write is not changed. Beside a hand-written manifest Werger proposes the word file instead,
+ * where a maintainer has created one; otherwise it closes its open pull request.
  */
 public class PackPublisher {
     // The code becomes part of a path and of a branch name.
@@ -64,15 +66,54 @@ public class PackPublisher {
         Optional<ExistingPack> existing =
                 snapshot.content().flatMap(text -> ExistingPack.read(text, language, entriesOf(rows)));
         if (snapshot.content().isPresent() && existing.isEmpty()) {
-            return nothingToPropose(language, new PackPublication.Foreign(snapshot.path()), held);
+            return publishBeside(language, rows, snapshot, held);
         }
-        settle(language, rows, entry -> existing.map(pack -> pack.holds(entry)).orElse(false));
+        Predicate<PackEntry> holds =
+                entry -> existing.map(pack -> pack.holds(entry)).orElse(false);
+        settle(language, () -> PackSettlement.changes(rows, entries.lockRows(language), holds));
         return proposeChanges(language, snapshot, existing, held);
     }
 
-    private void settle(String language, List<PackRow> read, Predicate<PackEntry> holds) {
-        transactions.executeWithoutResult(status ->
-                PackSettlement.changes(read, entries.lockRows(language), holds).forEach(entries::store));
+    private void settle(String language, Supplier<List<PackRow>> changes) {
+        transactions.executeWithoutResult(status -> changes.get().forEach(entries::store));
+    }
+
+    /** The manifest holds hand-written parts, so only the word file beside it may change. */
+    private Result<SourceError, PackPublication> publishBeside(
+            String language, List<PackRow> rows, PackTarget.Snapshot manifest, BooleanSupplier held) {
+        return target.beside(manifest, WordFile.NAME)
+                .<Result<SourceError, PackPublication>>fold(
+                        Result::err, words -> publishWords(language, rows, manifest, words, held));
+    }
+
+    private Result<SourceError, PackPublication> publishWords(
+            String language,
+            List<PackRow> rows,
+            PackTarget.Snapshot manifest,
+            PackTarget.Snapshot words,
+            BooleanSupplier held) {
+        Optional<String> file = words.content();
+        Optional<WordRules> rules = file.flatMap(_ -> manifest.content()).flatMap(WordRules::of);
+        if (rules.isEmpty()) {
+            return nothingToPropose(language, new PackPublication.Foreign(manifest.path()), held);
+        }
+        if (!WordFile.wrote(file.orElseThrow(), entriesOf(rows))) {
+            return nothingToPropose(language, new PackPublication.Foreign(words.path()), held);
+        }
+        PackSettlement.Holding holding = WordFile.holding(file.orElseThrow(), rules.orElseThrow());
+        settle(language, () -> PackSettlement.changes(rows, entries.lockRows(language), holding));
+        return proposeWords(language, words, rules.orElseThrow(), held);
+    }
+
+    private Result<SourceError, PackPublication> proposeWords(
+            String language, PackTarget.Snapshot words, WordRules rules, BooleanSupplier held) {
+        WordList list = WordList.of(entries.packRows(language), rules);
+        if (words.content().equals(Optional.of(list.content()))) {
+            return nothingToPropose(language, new PackPublication.UpToDate(), held);
+        }
+        String description = PackDescription.ofWords(
+                list.rows(), list.leftOut(), contributorsOf(language, list.rows()), borrowedVoice(language, words));
+        return send(language, words, list.content(), description, list.waiting(), held);
     }
 
     private Result<SourceError, PackPublication> proposeChanges(
@@ -128,7 +169,17 @@ public class PackPublisher {
                 .filter(row -> !row.state().landed())
                 .map(row -> row.entry().id())
                 .toList();
-        return target.propose(language, snapshot, content, description, held)
+        return send(language, snapshot, content, description, waiting, held);
+    }
+
+    private Result<SourceError, PackPublication> send(
+            String language,
+            PackTarget.Snapshot file,
+            String content,
+            String description,
+            List<UUID> waiting,
+            BooleanSupplier held) {
+        return target.propose(language, file, content, description, held)
                 .<Result<SourceError, PackPublication>>fold(
                         Result::err, pullRequest -> Result.ok(new PackPublication.Proposed(pullRequest, waiting)));
     }

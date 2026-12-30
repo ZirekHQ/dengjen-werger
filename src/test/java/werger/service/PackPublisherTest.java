@@ -96,6 +96,11 @@ class PackPublisherTest {
         }
 
         @Override
+        public Result<SourceError, Snapshot> beside(Snapshot pack, String name) {
+            return Result.ok(new Snapshot(Optional.empty(), pack.revision(), name));
+        }
+
+        @Override
         public Result<SourceError, URI> propose(
                 String language, Snapshot base, String file, String description, BooleanSupplier held) {
             proposed.add(file);
