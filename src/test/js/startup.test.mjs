@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  DOWN, FRESH, ME, NO_SENTENCES, SUPABASE, UNREAD, expired, load, newer, page, session,
+} from "./page.mjs";
+
+const signedIn = { "/me": ME, "/listening/sentences": NO_SENTENCES };
+
+for (const [name, meta] of [
+  ["both settings", {}],
+  ["the Supabase address", { "supabase-publishable-key": "k" }],
+  ["the publishable key", { "supabase-url": SUPABASE }],
+  ["a non-empty Supabase address", { "supabase-url": "", "supabase-publishable-key": "k" }],
+  ["a non-empty publishable key", { "supabase-url": SUPABASE, "supabase-publishable-key": "" }],
+]) {
+  test(`does not start without ${name}`, async () => {
+    for (const stored of [session(), null]) {
+      const p = await load({ meta }, stored);
+      assert.equal(p.status(), "The page could not start: its sign-in settings are missing. Reload the page.");
+      assert.equal(p.signInShown(), false);
+      assert.equal(p.calls.length, 0);
+    }
+  });
+}
+
+test("renews with the settings the server wrote into the page", async () => {
+  const p = await load({ ...signedIn, supabase: FRESH }, expired());
+  const [url, init] = p.calls[0];
+  assert.ok(url.startsWith(`${SUPABASE}/auth/v1/`));
+  assert.equal(init.headers.apikey, "k");
+  assert.equal(p.sent("/page-config"), 0);
+});
+
+test("shows the signed-in role", async () => {
+  const p = await load({ ...signedIn });
+  assert.deepEqual(p.log, []);
+  assert.equal(p.element("who").textContent, "Signed in as a volunteer.");
+});
+
+test("shows the sign-in form on a first visit and says nothing", async () => {
+  const p = await load({}, null);
+  assert.deepEqual(p.log, ["sign-in"]);
+});
+
+test("says that the account is suspended", async () => {
+  const p = await load({ "/me": [403, {}] });
+  assert.deepEqual(p.log, ["say:This account is suspended."]);
+});
+
+for (const [name, body, message] of [
+  ["gives a reason", { detail: "account deleted" }, "Werger no longer accepts your sign-in: account deleted."],
+  ["gives no reason", "", "Werger no longer accepts your sign-in. Sign in again."],
+]) {
+  test(`signs out when the sign-in check answers 401 and ${name}`, async () => {
+    const p = await load({ "/me": [401, body] });
+    assert.equal(p.status(), message);
+    assert.equal(p.signInShown(), true);
+    assert.equal(p.stored(), null);
+  });
+}
+
+test("shows no sign-in form when another tab replaced the refused session", async () => {
+  const p = page({}, session());
+  p.routes["/me"] = () => {
+    p.store(newer());
+    return [401, { detail: "expired" }];
+  };
+  await p.run();
+  assert.equal(p.status(), "Your sign-in changed in another tab. Reload the page.");
+  assert.equal(p.signInShown(), false);
+  assert.equal(p.stored().refreshToken, "newer");
+});
+
+for (const [name, answer, why] of [
+  ["answers 500 without a reason", [500, {}], "the server answered 500"],
+  ["cannot be reached", "offline", DOWN],
+  ["answers something other than JSON", [200, "<html>"], UNREAD],
+]) {
+  test(`offers sign-in when the sign-in check ${name}`, async () => {
+    const p = await load({ "/me": answer });
+    assert.deepEqual(p.log, [`say:Sign-in check failed: ${why}.`, "sign-in"]);
+  });
+}
+
+test("surfaces a rendering error on load instead of reporting an outage", async () => {
+  await assert.rejects(load({ "/me": ME, "/listening/sentences": [200, "null"] }), { name: "TypeError" });
+});
+
+for (const [name, answer, why] of [
+  ["cannot be reached", "offline", DOWN],
+  ["answers something other than JSON", [200, "<html>"], UNREAD],
+]) {
+  test(`offers a retry when the sentence list ${name}`, async () => {
+    const p = await load({ "/me": ME, "/listening/sentences": answer });
+    assert.equal(p.status(), `Sentences not loaded: ${why}.`);
+    assert.equal(p.element("retry").hidden, false);
+    assert.equal(p.element("sentence").textContent, "The test sentences could not be loaded.");
+    p.routes["/listening/sentences"] = [200, [{ index: 1, text: "av" }]];
+    await p.press("retry");
+    assert.equal(p.element("sentence").textContent, "av");
+    assert.equal(p.status(), "");
+  });
+}
+
+for (const [name, answer, message] of [
+  ["cannot be reached", "offline", `Sign-in failed: ${DOWN}. Sign in again.`],
+  ["answers 500", [500, {}], "Sign-in failed: the server answered 500. Sign in again."],
+  ["answers something other than JSON", [200, "<html>"], `Sign-in failed: ${UNREAD}. Sign in again.`],
+  ["refuses the token", [400, {}], "Sign-in failed: the link did not carry a valid session."],
+  ["answers without a session", [200, {}], "Sign-in failed: the link did not carry a valid session."],
+]) {
+  test(`reports a failed sign-in link when Supabase ${name}`, async () => {
+    const p = await load({ supabase: answer }, null, "#refresh_token=zzz");
+    assert.equal(p.status(), message);
+    assert.equal(p.signInShown(), true);
+  });
+}

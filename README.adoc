@@ -120,6 +120,12 @@ Run the test suite:
 `check` runs the unit tests, the 80% JaCoCo coverage gate and the
 Spotless format check; `./gradlew spotlessApply` fixes formatting.
 
+The page script has its own tests, which need Node.js and no packages:
+
+----
+node --test "src/test/js/*.test.mjs"
+----
+
 == Docs
 
 * *Architecture:* link:ARCHITECTURE.adoc[`ARCHITECTURE.adoc`]
