@@ -72,6 +72,7 @@ class SignInTimeTest {
     void anAmrThatIsNotAListHasNoSignInTime() {
         assertThat(signInTimeWith("otp")).isEmpty();
         assertThat(signInTimeWith(method("otp", SIGNED_IN))).isEmpty();
+        assertThat(signInTimeWith(null)).isEmpty();
     }
 
     @Test
