@@ -89,7 +89,7 @@ public class ListeningController {
      * @param speech the audio
      * @return 200 with the WAV file
      */
-    private static ResponseEntity<Object> audio(Speech speech) {
+    static ResponseEntity<Object> audio(Speech speech) {
         return ResponseEntity.ok().contentType(WAV).body(speech.wav());
     }
 

@@ -242,6 +242,14 @@ public class PackEntryRepo {
                 .findFirst();
     }
 
+    public void setBaseVoice(String language, String key) {
+        jdbc.update("update languages set base_voice = ? where code = ?", key, language);
+    }
+
+    public boolean hasLanguage(String code) {
+        return exists("select exists (select 1 from languages where code = ?)", code);
+    }
+
     /**
      * The rows of {@link #packRows}, locked until the transaction ends. The newest submitted come first: a review or a
      * withdrawal of a change locks the change before the landed entry it stands in for, and the same order here avoids

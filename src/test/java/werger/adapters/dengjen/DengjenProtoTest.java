@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.google.protobuf.CodedInputStream;
 import com.google.protobuf.WireFormat;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class DengjenProtoTest {
@@ -66,6 +69,38 @@ class DengjenProtoTest {
                 .isEqualTo(new DengjenProto.Utterance("kmr", "Silav", 0));
         assertThat(DengjenProto.decodeVoiceLocation(CodedInputStream.newInstance(location)))
                 .isEmpty();
+    }
+
+    @Test
+    void aPhonemeRequestCarriesPhonemesAndNoText() throws IOException {
+        DengjenProto.Utterance utterance = DengjenProto.Utterance.ofPhonemes("hash", "t͡ʃa ʃ");
+        byte[] request = DengjenProto.encode(utterance, DengjenProto::encodeUtterance);
+
+        CodedInputStream in = CodedInputStream.newInstance(request);
+        List<Integer> fields = new ArrayList<>();
+        for (int tag = in.readTag(); tag != 0; tag = in.readTag()) {
+            fields.add(WireFormat.getTagFieldNumber(tag));
+            in.skipField(tag);
+        }
+
+        assertThat(fields).containsExactly(1, 6);
+        assertThat(DengjenProto.decodeUtterance(CodedInputStream.newInstance(request)))
+                .isEqualTo(utterance);
+    }
+
+    @Test
+    void aVoiceAndTheInstalledListSurviveARoundTrip() throws IOException {
+        DengjenProto.Voice voice = new DengjenProto.Voice("hash", 22050, 1, 2, Set.of("a", "t͡ʃ", "𝼆"));
+        List<DengjenProto.Installed> installed = List.of(
+                new DengjenProto.Installed("fa-voice", "piper", "fa_IR"),
+                new DengjenProto.Installed("ar-voice", "piper", "ar_JO"));
+
+        assertThat(DengjenProto.decodeVoice(
+                        CodedInputStream.newInstance(DengjenProto.encode(voice, DengjenProto::encodeVoice))))
+                .isEqualTo(voice);
+        assertThat(DengjenProto.decodeInstalled(
+                        CodedInputStream.newInstance(DengjenProto.encode(installed, DengjenProto::encodeInstalled))))
+                .isEqualTo(installed);
     }
 
     @Test
