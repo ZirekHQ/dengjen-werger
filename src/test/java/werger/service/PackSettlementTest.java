@@ -5,6 +5,7 @@ import static werger.service.PackEntries.spelling;
 import static werger.service.PackEntries.vowel;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -80,6 +81,21 @@ class PackSettlementTest {
         assertThat(of(changes, b).supersededFrom()).contains(PackEntryStatus.LANDED);
         assertThat(of(changes, c).replaces()).contains(b.entry().id());
         assertThat(changes).hasSize(2);
+    }
+
+    @Test
+    void a_very_long_chain_of_changes_is_settled() {
+        List<PackRow> rows = new ArrayList<>();
+        rows.add(superseded(vowelAfter(0), PackEntryStatus.APPROVED, false));
+        for (int minute = 1; minute < 20_000; minute++) {
+            rows.add(replacing(rows.getLast(), superseded(vowelAfter(minute), PackEntryStatus.APPROVED, false)));
+        }
+        PackRow named = rows.getLast();
+        PackRow open = replacing(named, row(vowelAfter(20_000), PackEntryStatus.PENDING_REVIEW, false));
+        rows.add(open);
+
+        assertThat(of(changes(rows, file(named)), open).replaces())
+                .contains(named.entry().id());
     }
 
     @Test

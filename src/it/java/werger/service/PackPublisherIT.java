@@ -682,6 +682,72 @@ class PackPublisherIT {
     }
 
     @Test
+    void settle_against_an_approval_or_an_override_lets_exactly_one_through() throws Exception {
+        for (int round = 0; round < ROUNDS; round++) {
+            PackEntry entry = reopenedVowel("a" + round);
+            PackRow read = row(entry);
+            ReviewState from = read.state();
+            ReviewState to = round % 2 == 0
+                    ? from.decided(PackEntryStatus.APPROVED)
+                    : new ReviewState(PackEntryStatus.ONE_SPEAKER, Optional.of(submitter), from.round(), false);
+
+            var won = race(() -> settle(read), () -> entries.move(entry.id(), from, to));
+
+            assertThat(won.first()).isNotEqualTo(won.second());
+            assertThat(state(entry).landed()).isEqualTo(won.first());
+        }
+    }
+
+    @Test
+    void an_approval_of_an_entry_that_lands_meanwhile_is_a_conflict() {
+        PackEntry entry = reopenedVowel("a");
+        UUID reviewer = fixture.newUser();
+        entries.addSpeaker(language, reviewer);
+
+        assertThat(landingAfterRead(entry)
+                        .review(
+                                account(reviewer, Role.CONTRIBUTOR),
+                                entry.id(),
+                                ReviewVerdict.APPROVED,
+                                Optional.empty()))
+                .isEqualTo(Result.err(new EntryError.Conflict()));
+
+        assertThat(state(entry).status()).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+        assertThat(state(entry).landed()).isTrue();
+    }
+
+    @Test
+    void an_override_of_an_entry_that_lands_meanwhile_is_a_conflict() {
+        PackEntry entry = reopenedVowel("a");
+
+        assertThat(landingAfterRead(entry).override(account(fixture.newUser(), Role.MAINTAINER), entry.id()))
+                .isEqualTo(Result.err(new EntryError.Conflict()));
+
+        assertThat(state(entry).status()).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+        assertThat(state(entry).landed()).isTrue();
+    }
+
+    private PackEntry reopenedVowel(String symbol) {
+        PackEntry entry = approvedVowel(symbol);
+        assertThat(entries.move(entry.id(), state(entry), state(entry).reopened()))
+                .isTrue();
+        return entry;
+    }
+
+    /** A service that decides on a state read just before a run settles {@code entry} as landed. */
+    private PackEntryService landingAfterRead(PackEntry entry) {
+        PackEntryRepo repo = new PackEntryRepo(fixture.jdbc()) {
+            @Override
+            public Optional<ReviewState> reviewState(UUID id) {
+                Optional<ReviewState> read = super.reviewState(id);
+                assertThat(settle(row(entry))).isTrue();
+                return read;
+            }
+        };
+        return new PackEntryService(repo, fixture.transactions(), Clock.systemUTC());
+    }
+
+    @Test
     void settle_against_a_change_of_the_stand_in_keeps_one_entry_in_the_pack() throws Exception {
         User author = author();
         for (int round = 0; round < ROUNDS; round++) {

@@ -1,5 +1,6 @@
 package werger.service;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -42,22 +43,23 @@ public class AccountDeletionService {
     }
 
     public Result<DeletionError, Void> delete(UUID userId) {
-        Result<DeletionError, Void> result =
+        Result<DeletionError, List<String>> purged =
                 Objects.requireNonNull(transactions.execute(status -> purge(status, userId)));
-        return result.fold(error -> result, done -> announced(userId, result));
+        return purged.fold(Result::err, this::announced);
     }
 
-    private Result<DeletionError, Void> announced(UUID userId, Result<DeletionError, Void> result) {
-        entries.languagesOf(userId).forEach(changed);
-        return result;
+    private Result<DeletionError, Void> announced(List<String> languages) {
+        languages.forEach(changed);
+        return Result.ok(null);
     }
 
-    private Result<DeletionError, Void> purge(TransactionStatus status, UUID userId) {
+    /** Purges the person and frees their unfinished work. Returns the languages of their pack entries. */
+    private Result<DeletionError, List<String>> purge(TransactionStatus status, UUID userId) {
         if (!users.purge(userId)) {
             status.setRollbackOnly();
             return Result.err(new DeletionError.UnknownUser());
         }
         workItems.releaseUnfinishedWorkOf(userId);
-        return Result.ok(null);
+        return Result.ok(entries.languagesOf(userId));
     }
 }

@@ -179,6 +179,7 @@ public class PackEntryRepo {
                         update pack_entries
                         set status = ?::pack_entry_status, one_speaker = ?, overridden_by = ?, review_round = ?
                         where id = ? and status = ?::pack_entry_status and one_speaker = ? and review_round = ?
+                          and landed = ?
                         """,
                         sqlName(to.status()),
                         to.oneSpeaker(),
@@ -187,7 +188,8 @@ public class PackEntryRepo {
                         id,
                         sqlName(from.status()),
                         from.oneSpeaker(),
-                        from.round())
+                        from.round(),
+                        from.landed())
                 == 1;
     }
 

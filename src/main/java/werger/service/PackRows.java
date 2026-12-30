@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -35,8 +36,19 @@ final class PackRows {
      * cannot take displaces no other; it may still be in the result, for the caller to leave out.
      */
     static List<PackRow> inPack(List<PackRow> rows) {
-        PackInventory inventory = PackInventory.of(
-                select(rows, _ -> true).stream().map(PackRow::entry).toList());
+        // A change keeps the kind of its entry, so the sounds are settled before the spellings that name them.
+        Map<Boolean, List<PackRow>> bySound =
+                rows.stream().collect(Collectors.partitioningBy(row -> row.entry() instanceof PackEntry.Sound));
+        List<PackRow> sounds = select(bySound.get(true), inventory(bySound.get(true)));
+        List<PackRow> spellings = select(bySound.get(false), inventory(sounds));
+        return Stream.concat(sounds.stream(), spellings.stream()).toList();
+    }
+
+    private static PackInventory inventory(List<PackRow> rows) {
+        return PackInventory.of(rows.stream().map(PackRow::entry).toList());
+    }
+
+    private static List<PackRow> select(List<PackRow> rows, PackInventory inventory) {
         return select(rows, row -> PackFile.keeps(inventory, row.entry()));
     }
 

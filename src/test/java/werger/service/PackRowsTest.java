@@ -33,6 +33,15 @@ class PackRowsTest {
         return row(entry, PackEntryStatus.SUPERSEDED, true, Optional.of(PackEntryStatus.APPROVED));
     }
 
+    private static PackRow replacing(PackEntry old, PackEntry change) {
+        return new PackRow(
+                change,
+                new ReviewState(PackEntryStatus.APPROVED, Optional.empty(), 1, false),
+                Optional.of(old.id()),
+                Optional.of(old.id()),
+                Optional.empty());
+    }
+
     private static PackEntry spellingSubmittedAt(String letters, String sound, String at) {
         return new PackEntry.Spelling(
                 UUID.randomUUID(),
@@ -86,6 +95,21 @@ class PackRowsTest {
                         approved(unusable),
                         row(reopened, PackEntryStatus.PENDING_REVIEW, true, Optional.empty())))
                 .contains(reopened, unusable);
+    }
+
+    @Test
+    void a_spelling_of_a_sound_that_stays_displaces_the_one_it_replaced() {
+        PackEntry a = vowel("a");
+        PackEntry old = spelling("x", "a");
+        PackEntry change = spelling("y", "a");
+
+        assertThat(inPack(
+                        replacedAfterLanding(a),
+                        replacedAfterLanding(old),
+                        replacing(a, vowel("b".repeat(17))),
+                        replacing(old, change)))
+                .contains(a, change)
+                .doesNotContain(old);
     }
 
     @Test

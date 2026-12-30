@@ -6,7 +6,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -128,11 +127,14 @@ final class PackSettlement {
     }
 
     private UUID root(PackRow row) {
-        return row.supersedes()
-                .map(now::get)
-                .filter(Objects::nonNull)
-                .map(this::root)
-                .orElseGet(() -> id(row));
+        return Stream.iterate(
+                        Optional.of(row),
+                        Optional::isPresent,
+                        current -> current.flatMap(PackRow::supersedes).map(now::get))
+                .flatMap(Optional::stream)
+                .reduce(row, (_, older) -> older)
+                .entry()
+                .id();
     }
 
     /** The newest open change stands in for a superseded winner; without one the winner is live again. */
