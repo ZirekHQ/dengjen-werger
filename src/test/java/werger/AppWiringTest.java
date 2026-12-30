@@ -48,7 +48,7 @@ class AppWiringTest {
     }
 
     // Hears the headers of every call, even though this server implements no method.
-    private static ServerStreamTracer.Factory recorder(List<String> sent) {
+    static ServerStreamTracer.Factory recorder(List<String> sent) {
         return new ServerStreamTracer.Factory() {
             @Override
             public ServerStreamTracer newServerStreamTracer(String method, Metadata headers) {

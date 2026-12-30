@@ -34,8 +34,8 @@ boundary yet. Besides the SPA and Crowdin, it calls the `dengjen-tts-grpc`
 speech engine for the listening page's and the volunteer entries' audio (the engine listens on loopback
 only, so it runs in the same host or pod) and GitHub, as the Werger App, to
 propose approved pack entries to eDeng and approved pronunciation fixes to
-dengjen's lexicon. Every engine call carries `DENGJEN_GRPC_AUTH_TOKEN` as a
-bearer token (`EngineAuth`), or no token when the setting is blank.
+dengjen's lexicon. Every engine call carries the value of
+`DENGJEN_GRPC_AUTH_TOKEN` as a bearer token; a blank setting sends no token.
 
 == Backend layering (ports &amp; adapters)
 
@@ -51,9 +51,9 @@ src/main/java/werger/
 │   │                    — implements MachineTranslationSource
 │   ├── github/          GitHubClient, GitHubLexiconTarget, GitHubPackTarget, GitHubAppToken (RestClient)
 │   │                    — implements LexiconTarget and PackTarget
-│   ├── dengjen/         DengjenGrpcSynthesizer, DengjenBaseVoices, DengjenCalls, DengjenProto,
-│   │                    EngineAuth (gRPC to dengjen-tts-grpc) — implement SpeechSynthesizer, VoiceCatalogue
-│   │                    and PhonemeSynthesizer
+│   ├── dengjen/         DengjenGrpcSynthesizer, DengjenBaseVoices, DengjenCalls, DengjenProto (gRPC to
+│   │                    dengjen-tts-grpc) — implement SpeechSynthesizer, VoiceCatalogue and PhonemeSynthesizer;
+│   │                    EngineAuth is the client interceptor that adds the bearer header
 │   ├── supabase/        SupabaseAdmin (RestClient, Auth admin API) — implements SignInRecords
 │   └── db/              Db, DbConfig, *Repo (UserRepo, PronunciationFixRepo, ...) — HikariCP pool over pgjdbc
 ├── service/   DraftCredit           — pure: scores a submission against its machine-translated draft
