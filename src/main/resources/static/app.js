@@ -105,6 +105,10 @@ class NotRenewed extends Error {}
 const isStillSaved = (refreshToken) => saved()?.refreshToken === refreshToken;
 
 function forgetIfRefused(error, refreshToken) {
+  // The status only: a parse error or an answer body can quote a token.
+  if (error instanceof AuthError) {
+    console.error(`Session renewal failed with status ${error.status}`);
+  }
   if (!isRefusal(error)) {
     throw new NotRenewed();
   }
@@ -158,18 +162,21 @@ async function api(path, init = {}) {
   return fetch(path, { ...init, headers });
 }
 
-async function problem(response) {
-  const fallback = `the server answered ${response.status}`;
+async function problemBody(response) {
   try {
-    return (await response.json()).detail ?? fallback;
+    return (await response.json()) ?? {};
   } catch {
-    return fallback;
+    return {};
   }
 }
 
+const explain = (body, status) => body.detail ?? `the server answered ${status}`;
+
+const problem = async (response) => explain(await problemBody(response), response.status);
+
 // Turns a request that got no usable answer into a value. Callers catch only the request, never the rendering.
 function unanswered(error) {
-  if (!(error instanceof SignedOut)) {
+  if (!(error instanceof SignedOut || error instanceof NotRenewed)) {
     console.error(error);
   }
   return { error };
@@ -177,7 +184,7 @@ function unanswered(error) {
 
 function reason(error) {
   if (error instanceof NotRenewed) {
-    return "your session could not be renewed, because the server could not be reached. Try again";
+    return "your session could not be renewed, because the server could not be reached";
   }
   if (error instanceof AuthError) {
     return `the server answered ${error.status}`;
@@ -186,7 +193,7 @@ function reason(error) {
 }
 
 // A signed-out volunteer has already been told why.
-function sayFailure(what, error, advice = "") {
+function sayFailure(what, error, advice = error instanceof NotRenewed ? " Try again." : "") {
   if (!(error instanceof SignedOut)) {
     say(`${what}: ${reason(error)}.${advice}`);
   }
@@ -237,6 +244,7 @@ async function showSignedIn() {
     }
   } else if (answer.error instanceof NotRenewed) {
     say("Your session could not be renewed: the server could not be reached. Reload the page to try again.");
+    $("sign-out").hidden = false;
   } else {
     sayFailure("Sign-in check failed", answer.error);
     showSignIn();
@@ -314,7 +322,10 @@ async function loadSentences() {
   sayProblem("Sentences not loaded", answer);
 }
 
-$("retry").addEventListener("click", loadSentences);
+$("retry").addEventListener("click", () => {
+  say("");
+  return loadSentences();
+});
 
 function showSentence() {
   $("words").hidden = true;
@@ -365,6 +376,7 @@ $("wrong").addEventListener("click", () => {
 });
 
 async function preview(text) {
+  say("");
   await play("/listening/preview", { method: "POST", body: JSON.stringify({ text }) });
 }
 
@@ -408,7 +420,11 @@ async function post(path, body, accepted) {
   if (response.status === accepted) {
     return { done: true };
   }
-  const why = await problem(response);
+  const refusal = await problemBody(response);
+  if (refusal.error === "already-decided") {
+    return { decided: true };
+  }
+  const why = explain(refusal, response.status);
   return response.status < 500 ? { rejected: why } : { unclear: why };
 }
 
@@ -487,17 +503,48 @@ $("next").addEventListener("click", () => {
   return nextSuggestion(() => asked !== mine);
 });
 
-async function decide(verdict) {
-  const review = { verdict, comment: $("comment").value || null };
-  const answer = await post(`/pronunciation-fixes/${fix.id}/review`, review, 204).catch(unanswered);
-  if (answer.done || answer.rejected) {
-    $("fix").hidden = true;
-    say(answer.done ? "Thank you, your review is saved." : `Not saved: ${answer.rejected}.`);
-    $("next").focus();
-  } else if (answer.unclear) {
-    say(`It is not clear if your review was saved: ${answer.unclear}. You can try again.`);
+// The functions below take an empty word while the reviewed suggestion is still open. Otherwise they name it and
+// give no retry advice, because the buttons now act on another suggestion.
+const yourReview = (word) => (word ? `your review of ${word}` : "your review");
+
+function sayDecision({ done, decided, rejected }, word) {
+  if (done) {
+    say(`Thank you, ${yourReview(word)} is saved.`);
+  } else if (decided) {
+    const subject = word ? `The suggestion for ${word}` : "This suggestion";
+    say(`${subject} is already decided. If you tried before, your review may be the one that was saved.`);
   } else {
-    sayUnsaved(answer.error, "Not saved", "It is not clear if your review was saved", " You can try again.");
+    say(word ? `Your review of ${word} was not saved: ${rejected}.` : `Not saved: ${rejected}.`);
+  }
+}
+
+function sayNoDecision({ unclear, error }, word) {
+  const unsure = `It is not clear if ${yourReview(word)} was saved`;
+  const retry = word ? "" : " You can try again.";
+  if (unclear) {
+    say(`${unsure}: ${unclear}.${retry}`);
+  } else if (error instanceof NotRenewed) {
+    const notSaved = word ? `Your review of ${word} was not saved` : "Not saved";
+    sayFailure(notSaved, error, word ? "" : undefined);
+  } else {
+    sayFailure(unsure, error, retry);
+  }
+}
+
+async function decide(verdict) {
+  const asked = fix;
+  const review = { verdict, comment: $("comment").value || null };
+  const answer = await post(`/pronunciation-fixes/${asked.id}/review`, review, 204).catch(unanswered);
+  const open = fix.id === asked.id && !$("fix").hidden;
+  const word = open ? "" : asked.written;
+  if (!(answer.done || answer.decided || answer.rejected)) {
+    sayNoDecision(answer, word);
+    return;
+  }
+  sayDecision(answer, word);
+  if (open) {
+    $("fix").hidden = true;
+    $("next").focus();
   }
 }
 
