@@ -340,11 +340,14 @@ async function fetchAudio(path, init) {
   return { audio: await response.blob() };
 }
 
+let playRequests = 0;
+
 // Plays audio the API returns, or says why there is none.
 // isStale says whether the page moved on while the audio loaded, so old audio is never played over a new sentence.
 async function play(path, init, isStale = () => false) {
+  const request = ++playRequests;
   const answer = await fetchAudio(path, init).catch(unanswered);
-  if (isStale()) {
+  if (request !== playRequests || isStale()) {
     return false;
   }
   if (!answer.audio) {
@@ -388,15 +391,21 @@ async function loadSentences() {
     sentences = answer.loaded;
     current = 0;
     showSentence();
-    return;
+    return true;
   }
   showNoSentences();
   sayProblem("Sentences not loaded", answer);
+  return false;
 }
 
-$("retry").addEventListener("click", () => {
+// The retry button is hidden after a success, so the focus and a message go to the sentence.
+$("retry").addEventListener("click", async () => {
   say("");
-  return loadSentences();
+  if (await loadSentences()) {
+    $("sentence").setAttribute("tabindex", "-1");
+    $("sentence").focus();
+    say("Sentences loaded.");
+  }
 });
 
 function showSentence() {
@@ -502,7 +511,7 @@ async function post(path, body, accepted) {
     return { decided: true };
   }
   const why = explain(refusal, response.status);
-  return response.status < 500 ? { rejected: why } : { unclear: why };
+  return response.status < 500 ? { rejected: why, status: response.status } : { unclear: why };
 }
 
 const typedSuggestion = () => ({
@@ -516,9 +525,12 @@ async function sendSuggestion(form) {
   const suggestion = typedSuggestion();
   const answer = await post("/pronunciation-fixes", suggestion, 201).catch(unanswered);
   if (answer.done) {
-    form.reset();
     say("Thank you. Another speaker will review your suggestion.");
-    $("written").focus();
+    // Text typed while the request ran must stay.
+    if (JSON.stringify(typedSuggestion()) === JSON.stringify(suggestion)) {
+      form.reset();
+      $("written").focus();
+    }
   } else if (answer.rejected) {
     say(`Not sent: ${answer.rejected}.`);
   } else if (answer.unclear) {
@@ -528,9 +540,25 @@ async function sendSuggestion(form) {
   }
 }
 
-$("suggest-form").addEventListener("submit", (event) => {
+let sending = false;
+
+// aria-disabled rather than disabled, which would drop the focus.
+function setSending(busy) {
+  sending = busy;
+  $("send").setAttribute("aria-disabled", String(busy));
+}
+
+$("suggest-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  return sendSuggestion(event.target);
+  if (sending) {
+    return;
+  }
+  setSending(true);
+  try {
+    await sendSuggestion(event.target);
+  } finally {
+    setSending(false);
+  }
 });
 
 let ruleButtons = [];
@@ -567,7 +595,12 @@ async function confirmRule(id, text, item, button) {
     dropRule(item, button);
   } else if (ruleButtons.includes(button)) {
     // An unlisted rule is already confirmed, so a late failure must not replace that message.
-    sayUnconfirmed(answer);
+    if (answer.status === 404) {
+      say(`${text} is no longer on the list.`);
+      dropRule(item, button);
+    } else {
+      sayUnconfirmed(answer);
+    }
   }
 }
 
@@ -649,6 +682,8 @@ function showSuggestion(suggestion) {
 
 // isStale says whether a newer request replaced this one, so a late answer never changes the page.
 async function nextSuggestion(isStale) {
+  // Audio still loading belongs to the suggestion that goes away.
+  playRequests += 1;
   $("fix").hidden = true;
   const answer = await fetchSuggestion().catch(unanswered);
   if (isStale()) {
@@ -699,6 +734,7 @@ function sayNoDecision({ unclear, error }, word) {
 }
 
 async function decide(verdict) {
+  playRequests += 1;
   const asked = fix;
   const review = { verdict, comment: $("comment").value || null };
   const answer = await post(`/pronunciation-fixes/${asked.id}/review`, review, 204).catch(unanswered);
@@ -761,7 +797,8 @@ async function deleteAccount() {
   // A sign-in to a deleted account is refused (401) while its Supabase record exists. Once that record
   // is gone, the sign-in creates a new account, so the advice deletes whatever the sign-in finds.
   const check = gone
-    ? " To make sure, sign in to the account you tried to delete and delete it again."
+    ? " To make sure, sign in to the account you tried to delete. If Werger says it belongs to a deleted account,"
+      + " it is deleted. If you can sign in, delete it again."
     : " Reload the page to check.";
   if (answer.done) {
     // Another tab may have signed in another account while the request ran.

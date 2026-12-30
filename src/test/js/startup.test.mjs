@@ -98,9 +98,16 @@ for (const [name, answer, why] of [
     p.routes["/listening/sentences"] = [200, [{ index: 1, text: "av" }]];
     await p.press("retry");
     assert.equal(p.element("sentence").textContent, "av");
-    assert.equal(p.status(), "");
+    assert.equal(p.status(), "Sentences loaded.");
+    assert.equal(p.focused(), p.element("sentence"));
   });
 }
+
+test("says nothing and keeps the focus when the sentences load the first time", async () => {
+  const p = await load({ "/me": ME, "/listening/sentences": [200, [{ index: 1, text: "av" }]] });
+  assert.equal(p.status(), "");
+  assert.equal(p.focused(), undefined);
+});
 
 for (const [name, answer, message] of [
   ["cannot be reached", "offline", `Sign-in failed: ${DOWN}. Sign in again.`],

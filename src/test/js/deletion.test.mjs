@@ -4,7 +4,8 @@ import { DOWN, OTHER_ACCOUNT, held, newer, ready, theirs, tick } from "./page.mj
 
 const UNSURE = "It is not clear if your account was deleted:";
 const RELOAD = "Reload the page to check.";
-const SIGN_IN_AGAIN = "To make sure, sign in to the account you tried to delete and delete it again.";
+const SIGN_IN_AGAIN = "To make sure, sign in to the account you tried to delete. "
+  + "If Werger says it belongs to a deleted account, it is deleted. If you can sign in, delete it again.";
 
 const deletions = (p) => p.calls.filter(([url, init]) => url === "/me" && init?.method === "DELETE").length;
 

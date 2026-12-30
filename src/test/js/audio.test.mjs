@@ -1,6 +1,48 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DOWN, reviewing, tick } from "./page.mjs";
+import { DOWN, NEXT, REVIEW, held, reviewing, suggestion, tick } from "./page.mjs";
+
+const PREVIEW = "/listening/preview";
+const SECOND = suggestion("2", "nan", "nan");
+
+for (const [move, act, message] of [
+  ["the next suggestion", (p) => {
+    p.routes[NEXT] = SECOND;
+    return p.press("next");
+  }, "Suggestion for nan."],
+  ["a review", (p) => {
+    p.routes[REVIEW] = [204, ""];
+    return p.press("approve");
+  }, "Thank you, your review is saved."],
+]) {
+  for (const [name, answer] of [["audio", [200, ""]], ["a failure", [500, {}]]]) {
+    test(`drops ${name} that arrives after ${move}`, async () => {
+      const p = await reviewing();
+      const slow = held();
+      p.routes[PREVIEW] = slow.route;
+      const playing = p.press("hear-fix");
+      await tick();
+      await act(p);
+      slow.release(answer);
+      await playing;
+      assert.equal(p.element("player").src, undefined);
+      assert.equal(p.status(), message);
+    });
+  }
+}
+
+test("drops a failure that arrives after a newer play request", async () => {
+  const p = await reviewing();
+  const slow = held();
+  p.routes[PREVIEW] = slow.route;
+  const older = p.press("hear-fix");
+  await tick();
+  p.routes[PREVIEW] = [200, ""];
+  await p.press("hear-fix");
+  slow.release([500, {}]);
+  await older;
+  assert.equal(p.status(), "");
+});
 
 for (const [button, path] of [
   ["play", "/listening/sentences/1/audio"],
