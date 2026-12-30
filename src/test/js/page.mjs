@@ -30,7 +30,7 @@ export const FRESH = [200, { access_token: "a2", refresh_token: "r2", expires_in
 export const suggestion = (id, written, say) => [200, { id, written, say, sayKind: "respelling", note: null }];
 export const FIRST = suggestion("1", "av", "aw");
 
-const HIDDEN_AT_START = [
+export const HIDDEN_AT_START = [
   "sign-in", "fix", "listen", "retry", "words", "suggest", "review", "account", "delete-confirm", "who", "sign-out",
   "hand-rules", "hand-rules-empty",
 ];

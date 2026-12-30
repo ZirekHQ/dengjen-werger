@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  DOWN, FRESH, ME, NO_SENTENCES, SUPABASE, UNREAD, expired, held, load, newer, page, session, tick,
+  DOWN, FRESH, HIDDEN_AT_START, ME, NO_SENTENCES, SUPABASE, UNREAD, expired, held, load, newer, page, session, tick,
 } from "./page.mjs";
 
 const signedIn = { "/me": ME, "/listening/sentences": NO_SENTENCES };
+
+test("the stub page hides at start what the served page hides", () => {
+  const markup = readFileSync(new URL("../../main/resources/page/index.html", import.meta.url), "utf8");
+  const tags = markup.match(/<[a-z][^>]*\shidden(?=[\s>=])[^>]*>/g);
+  const hidden = tags.map((tag) => /\sid="([^"]+)"/.exec(tag)?.[1]);
+  assert.deepEqual([...HIDDEN_AT_START].sort(), hidden.sort());
+});
 
 for (const [name, meta] of [
   ["both settings", {}],
