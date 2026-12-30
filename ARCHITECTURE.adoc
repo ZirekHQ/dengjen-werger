@@ -136,8 +136,10 @@ it's enforced by convention and PR review only.
  nothing. When eDeng cannot be read, the lock stays taken or
  the database fails during the check, nothing changes and
  the call answers 503 `pack-unchecked`. An entry still waiting for its first
- verdict is not checked, because no pull request has held it, and neither is one
- already withdrawn or recorded as landed, because the answer cannot change. One
+ verdict is not checked, because no pull request has held it. Neither is one
+ already withdrawn or recorded as landed: the stored record alone refuses it. So
+ when eDeng no longer holds a landed entry, a withdrawal answers 409 until a
+ publishing run, at the latest the hourly sweep, settles the language. One
  withdrawal check runs at a time on a server (`OneAtATimeLandingCheck`). The
  others wait without a database connection and answer 503 after ten seconds, so
  withdrawals cannot use up the pool. The check and the

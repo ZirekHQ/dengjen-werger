@@ -139,8 +139,9 @@ public class PackEntryService {
     /**
      * Takes entry {@code id} back. Only its submitter or a maintainer may, and never once it has landed. When the entry
      * stands in for a landed one, that one gets its earlier status back; if another entry holds its key by then, nothing
-     * changes and the answer is {@link EntryError.KeyTaken}. An entry that a pull request can have held is first checked
-     * for a merge; when that fails, nothing changes and the answer is {@link EntryError.PackUnchecked}.
+     * changes and the answer is {@link EntryError.KeyTaken}. An entry that a pull request can have held, and that is
+     * neither withdrawn nor recorded as landed, is first checked for a merge; when that fails, nothing changes and the
+     * answer is {@link EntryError.PackUnchecked}.
      */
     public Result<EntryError, Void> withdraw(User by, UUID id) {
         return switch (owned(by, id)) {
@@ -158,8 +159,9 @@ public class PackEntryService {
     }
 
     /**
-     * True when a pull request can have held the entry, and the answer can still change: it is neither withdrawn nor
-     * recorded as landed. No pull request has held an entry that waits for its first verdict.
+     * True when a pull request can have held the entry, and it is neither withdrawn nor recorded as landed. No pull
+     * request has held an entry that waits for its first verdict. A landed entry that eDeng has dropped is therefore
+     * refused until a publishing run settles its language.
      */
     private boolean needsCheck(EntryView view) {
         return view.status() != PackEntryStatus.SUPERSEDED

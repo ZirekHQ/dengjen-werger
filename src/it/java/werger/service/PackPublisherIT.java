@@ -539,6 +539,24 @@ class PackPublisherIT {
     }
 
     @Test
+    void a_landed_entry_that_edeng_dropped_is_refused_until_a_publishing_run() {
+        User author = author();
+        PackEntry a = confirmed(vowel("a"));
+        publish();
+        Optional<String> withoutIt = target.content;
+        target.merge();
+        assertThat(publisher.recordLanded(language)).isTrue();
+        target.content = withoutIt;
+        PackEntryService checking = checkingWith(publisher::recordLanded);
+
+        assertThat(checking.withdraw(author, a.id())).isEqualTo(Result.err(new EntryError.Conflict()));
+        publish();
+
+        assertThat(checking.withdraw(author, a.id())).isInstanceOf(Result.Ok.class);
+        assertThat(entries.languagesWithEntries()).contains(language);
+    }
+
+    @Test
     void a_merge_between_the_check_and_the_withdrawal_is_taken_out_by_the_next_run() {
         User author = author();
         PackEntry a = confirmed(vowel("a"));
@@ -581,7 +599,7 @@ class PackPublisherIT {
         }
     }
 
-    /** The service as production runs it, with everything on {@code pool}. */
+    /** The service with production's landing check and everything on {@code pool}; it announces no change. */
     private PackEntryService serviceOver(HikariDataSource pool) {
         var jdbc = new JdbcTemplate(pool);
         var transactions = new TransactionTemplate(new DataSourceTransactionManager(pool));
