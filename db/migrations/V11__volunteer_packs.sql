@@ -21,6 +21,11 @@ BEGIN ATOMIC
   SELECT EXISTS (SELECT 1 FROM unnest(items) AS item WHERE is_blank(item));
 END;
 
+CREATE FUNCTION is_superseded(status pack_entry_status) RETURNS BOOLEAN LANGUAGE sql IMMUTABLE STRICT
+BEGIN ATOMIC
+  SELECT status = 'superseded';
+END;
+
 -- `key` is the symbol of a sound and the letters of a spelling.
 CREATE TABLE pack_entries (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -57,9 +62,9 @@ CREATE TABLE pack_entries (
   CONSTRAINT pack_entries_landed_status CHECK (status <> 'landed' OR landed),
   CONSTRAINT pack_entries_superseded_from CHECK (
     CASE
-      WHEN status <> 'superseded' THEN superseded_from IS NULL
+      WHEN NOT is_superseded(status) THEN superseded_from IS NULL
       -- An entry in the pack must be restorable.
-      ELSE superseded_from IS DISTINCT FROM 'superseded' AND (superseded_from IS NOT NULL OR NOT landed)
+      ELSE superseded_from IS DISTINCT FROM status AND (superseded_from IS NOT NULL OR NOT landed)
     END),
   -- A NULL element would be stored, then fail when the row is read into an immutable list.
   CONSTRAINT pack_entries_no_null_sound CHECK (array_position(sounds, NULL) IS NULL),
@@ -75,7 +80,7 @@ CREATE TABLE pack_entries (
 );
 
 CREATE UNIQUE INDEX pack_entries_live_key ON pack_entries (language_code, kind, key)
-  WHERE status NOT IN ('rejected', 'superseded');
+  WHERE status <> 'rejected' AND NOT is_superseded(status);
 
 CREATE TABLE pack_entry_reviews (
   entry_id UUID NOT NULL REFERENCES pack_entries(id),

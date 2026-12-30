@@ -103,14 +103,21 @@ public class PackPublishing implements Consumer<String>, AutoCloseable {
 
     private void follow(String language, Result<SourceError, PackPublication> result) {
         switch (result) {
-            case Result.Err<SourceError, PackPublication>(SourceError.Transient _) -> retry(language);
+            case Result.Err<SourceError, PackPublication>(SourceError error) when mayPass(error) -> retry(language);
             // The other server may have read the entries before the one that asked for this run.
-            case Result.Ok<SourceError, PackPublication>(PackPublication.Busy _) -> accept(language);
+            case Result.Ok<SourceError, PackPublication>(PackPublication.Busy()) -> accept(language);
             default -> {
                 failures.remove(language);
                 retrying.remove(language);
             }
         }
+    }
+
+    private static boolean mayPass(SourceError error) {
+        return switch (error) {
+            case SourceError.Transient _ -> true;
+            case SourceError.Rejected _ -> false;
+        };
     }
 
     /** One retry waits for a language at a time, however many of its runs fail. */
@@ -138,7 +145,7 @@ public class PackPublishing implements Consumer<String>, AutoCloseable {
                 LOG.warn("Publishing the pack of {} failed: {}", language, error);
             case Result.Ok<SourceError, PackPublication>(PackPublication.Foreign(String file)) ->
                 LOG.warn("Pack of {} not published: {} holds what Werger did not write", language, file);
-            case Result.Ok<SourceError, PackPublication>(PackPublication.NoSpelling _) ->
+            case Result.Ok<SourceError, PackPublication>(PackPublication.NoSpelling()) ->
                 LOG.warn(
                         "Pack of {} not proposed: it has no spelling. Any rejected entry on main stays on main until a"
                                 + " spelling is accepted",
