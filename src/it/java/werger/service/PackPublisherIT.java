@@ -1,9 +1,12 @@
 package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.zaxxer.hikari.HikariDataSource;
 import java.net.URI;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -11,6 +14,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.BrokenBarrierException;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -19,10 +24,17 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import werger.adapters.db.AdvisoryPackLock;
+import werger.adapters.db.Db;
+import werger.adapters.db.DbConfig;
 import werger.adapters.db.ItFixture;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Contributor;
@@ -46,15 +58,19 @@ class PackPublisherIT {
 
     private static final class StubTarget implements PackTarget {
         Optional<String> content = Optional.empty();
-        final List<String> proposed = new ArrayList<>();
+        final List<String> proposed = new CopyOnWriteArrayList<>();
+        Runnable onCurrent = () -> {};
+        Runnable onPropose = () -> {};
 
         @Override
         public Result<SourceError, Snapshot> current(String language) {
+            onCurrent.run();
             return Result.ok(new Snapshot(content, "main-sha", "drafts/" + language + "/language.toml"));
         }
 
         @Override
         public Result<SourceError, URI> propose(String language, Snapshot base, String file, String description) {
+            onPropose.run();
             proposed.add(file);
             return Result.ok(PULL);
         }
@@ -81,7 +97,7 @@ class PackPublisherIT {
     void open() {
         fixture = ItFixture.open("packpublisher");
         entries = new PackEntryRepo(fixture.jdbc());
-        publisher = new PackPublisher(entries, target, fixture.transactions());
+        publisher = publisher(target, Duration.ofSeconds(10));
         service = new PackEntryService(entries, fixture.transactions(), Clock.systemUTC());
         submitter = fixture.newUser();
         language = newCode();
@@ -93,6 +109,10 @@ class PackPublisherIT {
         if (fixture != null) {
             fixture.close();
         }
+    }
+
+    private PackPublisher publisher(StubTarget to, Duration wait) {
+        return new PackPublisher(entries, to, fixture.transactions(), new AdvisoryPackLock(fixture.pool(), wait));
     }
 
     private String newCode() {
@@ -296,12 +316,134 @@ class PackPublisherIT {
     }
 
     @Test
-    void the_languages_with_a_confirmed_entry_still_to_land_are_listed() {
-        assertThat(entries.languagesWaiting()).doesNotContain(language);
+    void every_language_with_an_entry_is_listed_for_the_start() {
+        String empty = newCode();
 
+        assertThat(entries.languagesWithEntries()).contains(language).doesNotContain(empty);
+    }
+
+    /** Runs {@code work} while another run of this language holds its lock inside the target. */
+    private void whileARunHoldsTheLock(Runnable work) throws Exception {
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        StubTarget held = new StubTarget();
+        held.onCurrent = () -> {
+            inside.countDown();
+            await(release);
+        };
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var run = executor.submit(
+                    () -> publisher(held, Duration.ofSeconds(10)).publish(language));
+            try {
+                await(inside);
+                work.run();
+            } finally {
+                release.countDown();
+            }
+            assertThat(run.get(10, TimeUnit.SECONDS)).isInstanceOf(Result.Ok.class);
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
+    void a_second_server_does_not_touch_a_language_that_is_being_published() throws Exception {
         approvedVowel("a");
 
-        assertThat(entries.languagesWaiting()).contains(language);
+        whileARunHoldsTheLock(() -> {
+            assertThat(publisher(target, Duration.ofMillis(200)).publish(language))
+                    .isEqualTo(Result.ok(new PackPublication.Busy()));
+            assertThat(target.proposed).isEmpty();
+        });
+    }
+
+    @Test
+    void a_second_server_waits_for_the_first_and_then_publishes() throws Exception {
+        approvedVowel("a");
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            AtomicReference<Future<Result<SourceError, PackPublication>>> second = new AtomicReference<>();
+
+            whileARunHoldsTheLock(() -> {
+                second.set(executor.submit(this::publish));
+                assertThatThrownBy(() -> second.get().get(500, TimeUnit.MILLISECONDS))
+                        .isInstanceOf(TimeoutException.class);
+            });
+
+            assertThat(second.get().get(10, TimeUnit.SECONDS))
+                    .matches(result -> result.fold(error -> false, PackPublication.Proposed.class::isInstance));
+        }
+    }
+
+    @Test
+    void another_language_is_published_while_one_is_held() throws Exception {
+        String other = newCode();
+
+        whileARunHoldsTheLock(
+                () -> assertThat(publisher(target, Duration.ofMillis(200)).publish(other))
+                        .isEqualTo(Result.ok(new PackPublication.NoSpelling())));
+    }
+
+    @Test
+    void a_run_that_fails_releases_the_lock() {
+        approvedVowel("a");
+        target.onCurrent = () -> {
+            throw new IllegalStateException("broken");
+        };
+        assertThatThrownBy(this::publish).isInstanceOf(IllegalStateException.class);
+
+        assertThat(publisher(new StubTarget(), Duration.ofMillis(200)).publish(language))
+                .isNotEqualTo(Result.ok(new PackPublication.Busy()));
+    }
+
+    @Test
+    void what_a_run_settles_is_committed_while_it_still_holds_the_lock() {
+        PackEntry a = approvedVowel("a");
+        publish();
+        target.merge();
+        approvedVowel("e");
+        List<Boolean> seen = new ArrayList<>();
+        target.onPropose = () -> {
+            seen.add(onAnotherThread(() -> state(a).landed()));
+            throw new IllegalStateException("broken");
+        };
+
+        assertThatThrownBy(this::publish).isInstanceOf(IllegalStateException.class);
+
+        assertThat(seen).containsExactly(true);
+        assertThat(state(a).landed()).isTrue();
+    }
+
+    private static <T> T onAnotherThread(Supplier<T> work) {
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            return executor.submit(work::get).get(10, TimeUnit.SECONDS);
+        } catch (InterruptedException | ExecutionException | TimeoutException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
+    void a_run_needs_no_more_than_two_connections() {
+        approvedVowel("a");
+        try (HikariDataSource small =
+                Db.lazyPooled(DbConfig.fromEnv(name -> Optional.ofNullable(System.getenv(name))))) {
+            small.setMaximumPoolSize(2);
+            small.setConnectionTimeout(5000);
+            var onSmall = new PackPublisher(
+                    new PackEntryRepo(new JdbcTemplate(small)),
+                    target,
+                    new TransactionTemplate(new DataSourceTransactionManager(small)),
+                    new AdvisoryPackLock(small, Duration.ofSeconds(1)));
+
+            assertThat(onSmall.publish(language)).isInstanceOf(Result.Ok.class);
+            target.merge();
+            assertThat(onSmall.publish(language)).isEqualTo(Result.ok(new PackPublication.UpToDate()));
+        }
     }
 
     @Test

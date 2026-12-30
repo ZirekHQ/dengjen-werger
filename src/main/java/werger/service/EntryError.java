@@ -10,6 +10,9 @@ public sealed interface EntryError {
      */
     record Conflict() implements EntryError {}
 
+    /** The letters or the written example hold an email address, which the public pack must not carry. */
+    record EmailAddress() implements EntryError {}
+
     /**
      * A rejection would give a landed entry its status back, but the entry {@code holder} holds that landed entry's key.
      */

@@ -115,6 +115,21 @@ class PackPublishingTest {
     }
 
     @Test
+    void a_run_that_found_the_lock_taken_is_asked_for_again() {
+        CountDownLatch done = new CountDownLatch(2);
+        AtomicInteger runs = new AtomicInteger();
+        try (PackPublishing publishing = new PackPublishing(language -> {
+            done.countDown();
+            return Result.ok(runs.incrementAndGet() == 1 ? new PackPublication.Busy() : new PackPublication.UpToDate());
+        })) {
+            publishing.accept("zxx");
+            await(done);
+        }
+
+        assertThat(runs).hasValue(2);
+    }
+
+    @Test
     void a_request_after_shutdown_is_dropped_without_an_error() {
         AtomicInteger runs = new AtomicInteger();
         PackPublishing publishing = new PackPublishing(language -> {

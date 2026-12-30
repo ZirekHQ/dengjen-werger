@@ -143,15 +143,21 @@ it's enforced by convention and PR review only.
 * *Volunteer pack entries reach eDeng through one pull request per language*
  (`PackPublisher` against the `PackTarget` port, #169). A verdict, override,
  change or withdrawal asks `PackPublishing` for a run after it has committed.
- Runs share one background thread, so they never overlap or delay a request,
- and a request made during a run leads to a later one. A failure is logged, and
- the next request for the language tries again. On start, every language with a
- confirmed entry that has not landed gets a run. The file is
+ Runs share one background thread, so they never overlap on a server or delay a
+ request, and a request made during a run leads to a later one. Between
+ servers, a Postgres advisory lock per language lets one run publish at a time.
+ The lock belongs to a transaction on a connection of its own, which stays open
+ for the whole run, so it works through the transaction pooler and the run's own
+ writes commit at once. A run waits 30 seconds for the lock and then asks for
+ itself again. A failure is logged, and the next request for the language tries
+ again. On start, every language with an entry gets a run. The file is
  `crates/edeng-<code>/pack/language.toml` when eDeng has it, otherwise
  `drafts/<code>/language.toml`. It holds confirmed entries, and landed ones
  until a confirmed change or a rejection takes them out. An entry eDeng's
  loader would refuse stays out, as does a spelling with a sound the pack lacks,
- and an entry whose rendered text holds an email address. eDeng lowercases the
+ and an entry whose rendered text holds an email address. Saving already refuses
+ an address in the letters or the written example, with 422 `email-address`.
+ eDeng lowercases the
  letters of a rule, so of spellings that differ in case only, the one submitted
  last counts. Nothing is proposed without a spelling, because eDeng refuses a
  pack without a rule. When there is nothing to propose, Werger closes its open
@@ -162,7 +168,8 @@ it's enforced by convention and PR review only.
  lands, and the newest change stands in for it. Werger touches a file only if
  it is byte for byte what Werger renders from its own entries of that language,
  apart from the values of `min_engine`, `inventory_version` and `source`. Any
- other hand edit stops publishing for that language. A hand-edited `source`
+ other hand edit stops publishing for that language, and Werger closes its open
+ pull request, which would overwrite that edit. A hand-edited `source`
  line is merged: the next pull request names its parts and the contributors'
  sources, split at `; `. Without the GitHub App settings nothing is published.
  `POST /packs/render` returns the pack of unsaved entries and stores nothing;

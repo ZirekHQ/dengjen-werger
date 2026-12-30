@@ -98,7 +98,8 @@ class PackPublisherTest {
 
     private final StubEntries entries = new StubEntries();
     private final StubTarget target = new StubTarget();
-    private final PackPublisher publisher = new PackPublisher(entries, target, NoTransactions.template());
+    private final StubLock lock = new StubLock();
+    private final PackPublisher publisher = new PackPublisher(entries, target, NoTransactions.template(), lock);
 
     private PackEntry row(PackEntry entry, PackEntryStatus status, boolean landed) {
         return row(entry, status, landed, 1, Optional.empty());
@@ -156,7 +157,7 @@ class PackPublisherTest {
                     Optional.empty(),
                     Optional.empty()));
         }
-        new PackPublisher(held, written, NoTransactions.template()).publish("zxx");
+        new PackPublisher(held, written, NoTransactions.template(), new StubLock()).publish("zxx");
         return written.proposed.getFirst();
     }
 
@@ -207,7 +208,7 @@ class PackPublisherTest {
         base();
         approved(a);
 
-        new PackPublisher(entries, target, NoTransactions.recording(entries.events)).publish("zxx");
+        new PackPublisher(entries, target, NoTransactions.recording(entries.events), lock).publish("zxx");
 
         assertThat(entries.events).containsExactly("begin", "settle", "commit");
     }
@@ -419,8 +420,34 @@ class PackPublisherTest {
             assertThat(publish()).isEqualTo(new PackPublication.Foreign(CRATE));
         }
         assertThat(target.proposed).isEmpty();
-        assertThat(target.withdrawn).isEmpty();
         assertThat(entries.settled).doesNotContain(a.id()).isEmpty();
+    }
+
+    @Test
+    void a_pack_werger_cannot_replace_closes_wergers_open_pull_request() {
+        target.content = Optional.of("schema = 1\n");
+
+        assertThat(publish()).isEqualTo(new PackPublication.Foreign(DRAFT));
+        assertThat(target.withdrawn).containsExactly("zxx");
+    }
+
+    @Test
+    void a_pull_request_over_a_foreign_pack_that_cannot_be_closed_fails_the_run() {
+        target.content = Optional.of("schema = 1\n");
+        target.failure = Optional.of(new SourceError.Transient("down"));
+
+        assertThat(publisher.publish("zxx")).isEqualTo(Result.err(new SourceError.Transient("down")));
+    }
+
+    @Test
+    void a_run_that_cannot_get_the_lock_touches_nothing() {
+        lock.taken = true;
+        base();
+        approved(vowel("a"));
+
+        assertThat(publish()).isEqualTo(new PackPublication.Busy());
+        assertThat(target.proposed).isEmpty();
+        assertThat(target.withdrawn).isEmpty();
     }
 
     @Test

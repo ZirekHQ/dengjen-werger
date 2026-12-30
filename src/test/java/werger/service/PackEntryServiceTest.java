@@ -330,6 +330,60 @@ class PackEntryServiceTest {
                 .isEqualTo(Result.err(new EntryError.Conflict()));
     }
 
+    private static PackEntry soundWith(String exampleWord) {
+        return new PackEntry.Sound(
+                UUID.randomUUID(),
+                "kmr",
+                UUID.randomUUID(),
+                Instant.EPOCH,
+                Optional.empty(),
+                "a",
+                SoundClass.VOWEL,
+                exampleWord);
+    }
+
+    private static PackEntry spellingWith(String letters, String exampleWritten) {
+        return new PackEntry.Spelling(
+                UUID.randomUUID(),
+                "kmr",
+                UUID.randomUUID(),
+                Instant.EPOCH,
+                Optional.empty(),
+                letters,
+                List.of("a"),
+                exampleWritten,
+                List.of("a"));
+    }
+
+    private static final List<PackEntry> HOLDING_AN_ADDRESS = List.of(
+            spellingWith("me@example.org", "word"),
+            spellingWith("a", "ask me@example.org now"),
+            soundWith("(me@example.org)"));
+
+    @Test
+    void a_new_entry_with_an_email_address_is_refused() {
+        for (PackEntry draft : HOLDING_AN_ADDRESS) {
+            assertThat(service.save(SPEAKER, draft)).isEqualTo(Result.err(new EntryError.EmailAddress()));
+        }
+        assertThat(entries.rows).isEmpty();
+    }
+
+    @Test
+    void a_change_that_adds_an_email_address_is_refused() {
+        PackEntry old = saved(SPEAKER, "a");
+
+        assertThat(service.replace(SPEAKER, old.id(), spellingWith("a", "me@example.org")))
+                .isEqualTo(Result.err(new EntryError.EmailAddress()));
+        assertThat(status(old)).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+        assertThat(entries.rows).hasSize(1);
+    }
+
+    @Test
+    void an_at_sign_that_makes_no_address_is_accepted() {
+        assertThat(service.save(SPEAKER, spellingWith("@", "look @ this@"))).isInstanceOf(Result.Ok.class);
+        assertThat(service.save(SPEAKER, soundWith("@name"))).isInstanceOf(Result.Ok.class);
+    }
+
     private PackEntry replaced(PackEntry old, String letters) {
         return switch (service.replace(SPEAKER, old.id(), spelling("kmr", letters))) {
             case Result.Ok<EntryError, PackEntry>(PackEntry entry) -> entry;

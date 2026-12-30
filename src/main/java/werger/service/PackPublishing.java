@@ -59,7 +59,12 @@ public class PackPublishing implements Consumer<String>, AutoCloseable {
         // Removed before the run reads, so a later request is not taken as covered by it.
         waiting.remove(language);
         try {
-            log(language, publish.apply(language));
+            Result<SourceError, PackPublication> result = publish.apply(language);
+            log(language, result);
+            // The other server may have read the entries before the one that asked for this run.
+            if (result.equals(Result.ok(new PackPublication.Busy()))) {
+                accept(language);
+            }
         } catch (RuntimeException e) {
             // The message can hold a row's values, so only the type is logged.
             LOG.warn(

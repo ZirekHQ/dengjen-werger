@@ -70,7 +70,18 @@ public class PackEntryService {
             return Result.err(new EntryError.TermsMissing());
         }
         PackEntry entry = stamped(draft, by.id());
+        if (holdsAddress(entry)) {
+            return Result.err(new EntryError.EmailAddress());
+        }
         return atomically(() -> store(by, entry));
+    }
+
+    // The pack is public, so it takes no address; publishing checks again.
+    private static boolean holdsAddress(PackEntry entry) {
+        return switch (entry) {
+            case PackEntry.Sound sound -> Emails.in(sound.exampleWord());
+            case PackEntry.Spelling spelling -> Emails.in(spelling.letters()) || Emails.in(spelling.exampleWritten());
+        };
     }
 
     /**
@@ -89,6 +100,9 @@ public class PackEntryService {
             when old.entry().getClass() != draft.getClass() -> Result.err(new EntryError.Conflict());
             case Result.Ok<EntryError, EntryView> _ -> {
                 PackEntry entry = stamped(draft, by.id());
+                if (holdsAddress(entry)) {
+                    yield Result.err(new EntryError.EmailAddress());
+                }
                 yield announced(entry.language(), atomically(() -> swap(id, entry)));
             }
         };

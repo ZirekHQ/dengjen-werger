@@ -117,13 +117,10 @@ public class PackEntryRepo {
         jdbc.update("update pack_entries set supersedes = ? where id = ?", replaced, id);
     }
 
-    /** The languages with a confirmed entry that has not landed. */
-    public List<String> languagesWaiting() {
-        return jdbc.queryForList("""
-                select distinct language_code from pack_entries
-                where not landed and status in ('approved', 'one_speaker')
-                order by language_code
-                """, String.class);
+    /** The languages with an entry, any of which a lost run may have left to propose or to close. */
+    public List<String> languagesWithEntries() {
+        return jdbc.queryForList(
+                "select distinct language_code from pack_entries order by language_code", String.class);
     }
 
     /**

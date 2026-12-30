@@ -20,6 +20,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
 import werger.adapters.HttpTimeouts;
+import werger.adapters.db.AdvisoryPackLock;
 import werger.adapters.db.Db;
 import werger.adapters.db.DbConfig;
 import werger.adapters.db.InviteRepo;
@@ -154,6 +155,7 @@ public class AppWiring {
      *
      * @param entries the entry repository
      * @param transactions transactions over the pool
+     * @param pool the database pool, which gives the publish lock its connection
      * @param clock the wall clock
      * @param appId the GitHub App's id
      * @param installationId the id of its installation on the organization
@@ -164,6 +166,7 @@ public class AppWiring {
     Consumer<String> packPublishing(
             PackEntryRepo entries,
             TransactionTemplate transactions,
+            HikariDataSource pool,
             Clock clock,
             @Value("${werger.github.app-id}") String appId,
             @Value("${werger.github.installation-id}") String installationId,
@@ -175,7 +178,8 @@ public class AppWiring {
         RestClient http = HttpTimeouts.apply(RestClient.builder()).build();
         GitHubAppToken token = new GitHubAppToken(http, appId, Long.parseLong(installationId), privateKey, clock);
         GitHubPackTarget target = new GitHubPackTarget(new GitHubClient(http, token, "ZirekHQ", "eDeng"), "main");
-        return new PackPublishing(new PackPublisher(entries, target, transactions)::publish);
+        AdvisoryPackLock lock = new AdvisoryPackLock(pool, Duration.ofSeconds(30));
+        return new PackPublishing(new PackPublisher(entries, target, transactions, lock)::publish);
     }
 
     /**
@@ -187,7 +191,7 @@ public class AppWiring {
      */
     @Bean
     ApplicationRunner packCatchUp(PackEntryRepo entries, Consumer<String> packPublishing) {
-        return _ -> PackPublishing.catchUp(entries::languagesWaiting, packPublishing);
+        return _ -> PackPublishing.catchUp(entries::languagesWithEntries, packPublishing);
     }
 
     /**

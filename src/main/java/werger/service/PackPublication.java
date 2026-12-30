@@ -26,4 +26,7 @@ public sealed interface PackPublication {
      * @param file its path
      */
     record Foreign(String file) implements PackPublication {}
+
+    /** Another server held the language's lock for the whole wait, so this run did nothing. */
+    record Busy() implements PackPublication {}
 }

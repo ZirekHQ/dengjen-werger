@@ -132,6 +132,15 @@ class PackEntryControllerTest {
     }
 
     @Test
+    void aRefusedEmailAddressIsUnprocessableAndNamed() throws Exception {
+        when(service.save(eq(ACTIVE), any())).thenReturn(Result.err(new EntryError.EmailAddress()));
+
+        mvc.perform(signedIn(post(ENTRIES), SOUND_JSON))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.error").value("email-address"));
+    }
+
+    @Test
     void aSpellingBodyBecomesASpellingOfThePathLanguage() throws Exception {
         ArgumentCaptor<PackEntry> draft = ArgumentCaptor.forClass(PackEntry.class);
         when(service.save(eq(ACTIVE), draft.capture())).thenReturn(Result.ok(SOUND));

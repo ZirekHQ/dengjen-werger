@@ -12,6 +12,7 @@ import werger.domain.Contributor;
 import werger.domain.Credit;
 import werger.domain.PackEntry;
 import werger.domain.PackRow;
+import werger.ports.PackLock;
 import werger.ports.PackTarget;
 import werger.ports.Result;
 import werger.ports.SourceError;
@@ -28,18 +29,28 @@ public class PackPublisher {
     private final PackEntryRepo entries;
     private final PackTarget target;
     private final TransactionTemplate transactions;
+    private final PackLock lock;
 
-    public PackPublisher(PackEntryRepo entries, PackTarget target, TransactionTemplate transactions) {
+    public PackPublisher(PackEntryRepo entries, PackTarget target, TransactionTemplate transactions, PackLock lock) {
         this.entries = entries;
         this.target = target;
         this.transactions = transactions;
+        this.lock = lock;
     }
 
-    /** Compares the pack of {@code language} with the file, settles what has landed, proposes the rest. */
+    /**
+     * Compares the pack of {@code language} with the file, settles what has landed, proposes the rest. One server at a
+     * time does this for a language.
+     */
     public Result<SourceError, PackPublication> publish(String language) {
         if (!LANGUAGE.matcher(language).matches()) {
             return Result.err(new SourceError.Rejected("a language code is three lowercase letters"));
         }
+        return lock.holding(language, () -> publishLocked(language))
+                .orElseGet(() -> Result.ok(new PackPublication.Busy()));
+    }
+
+    private Result<SourceError, PackPublication> publishLocked(String language) {
         return target.current(language)
                 .<Result<SourceError, PackPublication>>fold(Result::err, current -> publishOnto(language, current));
     }
@@ -49,7 +60,7 @@ public class PackPublisher {
         Optional<ExistingPack> existing =
                 snapshot.content().flatMap(text -> ExistingPack.read(text, language, entriesOf(rows)));
         if (snapshot.content().isPresent() && existing.isEmpty()) {
-            return Result.ok(new PackPublication.Foreign(snapshot.path()));
+            return nothingToPropose(language, new PackPublication.Foreign(snapshot.path()));
         }
         existing.ifPresent(pack -> settle(rows, pack));
         return proposeChanges(language, snapshot, existing);
@@ -81,7 +92,7 @@ public class PackPublisher {
         return propose(language, snapshot, existing, rows);
     }
 
-    /** Closes an open pull request, whose content no longer stands for the entries. */
+    /** Closes an open pull request: its content is out of date, or would overwrite what Werger did not write. */
     private Result<SourceError, PackPublication> nothingToPropose(String language, PackPublication outcome) {
         return target.withdraw(language)
                 .<Result<SourceError, PackPublication>>fold(Result::err, _ -> Result.ok(outcome));
