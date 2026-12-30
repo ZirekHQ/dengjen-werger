@@ -72,6 +72,7 @@ class PackPublisherIT {
         final List<String> proposed = new CopyOnWriteArrayList<>();
         Runnable onCurrent = () -> {};
         Runnable onPropose = () -> {};
+        Runnable onBeside = () -> {};
         boolean unreadable;
         final AtomicInteger withdrawals = new AtomicInteger();
 
@@ -86,6 +87,7 @@ class PackPublisherIT {
 
         @Override
         public Result<SourceError, Snapshot> beside(Snapshot pack, String name) {
+            onBeside.run();
             return Result.ok(new Snapshot(words, pack.revision(), "drafts/beside/" + name));
         }
 
@@ -479,6 +481,26 @@ class PackPublisherIT {
                 .isEqualTo(Result.err(new EntryError.Conflict()));
 
         assertLanded(x);
+    }
+
+    @Test
+    void a_review_while_the_word_file_is_read_is_settled_in_the_same_check() {
+        target.content = Optional.of(HAND_WRITTEN);
+        target.words = Optional.of(WordFile.HEADER + "om\t/m/\t\n");
+        User author = author();
+        PackEntry x = confirmed(saved(author, example("x", "ox")));
+        publish();
+        target.merge();
+        UUID reviewer = fixture.newUser();
+        entries.addSpeaker(language, reviewer);
+        target.onBeside = () -> assertThat(service.review(
+                        account(reviewer, Role.CONTRIBUTOR), x.id(), ReviewVerdict.APPROVED, Optional.empty()))
+                .isInstanceOf(Result.Ok.class);
+
+        assertThat(publisher.recordLanded(language)).isTrue();
+
+        assertThat(state(x).landed()).isTrue();
+        assertThat(state(x).status()).isEqualTo(PackEntryStatus.LANDED);
     }
 
     @Test

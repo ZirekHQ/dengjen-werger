@@ -133,7 +133,7 @@ public class PackPublisher {
         Optional<ExistingPack> existing =
                 snapshot.content().flatMap(text -> ExistingPack.read(text, language, entriesOf(rows)));
         if (snapshot.content().isPresent() && existing.isEmpty()) {
-            return settleBeside(language, rows, snapshot);
+            return settleBeside(language, snapshot);
         }
         Predicate<PackEntry> holds =
                 entry -> existing.map(pack -> pack.holds(entry)).orElse(false);
@@ -146,14 +146,15 @@ public class PackPublisher {
     }
 
     /** The manifest holds hand-written parts, so only the word file beside it may change. */
-    private Result<SourceError, Main> settleBeside(String language, List<PackRow> rows, PackTarget.Snapshot manifest) {
+    private Result<SourceError, Main> settleBeside(String language, PackTarget.Snapshot manifest) {
         return target.beside(manifest, WordFile.NAME)
                 .<Result<SourceError, Main>>fold(
-                        Result::err, words -> Result.ok(settleWords(language, rows, manifest, words)));
+                        Result::err, words -> Result.ok(settleWords(language, manifest, words)));
     }
 
-    private Main settleWords(
-            String language, List<PackRow> rows, PackTarget.Snapshot manifest, PackTarget.Snapshot words) {
+    private Main settleWords(String language, PackTarget.Snapshot manifest, PackTarget.Snapshot words) {
+        // Read after GitHub answered: a row reviewed during that call would be stale and left for a later run.
+        List<PackRow> rows = entries.packRows(language);
         Optional<String> file = words.content();
         Optional<WordRules> rules = file.flatMap(_ -> manifest.content()).flatMap(WordRules::of);
         if (rules.isEmpty()) {
