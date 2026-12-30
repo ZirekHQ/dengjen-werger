@@ -1,12 +1,24 @@
 package werger.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.transaction.support.TransactionTemplate;
+import werger.adapters.db.UserRepo;
+import werger.domain.Role;
+import werger.domain.User;
+import werger.domain.UserStatus;
+import werger.ports.Result;
+import werger.service.SignInService;
 
 class SignInTimeTest {
     private static final Instant SIGNED_IN = Instant.parse("2026-11-11T12:00:00Z");
@@ -38,16 +50,46 @@ class SignInTimeTest {
         assertThat(SignInTime.of(token)).contains(SIGNED_IN);
     }
 
+    private static Optional<Instant> signInTimeWith(Object amr) {
+        return SignInTime.of(token().issuedAt(REFRESHED).claim("amr", amr).build());
+    }
+
     @Test
-    void withoutAMethodTimeTheIssueTimeCounts() {
+    void withoutAmrOrWithAnEmptyListTheIssueTimeCounts() {
         assertThat(SignInTime.of(token().issuedAt(REFRESHED).build())).contains(REFRESHED);
-        assertThat(SignInTime.of(
-                        token().issuedAt(REFRESHED).claim("amr", List.of()).build()))
-                .contains(REFRESHED);
-        assertThat(SignInTime.of(token().issuedAt(REFRESHED)
-                        .claim("amr", List.of("otp", Map.of("method", "otp")))
-                        .build()))
-                .contains(REFRESHED);
+        assertThat(signInTimeWith(List.of())).contains(REFRESHED);
+    }
+
+    @Test
+    void anAmrWithAnUnreadableMethodHasNoSignInTime() {
+        assertThat(signInTimeWith(List.of("otp", "totp"))).isEmpty();
+        assertThat(signInTimeWith(List.of(Map.of("method", "otp")))).isEmpty();
+        assertThat(signInTimeWith(List.of(method("totp", REFRESHED), Map.of("method", "otp"))))
+                .isEmpty();
+    }
+
+    @Test
+    void anAmrThatIsNotAListHasNoSignInTime() {
+        assertThat(signInTimeWith("otp")).isEmpty();
+        assertThat(signInTimeWith(method("otp", SIGNED_IN))).isEmpty();
+    }
+
+    @Test
+    void anUnreadableAmrDoesNotRefuseAPersonWhoNeverDeletedAnAccount() {
+        User user = new User(
+                UUID.randomUUID(),
+                "user-1",
+                Role.CONTRIBUTOR,
+                UserStatus.ACTIVE,
+                ZoneId.of("UTC"),
+                Optional.empty(),
+                Optional.empty(),
+                false);
+        UserRepo users = mock(UserRepo.class);
+        when(users.findByAuthProviderRef("user-1")).thenReturn(Optional.of(user));
+        SignInService signIns = new SignInService(users, mock(TransactionTemplate.class));
+
+        assertThat(signIns.signIn("user-1", signInTimeWith(List.of("otp")))).isEqualTo(Result.ok(user));
     }
 
     @Test

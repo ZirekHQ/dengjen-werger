@@ -1,8 +1,8 @@
 package werger.http;
 
 import java.time.Instant;
-import java.util.Collection;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -21,17 +21,24 @@ final class SignInTime {
      * The sign-in time of {@code token}.
      *
      * @param token a verified token
-     * @return the earliest time in {@code amr}, or {@code iat} when {@code amr} has none; empty without {@code iat}
+     * @return the earliest time in {@code amr}, or {@code iat} when {@code amr} is absent or an empty list; empty
+     *     without {@code iat}, or when {@code amr} is not a list or holds a method without a readable time
      */
     static Optional<Instant> of(Jwt token) {
-        return Optional.ofNullable(token.getIssuedAt())
-                .map(issuedAt -> firstMethodTime(token).orElse(issuedAt));
+        Object methods = token.getClaims().getOrDefault(AUTHENTICATION_METHODS, List.of());
+        return Optional.ofNullable(token.getIssuedAt()).flatMap(issuedAt -> signInTime(methods, issuedAt));
     }
 
-    private static Optional<Instant> firstMethodTime(Jwt token) {
-        return token.getClaims().get(AUTHENTICATION_METHODS) instanceof Collection<?> methods
-                ? methods.stream().flatMap(SignInTime::time).min(Comparator.naturalOrder())
-                : Optional.empty();
+    private static Optional<Instant> signInTime(Object methods, Instant issuedAt) {
+        if (!(methods instanceof List<?> list)) {
+            return Optional.empty();
+        }
+        return list.isEmpty() ? Optional.of(issuedAt) : earliest(list);
+    }
+
+    private static Optional<Instant> earliest(List<?> methods) {
+        List<Instant> times = methods.stream().flatMap(SignInTime::time).toList();
+        return times.size() == methods.size() ? times.stream().min(Comparator.naturalOrder()) : Optional.empty();
     }
 
     private static Stream<Instant> time(Object method) {

@@ -143,7 +143,7 @@ class SupabaseAuthTest {
 
         Jwt decoded = SupabaseAuth.decoder(issuer).decode(sign(key, issuer, "authenticated"));
 
-        assertThat(SignInTime.of(decoded)).isEmpty();
+        assertThat(decoded.getIssuedAt()).isNull();
     }
 
     @Test

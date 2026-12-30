@@ -29,8 +29,8 @@ public class UserRepo {
     }
 
     /**
-     * Creates an active contributor with this provider subject, unless one exists. Waits for a concurrent
-     * {@link #purge} of the subject to commit or roll back.
+     * Creates an active contributor with this provider subject, unless one exists. Waits only while another transaction
+     * has an uncommitted change of this subject: an insert of it, or a {@link #purge} that has already cleared it.
      *
      * @param authProviderRef the {@code sub} claim of the sign-in token
      */

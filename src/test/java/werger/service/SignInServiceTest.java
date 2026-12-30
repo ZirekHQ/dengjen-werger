@@ -1,6 +1,7 @@
 package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -31,7 +32,7 @@ class SignInServiceTest {
     private static final Result<SignInError, User> REFUSED = Result.err(new SignInError.SignedInBeforeDeletion());
 
     /** Hand-rolled stub: the SQL itself, the rollback and the races are proven in the integration tests. */
-    private static final class StubUsers extends UserRepo {
+    private static class StubUsers extends UserRepo {
         private final Optional<Instant> deletion;
         private final List<User> stored;
 
@@ -80,9 +81,21 @@ class SignInServiceTest {
 
     @Test
     void aSignInWithinTheClockToleranceIsRefused() {
-        assertThat(afterDeletion("2026-11-11T12:00:00Z")).isEqualTo(REFUSED);
         assertThat(afterDeletion("2026-11-11T12:00:01Z")).isEqualTo(REFUSED);
         assertThat(afterDeletion("2026-11-11T12:00:01.300Z")).isEqualTo(REFUSED);
+        assertThat(afterDeletion("2026-11-11T12:00:01.301Z")).isEqualTo(Result.ok(USER));
+    }
+
+    @Test
+    void anAccountThatIsMissingWithoutADeletionIsADefect() {
+        StubUsers users = new StubUsers(Optional.empty(), List.of()) {
+            @Override
+            public void provision(String subject) {}
+        };
+        SignInService service = new SignInService(users, NoTransactions.template());
+
+        assertThatThrownBy(() -> service.signIn(SUBJECT, Optional.of(DELETED)))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test

@@ -52,14 +52,17 @@ public class SignInService {
 
     // The deletion is read last: the insert may have waited for it to commit, and an earlier read would miss it.
     private Result<SignInError, User> admit(Optional<User> found, String subject, Optional<Instant> signedInAt) {
-        return found.filter(_ -> !predatesDeletion(subject, signedInAt))
+        Optional<Instant> deletion = users.findDeletion(subject);
+        if (found.isEmpty() && deletion.isEmpty()) {
+            throw new IllegalStateException("No account after provisioning, and no deletion is recorded");
+        }
+        return found.filter(_ -> !predates(deletion, signedInAt))
                 .<Result<SignInError, User>>map(Result::ok)
                 .orElseGet(() -> Result.err(new SignInError.SignedInBeforeDeletion()));
     }
 
-    private boolean predatesDeletion(String subject, Optional<Instant> signedInAt) {
-        return users.findDeletion(subject)
-                .map(deletedAt -> deletedAt.plus(CLOCK_TOLERANCE))
+    private static boolean predates(Optional<Instant> deletion, Optional<Instant> signedInAt) {
+        return deletion.map(deletedAt -> deletedAt.plus(CLOCK_TOLERANCE))
                 .filter(limit -> signedInAt.filter(limit::isBefore).isEmpty())
                 .isPresent();
     }

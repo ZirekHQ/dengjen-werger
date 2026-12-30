@@ -113,11 +113,15 @@ it's enforced by convention and PR review only.
  The record has no end date, because a Supabase refresh token does not expire.
  `SignInService` refuses, with 401, a token whose sign-in is not more than one
  second later than the deletion. The sign-in time is the earliest one in the
- token's `amr` claim, which a refresh keeps; `iat` stands in when `amr` has no
- time. A new sign-in creates a new account; one made within about two seconds
- of the deletion has to be repeated. A request that creates an account inserts
- the row first and reads `account_deletions` afterwards, in one transaction:
- the insert waits for a running deletion, and the later read then sees it.
+ token's `amr` claim, which a refresh keeps; `iat` stands in only when `amr` is
+ absent or an empty list. An `amr` that is not a list, or that holds a method
+ without a readable time, gives no sign-in time. Such a token is refused only
+ for a subject that deleted an account. A new sign-in creates a new account; one
+ made within about two seconds of the deletion has to be repeated. A request
+ that creates an account inserts the row first and reads `account_deletions`
+ afterwards, in one transaction: if an uncommitted deletion has already cleared
+ the subject from its row, the insert waits, and the later read then sees the
+ deletion.
 * *GraalVM native-image on Cloud Run* remains the target, chosen for
  cold-start latency given request-driven (not always-on) traffic. The
  build ships a JVM image today (see `Dockerfile`); a native build via

@@ -159,15 +159,19 @@ class UserRepoIT {
     }
 
     @Test
-    void purgingTheSameAccountAgainKeepsTheTimeOfTheFirstPurge() {
+    void aPurgeNeverMovesTheRecordedDeletionTimeBack() throws Exception {
         String subject = db.newSubject();
         UUID user = signedUp(subject);
-        repo.purge(user);
-        Instant first = repo.findDeletion(subject).orElseThrow();
+        db.jdbc()
+                .update(
+                        "insert into account_deletions (subject_hash, deleted_at) "
+                                + "values (?, clock_timestamp() + interval '1 hour')",
+                        sha256(subject));
+        Instant recorded = repo.findDeletion(subject).orElseThrow();
 
         repo.purge(user);
 
-        assertThat(repo.findDeletion(subject)).contains(first);
+        assertThat(repo.findDeletion(subject)).contains(recorded);
     }
 
     @Test

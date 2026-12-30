@@ -136,9 +136,20 @@ class SignInServiceIT {
         String subject = db.newSubject();
         UUID user = admitted(subject, beforeTheDeletion()).id();
 
-        race(() -> service.signIn(subject, beforeTheDeletion()), () -> deletions.delete(user));
+        List<Result<SignInError, User>> results =
+                race(() -> service.signIn(subject, beforeTheDeletion()), () -> deletions.delete(user));
 
+        assertThat(results)
+                .hasSize(REQUESTS)
+                .allSatisfy(result -> assertThat(
+                                result.<Optional<UUID>>fold(_ -> Optional.empty(), found -> Optional.of(found.id())))
+                        .isIn(Optional.empty(), Optional.of(user)));
         assertThat(accountsOf(subject)).isZero();
+        assertThat(statusOf(user)).isEqualTo("deleted");
+    }
+
+    private String statusOf(UUID user) {
+        return db.jdbc().queryForObject("select status from users where id = ?", String.class, user);
     }
 
     private List<Result<SignInError, User>> race(Callable<Result<SignInError, User>> request, Runnable rival)
