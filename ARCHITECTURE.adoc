@@ -116,8 +116,9 @@ it's enforced by convention and PR review only.
  status, and such an entry cannot be withdrawn. A change of it records it in
  `replaces_landed`, and later changes inherit the reference. Withdrawing or
  rejecting such a change gives the old entry back the status it had
- (`superseded_from`), unless another live entry holds its key by then. A change
- that has landed itself gives nothing back. A save needs
+ (`superseded_from`). If another live entry holds its key by then, nothing
+ changes and the call answers 409 `key-taken` naming that entry. A change that
+ has landed itself gives nothing back. A save needs
  accepted volunteer terms. While a language has no speaker, the submitter of an
  entry becomes one; after that only its speakers and maintainers add entries,
  decided under a lock on the language row. Purging an account keeps its speaker

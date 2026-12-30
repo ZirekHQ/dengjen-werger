@@ -124,6 +124,20 @@ class PackEntryServiceTest {
         }
 
         @Override
+        public Optional<UUID> holderOfLandedKey(UUID standIn) {
+            UUID landed = standIns.get(standIn);
+            if (landed == null) {
+                return Optional.empty();
+            }
+            String key = key(rows.get(landed).entry());
+            return rows.values().stream()
+                    .filter(row -> row.status() != PackEntryStatus.SUPERSEDED
+                            && key(row.entry()).equals(key))
+                    .map(row -> row.entry().id())
+                    .findFirst();
+        }
+
+        @Override
         public boolean insertIfFree(PackEntry entry) {
             boolean taken = rows.values().stream()
                     .anyMatch(row -> row.status() != PackEntryStatus.SUPERSEDED
@@ -301,9 +315,9 @@ class PackEntryServiceTest {
         PackEntry landed = saved(SPEAKER, "ç");
         entries.set(landed.id(), PackEntryStatus.LANDED);
         PackEntry change = replaced(landed, "ş");
-        saved(SPEAKER, "ç");
+        PackEntry holder = saved(SPEAKER, "ç");
 
-        assertThat(service.withdraw(SPEAKER, change.id())).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(service.withdraw(SPEAKER, change.id())).isEqualTo(Result.err(new EntryError.KeyTaken(holder.id())));
         assertThat(status(landed)).isEqualTo(PackEntryStatus.SUPERSEDED);
     }
 

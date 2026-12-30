@@ -224,9 +224,10 @@ class PackEntryRaceIT {
         User submitter = speaker();
         PackEntry landed = landed(submitter, "a");
         PackEntry change = replaced(submitter, landed, "b");
-        saved(submitter, "a");
+        PackEntry holder = saved(submitter, "a");
 
-        assertThat(service.withdraw(submitter, change.id())).isEqualTo(Result.err(new EntryError.Conflict()));
+        assertThat(service.withdraw(submitter, change.id()))
+                .isEqualTo(Result.err(new EntryError.KeyTaken(holder.id())));
 
         assertThat(row(change)).startsWith("pending_review");
         assertThat(row(landed)).startsWith("superseded");

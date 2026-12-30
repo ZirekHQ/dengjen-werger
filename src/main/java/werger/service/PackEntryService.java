@@ -97,7 +97,7 @@ public class PackEntryService {
     /**
      * Takes entry {@code id} back. Only its submitter or a maintainer may, and never once it has landed. When the entry
      * stands in for a landed one, that one gets its earlier status back; if another entry holds its key by then, nothing
-     * changes and the answer is {@link EntryError.Conflict}.
+     * changes and the answer is {@link EntryError.KeyTaken}.
      */
     public Result<EntryError, Void> withdraw(User by, UUID id) {
         return switch (owned(by, id)) {
@@ -198,16 +198,16 @@ public class PackEntryService {
         if (!recorded || !entries.move(id, from, to)) {
             return Result.err(new EntryError.Conflict());
         }
-        return to.status() == PackEntryStatus.REJECTED ? restored(id) : Result.ok(to.status());
+        return to.status() == PackEntryStatus.REJECTED ? restored(id, to.status()) : Result.ok(to.status());
     }
 
     // The holder is looked up first, because a failed restore aborts the transaction.
-    private Result<EntryError, PackEntryStatus> restored(UUID id) {
+    private <T> Result<EntryError, T> restored(UUID id, T answer) {
         Optional<UUID> holder = entries.holderOfLandedKey(id);
         if (holder.isPresent()) {
             return Result.err(new EntryError.KeyTaken(holder.get()));
         }
-        return entries.restoreLanded(id) ? Result.ok(PackEntryStatus.REJECTED) : Result.err(new EntryError.Conflict());
+        return entries.restoreLanded(id) ? Result.ok(answer) : Result.err(new EntryError.Conflict());
     }
 
     /** Runs {@code work} in one transaction, which an error or a lost lock rolls back. */
@@ -226,9 +226,7 @@ public class PackEntryService {
     }
 
     private Result<EntryError, Void> takeBack(UUID id) {
-        return entries.withdraw(id) && entries.restoreLanded(id)
-                ? Result.ok(null)
-                : Result.err(new EntryError.Conflict());
+        return entries.withdraw(id) ? restored(id, null) : Result.err(new EntryError.Conflict());
     }
 
     private Result<EntryError, EntryView> owned(User by, UUID id) {
