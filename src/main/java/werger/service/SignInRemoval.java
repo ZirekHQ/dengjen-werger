@@ -36,17 +36,21 @@ public class SignInRemoval implements AutoCloseable {
     /**
      * Tries once on the caller's thread. Call it outside a transaction, after the row for {@code subject} is committed.
      *
-     * @return whether the record is gone; if not, it is tried again later
+     * @return whether the record is gone at the provider. A record that stays, or a row that cannot be removed, is
+     *     tried again later.
      */
     public boolean remove(String subject) {
         boolean gone = attempt(subject);
-        if (!gone && retrying.add(subject)) {
+        if (!(gone && forgotten(subject)) && retrying.add(subject)) {
             schedule(subject, 1);
         }
         return gone;
     }
 
-    /** Tries every waiting record, on a thread of its own, until they can be read. */
+    /**
+     * Tries every waiting record, on a thread of its own. Reading the list is retried until it succeeds; each record
+     * then retries on its own schedule.
+     */
     public Thread catchUp() {
         return Thread.ofVirtual().start(() -> sweep(1));
     }
@@ -64,7 +68,7 @@ public class SignInRemoval implements AutoCloseable {
 
     private void schedule(String subject, int failed) {
         later(failed, () -> {
-            if (attempt(subject)) {
+            if (attempt(subject) && forgotten(subject)) {
                 retrying.remove(subject);
             } else {
                 schedule(subject, failed + 1);
@@ -84,7 +88,7 @@ public class SignInRemoval implements AutoCloseable {
 
     private boolean attempt(String subject) {
         try {
-            return records.delete(subject).fold(this::kept, _ -> forgotten(subject));
+            return records.delete(subject).fold(this::kept, _ -> true);
         } catch (RuntimeException e) {
             // The message can hold the subject, so only the type is logged.
             LOG.warn("Deleting a sign-in record failed: {}", e.getClass().getName());
@@ -93,8 +97,15 @@ public class SignInRemoval implements AutoCloseable {
     }
 
     private boolean forgotten(String subject) {
-        pending.remove(subject);
-        return true;
+        try {
+            pending.remove(subject);
+            return true;
+        } catch (RuntimeException e) {
+            LOG.warn(
+                    "The row of a deleted sign-in record is not cleaned up yet: {}",
+                    e.getClass().getName());
+            return false;
+        }
     }
 
     private boolean kept(SignInRecordError error) {

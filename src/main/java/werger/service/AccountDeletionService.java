@@ -30,8 +30,9 @@ public class AccountDeletionService {
     private final Predicate<String> removeSignIn;
 
     /**
-     * {@code changed} hears, after a deletion has committed, each language the person has pack entries in: an open pull
-     * request may still name them. {@code removeSignIn} then takes the subject and says whether its record is gone.
+     * After a deletion has committed, {@code removeSignIn} takes the subject and says whether its record is gone.
+     * {@code changed} then hears each language the person has pack entries in: an open pull request may still name
+     * them.
      */
     public AccountDeletionService(
             UserRepo users,
@@ -49,7 +50,8 @@ public class AccountDeletionService {
     }
 
     /**
-     * Deletes the account of {@code user}, who keeps the subject even when a concurrent deletion has cleared the row.
+     * Deletes the account of {@code user}. The subject is taken from the argument, because the purge clears it in the
+     * row, and so may a concurrent deletion.
      */
     public Result<DeletionError, SignInRecordState> delete(User user) {
         Result<DeletionError, List<String>> purged =
@@ -58,8 +60,9 @@ public class AccountDeletionService {
     }
 
     private Result<DeletionError, SignInRecordState> finished(String subject, List<String> languages) {
+        boolean gone = removeSignIn.test(subject);
         languages.forEach(changed);
-        return Result.ok(removeSignIn.test(subject) ? SignInRecordState.REMOVED : SignInRecordState.PENDING);
+        return Result.ok(gone ? SignInRecordState.REMOVED : SignInRecordState.PENDING);
     }
 
     /** Purges the person and frees their unfinished work. Returns the languages of their pack entries. */

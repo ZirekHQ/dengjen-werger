@@ -34,6 +34,7 @@ class AccountDeletionServiceTest {
     private boolean known = true;
     private boolean readable = true;
     private boolean recordGone = true;
+    private boolean announceable = true;
 
     private final AccountDeletionService service = new AccountDeletionService(
             new UserRepo(new JdbcTemplate()) {
@@ -58,7 +59,12 @@ class AccountDeletionServiceTest {
                     return List.of("kmr", "zxx");
                 }
             },
-            events::add,
+            language -> {
+                if (!announceable) {
+                    throw new IllegalStateException("no pack run can be asked for");
+                }
+                events.add(language);
+            },
             subject -> {
                 events.add("remove " + subject);
                 return recordGone;
@@ -68,7 +74,16 @@ class AccountDeletionServiceTest {
     void a_deletion_asks_for_pack_runs_and_removes_the_sign_in_record_after_it_commits() {
         assertThat(service.delete(USER)).isEqualTo(Result.ok(SignInRecordState.REMOVED));
 
-        assertThat(events).containsExactly("begin", "commit", "kmr", "zxx", "remove subject-1");
+        assertThat(events).containsExactly("begin", "commit", "remove subject-1", "kmr", "zxx");
+    }
+
+    @Test
+    void the_sign_in_record_is_removed_even_when_no_pack_run_can_be_asked_for() {
+        announceable = false;
+
+        assertThatThrownBy(() -> service.delete(USER)).isInstanceOf(IllegalStateException.class);
+
+        assertThat(events).containsExactly("begin", "commit", "remove subject-1");
     }
 
     @Test
