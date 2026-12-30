@@ -109,11 +109,11 @@ function forgetIfRefused(error, refreshToken) {
   if (error instanceof AuthError) {
     console.error(`Session renewal failed with status ${error.status}`);
   }
-  if (!isRefusal(error)) {
-    throw new NotRenewed();
-  }
   if (!isStillSaved(refreshToken)) {
     return false;
+  }
+  if (!isRefusal(error)) {
+    throw new NotRenewed("Session not renewed", { cause: error });
   }
   localStorage.removeItem(STORE);
   say("Your session could not be renewed. Sign in again.");
@@ -184,12 +184,12 @@ function unanswered(error) {
 
 function reason(error) {
   if (error instanceof NotRenewed) {
-    return "your session could not be renewed, because the server could not be reached";
+    return `your session could not be renewed, because ${reason(error.cause)}`;
   }
   if (error instanceof AuthError) {
     return `the server answered ${error.status}`;
   }
-  return error instanceof SyntaxError ? "the page could not read the answer" : "the server could not be reached";
+  return error instanceof TypeError ? "the server could not be reached" : "the page could not read the answer";
 }
 
 // A signed-out volunteer has already been told why.
@@ -243,7 +243,7 @@ async function showSignedIn() {
       showSignIn();
     }
   } else if (answer.error instanceof NotRenewed) {
-    say("Your session could not be renewed: the server could not be reached. Reload the page to try again.");
+    say(`Your session could not be renewed: ${reason(answer.error.cause)}. Reload the page to try again.`);
     $("sign-out").hidden = false;
   } else {
     sayFailure("Sign-in check failed", answer.error);
