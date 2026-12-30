@@ -307,7 +307,7 @@ public class PackEntryController {
      * @param user the signed-in volunteer
      * @param code the language
      * @param id the entry
-     * @return 204, or 403, 404, 409, or 503 when eDeng cannot be checked
+     * @return 204, or 403, 404, 409, or 503 when eDeng cannot be fully checked
      */
     @DeleteMapping("/languages/{code}/entries/{id}")
     public ResponseEntity<Object> withdraw(User user, @PathVariable String code, @PathVariable UUID id) {
@@ -410,7 +410,7 @@ public class PackEntryController {
                 problem(
                         HttpStatus.SERVICE_UNAVAILABLE,
                         "pack-unchecked",
-                        "eDeng could not be checked for a merge, so nothing changed; try again");
+                        "eDeng could not be fully checked for a merge, so the entry was not withdrawn; try again");
             case EntryError.NotYours _ ->
                 problem(HttpStatus.FORBIDDEN, "not-yours", "only the submitter or a maintainer may do this");
             case EntryError.NotASpeaker _ ->

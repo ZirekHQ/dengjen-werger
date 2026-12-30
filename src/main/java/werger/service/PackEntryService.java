@@ -140,8 +140,8 @@ public class PackEntryService {
      * Takes entry {@code id} back. Only its submitter or a maintainer may, and never once it has landed. When the entry
      * stands in for a landed one, that one gets its earlier status back; if another entry holds its key by then, nothing
      * changes and the answer is {@link EntryError.KeyTaken}. An entry that a pull request can have held, and that is
-     * neither withdrawn nor recorded as landed, is first checked for a merge; when that fails, nothing changes and the
-     * answer is {@link EntryError.PackUnchecked}.
+     * neither withdrawn nor recorded as landed, is first checked for a merge; when eDeng cannot be fully checked, the
+     * entry is not withdrawn and the answer is {@link EntryError.PackUnchecked}.
      */
     public Result<EntryError, Void> withdraw(User by, UUID id) {
         return switch (owned(by, id)) {

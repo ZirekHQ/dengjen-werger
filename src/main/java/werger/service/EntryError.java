@@ -37,7 +37,7 @@ public sealed interface EntryError {
 
     record NotYours() implements EntryError {}
 
-    /** eDeng could not be checked for a merge, so nothing changed. The call can be tried again. */
+    /** eDeng could not be fully checked for a merge, so the entry was not withdrawn. The call can be tried again. */
     record PackUnchecked() implements EntryError {}
 
     /** Nobody reviews an entry they submitted, or one that replaced such an entry, directly or through others. */

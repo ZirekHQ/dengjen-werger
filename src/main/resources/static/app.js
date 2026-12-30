@@ -267,7 +267,7 @@ function sayUnsaved(error, notSent, unclear, advice) {
   }
 }
 
-// A request made before the sign-in form came back must not change the page.
+// loadSentences drops the answer to a request made before the sign-in form came back.
 let signOuts = 0;
 
 function showSignIn() {
@@ -509,7 +509,7 @@ $("hear-say").addEventListener("click", () => {
   preview(text);
 });
 
-// Counts the times the suggestion under review was left, which makes its audio stale.
+// Rises when a suggestion is fetched or a review is sent, even one that fails; either makes earlier audio stale.
 let suggestionsLeft = 0;
 
 $("hear-fix").addEventListener("click", () => {

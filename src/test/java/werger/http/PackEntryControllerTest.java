@@ -262,8 +262,10 @@ class PackEntryControllerTest {
         mvc.perform(signedIn(delete(ENTRY), ""))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.error").value("pack-unchecked"))
-                .andExpect(jsonPath("$.detail")
-                        .value("eDeng could not be checked for a merge, so nothing changed; try again"));
+                .andExpect(
+                        jsonPath("$.detail")
+                                .value(
+                                        "eDeng could not be fully checked for a merge, so the entry was not withdrawn; try again"));
     }
 
     @Test
