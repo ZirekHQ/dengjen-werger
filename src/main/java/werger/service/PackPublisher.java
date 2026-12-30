@@ -11,6 +11,8 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.PackEntryRepo;
@@ -67,13 +69,22 @@ public class PackPublisher {
 
     /**
      * Records which entries of {@code language} are in the file on the default branch, and proposes and closes nothing.
-     * False when the file cannot be read or the lock stayed taken.
+     * False when the file cannot be read, the lock stayed taken or the database failed.
      */
     public boolean recordLanded(String language) {
         if (!LANGUAGE.matcher(language).matches()) {
             return true;
         }
-        return lock.holding(language, _ -> recordLocked(language)).orElse(false);
+        try {
+            return lock.holding(language, _ -> recordLocked(language)).orElse(false);
+        } catch (DataAccessException | TransactionException e) {
+            // The messages can carry SQL and stored values, so only the type is logged.
+            LOG.warn(
+                    "The pack of {} could not be checked: {}",
+                    language,
+                    e.getClass().getSimpleName());
+            return false;
+        }
     }
 
     private boolean recordLocked(String language) {

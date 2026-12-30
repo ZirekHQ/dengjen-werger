@@ -1,6 +1,7 @@
 package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static werger.service.PackEntries.sound;
 import static werger.service.PackEntries.spelling;
@@ -13,10 +14,13 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.CannotCreateTransactionException;
 import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Contributor;
@@ -26,6 +30,7 @@ import werger.domain.PackEntryStatus;
 import werger.domain.PackRow;
 import werger.domain.ReviewState;
 import werger.domain.SoundClass;
+import werger.ports.PackLock;
 import werger.ports.PackTarget;
 import werger.ports.Result;
 import werger.ports.SourceError;
@@ -246,6 +251,28 @@ class PackPublisherTest {
             assertThat(row.state().landed()).isFalse();
             assertThat(row.state().status()).isEqualTo(PackEntryStatus.APPROVED);
         });
+    }
+
+    @Test
+    void a_database_failure_during_the_check_says_it_was_not_checked() {
+        for (RuntimeException failure : List.of(
+                new DataAccessResourceFailureException("the publish lock failed"),
+                new CannotCreateTransactionException("no connection"))) {
+            PackPublisher broken = failingAtTheLock(failure);
+
+            assertThat(broken.recordLanded("zxx")).isFalse();
+            assertThatThrownBy(() -> broken.publish("zxx")).isSameAs(failure);
+        }
+    }
+
+    private PackPublisher failingAtTheLock(RuntimeException failure) {
+        PackLock failing = new PackLock() {
+            @Override
+            public <T> Optional<T> holding(String language, Function<BooleanSupplier, T> work) {
+                throw failure;
+            }
+        };
+        return new PackPublisher(entries, mock(HandRuleRepo.class), target, NoTransactions.template(), failing);
     }
 
     @Test
