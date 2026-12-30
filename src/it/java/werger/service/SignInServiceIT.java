@@ -19,6 +19,7 @@ import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import werger.adapters.db.ItFixture;
+import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.UserRepo;
 import werger.adapters.db.WorkItemRepo;
 import werger.domain.Role;
@@ -40,7 +41,8 @@ class SignInServiceIT {
         db = ItFixture.open("sign-in-it");
         users = new UserRepo(db.jdbc());
         service = new SignInService(users, db.transactions());
-        deletions = new AccountDeletionService(users, new WorkItemRepo(db.jdbc()), db.transactions());
+        deletions = new AccountDeletionService(
+                users, new WorkItemRepo(db.jdbc()), db.transactions(), new PackEntryRepo(db.jdbc()), language -> {});
     }
 
     @AfterEach

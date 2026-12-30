@@ -70,6 +70,21 @@ reviews it, and an approved fix lands as a row of dengjen's lexicon file
 |4. Listening page |Test sentences, "sounds right / sounds wrong", the suggestion form; needs auth (17) and the SPA (19) |Done: sign-in, the suggestion and review API, and the page, which plays test sentences through `dengjen-tts-grpc`; going live waits on deployment (20)
 |===
 
+== Volunteer site (#163)
+
+A native speaker enters the Sounds and Spelling of a language, a second speaker reviews each entry, and
+approved entries reach the eDeng pack through an automated pull request. Built in slices:
+
+|===
+|Slice |Ships |Status
+
+|1. Types and schema (#164) |`PackEntry`, `PackEntryStatus`, `SoundClass`, `Credit`, `V11` migration |Done
+|2. Entries (#165) |`PackEntryRepo`, `PackEntryService`, `PackEntryController`: terms, new languages, save, change, withdraw, race-tested |Done
+|3. Review (#166) |Second-speaker review and maintainer override with the "one speaker" mark, review rounds, race-tested |Done
+|4. Invitations (#167) |A speaker invites a second speaker by a single-use link, valid 14 days, race-tested |Done
+|5. eDeng pull request (#169) |Approved entries become one pull request per language with its pack; `POST /packs/render` |Done; publishing needs the GitHub App on `ZirekHQ/eDeng`
+|===
+
 == Then: Milestone 3 — Contributor-Facing Surface
 
 |===

@@ -1,9 +1,12 @@
 package werger.service;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
+import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.UserRepo;
 import werger.adapters.db.WorkItemRepo;
 import werger.ports.Result;
@@ -19,23 +22,44 @@ public class AccountDeletionService {
     private final UserRepo users;
     private final WorkItemRepo workItems;
     private final TransactionTemplate transactions;
+    private final PackEntryRepo entries;
+    private final Consumer<String> changed;
 
-    public AccountDeletionService(UserRepo users, WorkItemRepo workItems, TransactionTemplate transactions) {
+    /**
+     * {@code changed} hears, after a deletion has committed, each language the person has pack entries in: an open pull
+     * request may still name them.
+     */
+    public AccountDeletionService(
+            UserRepo users,
+            WorkItemRepo workItems,
+            TransactionTemplate transactions,
+            PackEntryRepo entries,
+            Consumer<String> changed) {
         this.users = users;
         this.workItems = workItems;
         this.transactions = transactions;
+        this.entries = entries;
+        this.changed = changed;
     }
 
     public Result<DeletionError, Void> delete(UUID userId) {
-        return Objects.requireNonNull(transactions.execute(status -> purge(status, userId)));
+        Result<DeletionError, List<String>> purged =
+                Objects.requireNonNull(transactions.execute(status -> purge(status, userId)));
+        return purged.fold(Result::err, this::announced);
     }
 
-    private Result<DeletionError, Void> purge(TransactionStatus status, UUID userId) {
+    private Result<DeletionError, Void> announced(List<String> languages) {
+        languages.forEach(changed);
+        return Result.ok(null);
+    }
+
+    /** Purges the person and frees their unfinished work. Returns the languages of their pack entries. */
+    private Result<DeletionError, List<String>> purge(TransactionStatus status, UUID userId) {
         if (!users.purge(userId)) {
             status.setRollbackOnly();
             return Result.err(new DeletionError.UnknownUser());
         }
         workItems.releaseUnfinishedWorkOf(userId);
-        return Result.ok(null);
+        return Result.ok(entries.languagesOf(userId));
     }
 }

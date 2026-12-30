@@ -70,10 +70,10 @@ public class UserRepo {
 
     /**
      * Strips the personal details and marks the account deleted, keeping the row so contributions stay attributed.
-     * Purging twice is harmless.
+     * The volunteer's credit becomes none; their sources stay, because a published pack names them. Also records a hash
+     * of the provider subject with the time, for {@link #findDeletion}. Purging twice is harmless.
      *
-     * <p>Also records a hash of the provider subject with the time, for {@link #findDeletion}. Call it in a transaction,
-     * so that no request sees one change without the other.
+     * <p>Call it in a transaction, so that no request sees one change without the others.
      *
      * @param id the user to purge
      * @return false only when no such user exists
@@ -85,11 +85,13 @@ public class UserRepo {
                 set email = null, email_opt_in = false, auth_provider_ref = null, status = 'deleted'
                 where id = ?
                 """, id);
+        jdbc.update("update volunteer_terms set credit_kind = 'none', credit_text = null where user_id = ?", id);
         return rows == 1;
     }
 
     private void recordDeletion(UUID id) {
-        // Locked in its own statement, so that the recorded time is not from before a wait for the lock.
+        // Locked in its own statement, so that the recorded time is not from before a wait for the lock,
+        // and purge's later statements see the terms committed during that wait.
         jdbc.queryForList("select id from users where id = ? for update", UUID.class, id);
         jdbc.update("""
                 insert into account_deletions (subject_hash, deleted_at)

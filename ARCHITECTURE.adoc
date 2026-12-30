@@ -26,34 +26,37 @@ Google / Apple / GitHub / email"] -.->|issues the JWT the backend verifies| Back
     Backend -->|"gRPC on loopback"| Engine["dengjen-tts-grpc
 speech engine, runs beside the backend"]
     Backend -->|"GitHub App installation token"| GitHub["GitHub
-lexicon pull requests on ZirekHQ/dengjen"]
+pull requests on ZirekHQ/eDeng and ZirekHQ/dengjen"]
 ----
 
 One Spring Boot service holds all backend logic. There is no separate service
 boundary yet. Besides the SPA and Crowdin, it calls the `dengjen-tts-grpc`
 speech engine for the listening page's audio (the engine listens on loopback
 only, so it runs in the same host or pod) and GitHub, as the Werger App, to
-propose approved pronunciation fixes to dengjen's lexicon.
+propose approved pack entries to eDeng and approved pronunciation fixes to
+dengjen's lexicon.
 
 == Backend layering (ports &amp; adapters)
 
 ----
 src/main/java/werger/
 ├── domain/    records, enums, sealed WorkItemStatus — pure data + state machine, zero I/O
-├── ports/     TranslationSource, MachineTranslationSource, LexiconTarget, SpeechSynthesizer, Result,
-│              SourceError, MtError, SynthesisError
+├── ports/     TranslationSource, MachineTranslationSource, LexiconTarget, PackTarget, SpeechSynthesizer,
+│              Result, SourceError, MtError, SynthesisError
 │                                    — interfaces the domain depends on
 ├── adapters/
 │   ├── crowdin/         CrowdinClient + response records (RestClient) — implements TranslationSource
 │   ├── googletranslate/ GoogleTranslateClient, GoogleTranslateSource + response records
 │   │                    — implements MachineTranslationSource
-│   ├── github/          GitHubClient, GitHubLexiconTarget, GitHubAppToken (RestClient) — implements LexiconTarget
+│   ├── github/          GitHubClient, GitHubLexiconTarget, GitHubPackTarget, GitHubAppToken (RestClient)
+│   │                    — implements LexiconTarget and PackTarget
 │   ├── dengjen/         DengjenGrpcSynthesizer, DengjenProto (gRPC to dengjen-tts-grpc) — implements SpeechSynthesizer
 │   └── db/              Db, DbConfig, *Repo (UserRepo, PronunciationFixRepo, ...) — HikariCP pool over pgjdbc
 ├── service/   DraftCredit           — pure: scores a submission against its machine-translated draft
 │              ListeningService      — test sentences and their audio, cached once spoken
 │              SignInService         — finds or creates the user, refuses sign-ins from before a deletion
-├── http/      HealthController, MeController, PronunciationFixController, ListeningController — HTTP entrypoints;
+├── http/      HealthController, MeController, PronunciationFixController, PackEntryController,
+│              PackRenderController, ListeningController — HTTP entrypoints;
 │              SupabaseAuth checks sign-in tokens, SignedInUser asks SignInService for the user
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
 └── WergerApplication                — Spring Boot entrypoint
@@ -104,6 +107,125 @@ it's enforced by convention and PR review only.
  branch after the read survives the merge. Edits pushed to that branch by hand
  do not survive the next change. Nothing calls the publisher yet; the jobs
  endpoint (task 18) will.
+* *Volunteer pack entries are never edited in place* (#164, #165). A
+ `PackEntry` is a Sound or a Spelling of one language, stored in `pack_entries`
+ (`V11`). The database allows one live entry per language, kind and key (the
+ symbol of a Sound, the letters of a Spelling), and forbids a review of one's
+ own entry. A change marks the old entry `superseded` and inserts a new one
+ that waits for review; a withdrawal only marks it. Only the submitter or a
+ maintainer does either. `landed` records that an entry is in the pack, in any
+ status, and such an entry cannot be withdrawn. A change of it records it in
+ `replaces_landed`, and later changes inherit the reference. Withdrawing or
+ rejecting such a change gives the old entry back the status it had
+ (`superseded_from`). If another live entry holds its key by then, nothing
+ changes and the call answers 409 `key-taken` naming that entry. A change that
+ has landed itself gives nothing back. A save needs
+ accepted volunteer terms. While a language has no speaker, the submitter of an
+ entry becomes one; after that only its speakers and maintainers add entries,
+ decided under a lock on the language row. Purging an account keeps its speaker
+ rows, but a deleted account no longer counts as a speaker. Purging also sets its
+ credit to none and keeps its sources.
+* *A second speaker reviews each volunteer entry* (#166). `GET
+ /languages/{code}/entries/next` gives a speaker the oldest waiting entry that
+ is not theirs and that they have not reviewed; `POST .../{id}/review` records
+ the verdict. Only speakers review, maintainers included, and nobody reviews
+ their own entry. `POST .../{id}/override` lets a maintainer confirm a waiting
+ entry alone, which sets `one_speaker` and `overridden_by`; the entry response
+ shows the mark as `oneSpeaker`. That maintainer cannot settle the mark.
+ Another speaker's approval removes it, and a rejection reopens the entry as
+ `pending_review`. Reviews are keyed by entry and round
+ (`pack_entries.review_round`), and unique per entry and reviewer: a reopening
+ starts a new round, and it takes a verdict only from someone who has not
+ reviewed the entry. The status changes only while the entry still has the status, mark
+ and round the request read, in the transaction that stores the review. A
+ reopened entry that is in the pack stays `landed = true`: approving it lands
+ it again, overriding it lands it with the mark, and a second rejection makes
+ it `rejected` until the pack drops it.
+* *Volunteer pack entries reach eDeng through one pull request per language*
+ (`PackPublisher` against the `PackTarget` port, #169). A verdict, override,
+ change or withdrawal asks `PackPublishing` for a run after it has committed.
+ Runs share one background thread, so they never overlap on a server or delay a
+ request, and a request made during a run leads to a later one. Between
+ servers, a Postgres advisory lock per language lets one run publish at a time.
+ The lock belongs to a transaction on a connection of its own, which stays open
+ for the whole run, so it works through the transaction pooler and the run's own
+ writes commit at once. A run waits 30 seconds for the lock and then asks for
+ itself again. Before each write to GitHub, a run checks that its lock
+ transaction still holds the lock. A run that finds the lock lost there writes
+ nothing more to GitHub and ends in a transient error. Settling the database
+ does not check this lock: it locks the rows and skips those that changed. The
+ check and the write are two steps, so a lock lost between them does not stop
+ that one write. A run that ends in a transient error or an exception is
+ asked for again, after 30 seconds at first and twice as long after each further
+ failure of that language, up to one hour. A pull request that is merged or
+ closed while a run updates it is such an error. A run that found the lock taken
+ asks for itself at once and keeps the delay. Any other end resets the delay and
+ cancels the retry that waits. A new request runs at once. An answer that would
+ not change, such as a refused request or a file
+ Werger did not write, is not retried. On start, every language with an entry
+ gets a run, and reading that list is retried the same way. The file is
+ `crates/edeng-<code>/pack/language.toml` when eDeng has it, otherwise
+ `drafts/<code>/language.toml`. It holds confirmed entries, and landed ones
+ until a confirmed change or a rejection takes them out. An entry eDeng's
+ loader would refuse stays out, as does a spelling with a sound the pack lacks,
+ and an entry that holds an email address in a text the pack would carry. The
+ pull request lists the entries that the file on main holds and the new one
+ leaves out; rejected and replaced ones are not listed. Saving and changing an entry refuse an address in any text field
+ (symbol, letters, sounds, both examples, the note), accepting the terms
+ refuses one in the sources and the credit name, adding a language one in its
+ name, and a review one in its comment. Each answers 422
+ `email-address` and names the field. An address needs a dot after the `@`, so
+ spellings that use `@` as a letter pass. eDeng lowercases the
+ letters of a rule, so of spellings that differ in case only, the one submitted
+ last counts. A confirmed entry still beats a later one of its key that waits for
+ review. Nothing is proposed without a spelling, because eDeng refuses a
+ pack without a rule. This is the one exception to the removal of rejected
+ entries: with no spelling left, they stay on main until a spelling is accepted,
+ and the run logs a warning. When there is nothing to propose, Werger closes its open
+ pull request for the language and leaves the branch.
+ As for the lexicon, the default branch is the truth: the file there decides
+ which entry of each key is `landed`. A landed entry that the file no longer
+ holds loses `landed` and takes back the status it had before it landed, and
+ nothing stands in for it any more. It can return to a later pack. When the file
+ is on main in neither place, it holds no entry; a read that fails and a file
+ that is not Werger's settle nothing. An entry the pack cannot take displaces no
+ other. A pull request body over its length limit cuts the lists of entries
+ first and says how many lines it leaves out. Accepting the terms and deleting an
+ account ask for a run in each language the person has entries in. A withdrawn entry that the file on main
+ holds is the exception: it does not win, and the next pull request removes it or
+ restores the entry before it. A landed entry that a merged change
+ replaced never returns to the pack. While a later change of the landed entry is
+ open, the newest one stands in for it, and the pack keeps the landed entry until
+ that change is confirmed. When every later change is rejected or withdrawn, the
+ landed entry is live again. `supersedes` names the entry a row replaced, so this
+ also holds for entries changed after a merge but before a run saw it. An entry
+ whose status, mark or round changed during a run is settled by a later one. The
+ branch `werger/pack-<code>` in eDeng belongs to Werger: Werger rewrites it, and
+ closes a pull request that a person opened from it by hand. Werger touches a
+ file only if
+ it is byte for byte what Werger renders from its own entries of that language,
+ apart from the values of `min_engine`, `inventory_version` and `source`. Any
+ other hand edit stops publishing for that language, and Werger closes its open
+ pull request, which would overwrite that edit. A hand-edited `source`
+ line is merged: the next pull request names its parts and the contributors'
+ sources, split at `; `. Without the GitHub App settings nothing is published.
+ `POST /packs/render` returns the pack of unsaved entries and stores nothing;
+ it answers 422 `no-spelling` when no spelling can be kept.
+* *A speaker invites another speaker by link* (#167). `POST
+ /languages/{code}/invites` gives a speaker of the language, and no one else, a
+ link `<base>/?invite=<token>` below `WERGER_BASE_URL`, never below the
+ request's `Host`. The token has 256 random bits; the link works once and for 14
+ days. A speaker holds at most 5 open links (unused and unexpired) per
+ language, maintainers included; one more gets 409. A lock on the speaker's
+ `language_speakers` row keeps two requests from passing the limit together.
+ `POST /invites/{token}/accept` makes the signed-in user a speaker. Its
+ sender, and anyone holding a used, expired or unknown link, gets a problem that
+ says why; the link of an account that is no longer active counts as unknown. A
+ user who already speaks the language leaves the link unused, and gets the
+ language even from a used link that has not expired. One transaction locks the
+ accepting account, then the link and its sender's account, so two users cannot
+ both use it, a purged or suspended account cannot join, and the sender cannot
+ be purged or suspended during an accept. The site sends no email.
 * *Deleting an account keeps a hash of the sign-in subject.* A deletion
  removes the email and the Supabase subject from the `users` row and keeps
  the row, so contributions stay attributed. It also writes the SHA-256 hash of

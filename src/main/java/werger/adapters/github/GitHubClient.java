@@ -15,13 +15,15 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.util.UriComponentsBuilder;
 
-/** The few calls of GitHub's REST API that one repository's lexicon pull request needs. */
+/** The few calls of GitHub's REST API that a pull request on one repository needs. */
 public class GitHubClient {
     private static final String API = "https://api.github.com/repos/";
     private static final MediaType JSON = MediaType.parseMediaType("application/vnd.github+json");
     private static final MediaType RAW = MediaType.parseMediaType("application/vnd.github.raw+json");
+    private static final int UNPROCESSABLE = 422;
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Ref(GitObject object) {}
@@ -34,6 +36,9 @@ public class GitHubClient {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Pull(long number, @JsonProperty("html_url") URI htmlUrl, GitObject head) {}
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record PullState(String state) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Created(String sha) {}
@@ -78,6 +83,15 @@ public class GitHubClient {
         return body == null ? "" : new String(body, StandardCharsets.UTF_8);
     }
 
+    /** Like {@link #rawFile}, but empty when {@code ref} has no file at {@code path}. */
+    public Optional<String> findFile(String path, String ref) {
+        try {
+            return Optional.of(rawFile(path, ref));
+        } catch (HttpClientErrorException.NotFound _) {
+            return Optional.empty();
+        }
+    }
+
     /** The commit {@code branch} points at. */
     public String branchSha(String branch) {
         Ref ref = http.get()
@@ -88,8 +102,12 @@ public class GitHubClient {
         return Objects.requireNonNull(ref).object().sha();
     }
 
-    /** Points {@code branch} at {@code sha}, creating it if it is missing and dropping any commits only it had. */
-    public void pointBranch(String branch, String sha) {
+    /**
+     * Points {@code branch} at {@code sha}, creating it if it is missing and dropping any commits only it had.
+     * {@code beforeWrite} runs before each request that writes and stops the call by throwing.
+     */
+    public void pointBranch(String branch, String sha, Runnable beforeWrite) {
+        beforeWrite.run();
         try {
             send(HttpMethod.POST, at("git/refs").build().toUri(), Map.of("ref", "refs/heads/" + branch, "sha", sha));
         } catch (HttpClientErrorException e) {
@@ -97,6 +115,7 @@ public class GitHubClient {
             if (e.getStatusCode().value() != 422) {
                 throw e;
             }
+            beforeWrite.run();
             send(HttpMethod.PATCH, at("git/refs/heads/" + branch).build().toUri(), Map.of("sha", sha, "force", true));
         }
     }
@@ -104,9 +123,11 @@ public class GitHubClient {
     /**
      * Creates a commit whose only parent is {@code parent} and whose tree is the parent's with {@code path} set to
      * {@code content}, and returns its SHA. No branch moves until {@link #pointBranch} points one at it.
+     * {@code beforeWrite} runs before each request that writes and stops the call by throwing.
      */
-    public String commitFile(String parent, String path, String content, String message) {
+    public String commitFile(String parent, String path, String content, String message, Runnable beforeWrite) {
         Commit commit = commit(parent);
+        beforeWrite.run();
         String tree = create(
                 "git/trees",
                 Map.of(
@@ -114,6 +135,7 @@ public class GitHubClient {
                         commit.tree().sha(),
                         "tree",
                         List.of(Map.of("path", path, "mode", "100644", "type", "blob", "content", content))));
+        beforeWrite.run();
         return create("git/commits", Map.of("message", message, "tree", tree, "parents", List.of(parent)));
     }
 
@@ -122,7 +144,7 @@ public class GitHubClient {
         return commit(sha).parents().stream().findFirst().map(GitObject::sha);
     }
 
-    /** The open pull request from {@code branch} in this repository, if there is one. */
+    /** Only a branch of this repository counts, not a fork's. */
     public Optional<Pull> openPull(String branch) {
         List<Pull> pulls = http.get()
                 .uri(at("pulls")
@@ -136,7 +158,6 @@ public class GitHubClient {
         return pulls == null ? Optional.empty() : pulls.stream().findFirst();
     }
 
-    /** Opens a pull request from {@code branch} into {@code base}. */
     public Pull createPull(String title, String branch, String base, String body) {
         Pull pull = http.post()
                 .uri(at("pulls").build().toUri())
@@ -151,12 +172,43 @@ public class GitHubClient {
     /**
      * Replaces the description of pull request {@code number} and points it back at {@code base}, in case someone
      * retargeted it: one call, so the pull request never says one thing while targeting another branch.
+     *
+     * @return false when the pull request is closed or merged, whether or not GitHub applied the change to it
      */
-    public void updatePull(long number, String base, String body) {
-        send(HttpMethod.PATCH, at("pulls/" + number).build().toUri(), Map.of("base", base, "body", body));
+    public boolean updatePull(long number, String base, String body) {
+        URI pull = at("pulls/" + number).build().toUri();
+        try {
+            return isOpen(http.patch()
+                    .uri(pull)
+                    .headers(h -> headers(h, JSON))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("base", base, "body", body))
+                    .retrieve()
+                    .body(PullState.class));
+        } catch (RestClientResponseException refused) {
+            // GitHub may refuse to set the base of a pull request that is no longer open.
+            if (refused.getStatusCode().value() != UNPROCESSABLE || isOpen(state(pull))) {
+                throw refused;
+            }
+            return false;
+        }
     }
 
-    /** Reads commit {@code sha}. */
+    private PullState state(URI pull) {
+        return http.get().uri(pull).headers(h -> headers(h, JSON)).retrieve().body(PullState.class);
+    }
+
+    private static boolean isOpen(PullState pull) {
+        return Optional.ofNullable(pull)
+                .map(answer -> !"closed".equals(answer.state()))
+                .orElse(true);
+    }
+
+    /** Closes pull request {@code number}. Its branch is not deleted. */
+    public void closePull(long number) {
+        send(HttpMethod.PATCH, at("pulls/" + number).build().toUri(), Map.of("state", "closed"));
+    }
+
     private Commit commit(String sha) {
         Commit commit = http.get()
                 .uri(at("git/commits/" + sha).build().toUri())
@@ -166,7 +218,7 @@ public class GitHubClient {
         return Objects.requireNonNull(commit);
     }
 
-    /** POSTs {@code body} to {@code path} and returns the SHA of the Git object GitHub created. */
+    /** Returns the SHA of the Git object GitHub created. */
     private String create(String path, Map<String, Object> body) {
         Created created = http.post()
                 .uri(at(path).build().toUri())
@@ -178,7 +230,6 @@ public class GitHubClient {
         return Objects.requireNonNull(created).sha();
     }
 
-    /** Sends {@code body} as JSON and ignores the response body. */
     private void send(HttpMethod method, URI uri, Map<String, Object> body) {
         http.method(method)
                 .uri(uri)

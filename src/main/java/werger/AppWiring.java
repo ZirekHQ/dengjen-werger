@@ -6,26 +6,45 @@ import io.grpc.ManagedChannelBuilder;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClient;
+import werger.adapters.HttpTimeouts;
+import werger.adapters.db.AdvisoryPackLock;
 import werger.adapters.db.Db;
 import werger.adapters.db.DbConfig;
+import werger.adapters.db.InviteRepo;
+import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.PronunciationFixRepo;
 import werger.adapters.db.UserRepo;
 import werger.adapters.dengjen.DengjenGrpcSynthesizer;
+import werger.adapters.github.GitHubAppToken;
+import werger.adapters.github.GitHubClient;
+import werger.adapters.github.GitHubPackTarget;
 import werger.ports.SpeechSynthesizer;
+import werger.service.InviteService;
 import werger.service.ListeningService;
+import werger.service.PackEntryService;
+import werger.service.PackPublisher;
+import werger.service.PackPublishing;
 import werger.service.PronunciationFixService;
 import werger.service.SignInService;
 
 /** The one place that picks concrete adapters for the services the HTTP layer calls. */
 @Configuration
 public class AppWiring {
+    private static final Logger LOG = LoggerFactory.getLogger(AppWiring.class);
+
     /**
      * The database pool, configured from {@code DB_*} settings.
      *
@@ -115,6 +134,112 @@ public class AppWiring {
     PronunciationFixService pronunciationFixService(
             PronunciationFixRepo fixes, TransactionTemplate transactions, Clock clock) {
         return new PronunciationFixService(fixes, transactions, clock);
+    }
+
+    /**
+     * Pack entries, their languages and volunteer terms.
+     *
+     * @param jdbc JDBC access
+     * @return the repository
+     */
+    @Bean
+    PackEntryRepo packEntryRepo(JdbcTemplate jdbc) {
+        return new PackEntryRepo(jdbc);
+    }
+
+    /**
+     * Saving, changing and withdrawing pack entries.
+     *
+     * @param entries the entry repository
+     * @param transactions transactions over the pool
+     * @param clock the wall clock
+     * @param packPublishing hears the language of each change to an entry that can alter its pack
+     * @return the service
+     */
+    @Bean
+    PackEntryService packEntryService(
+            PackEntryRepo entries, TransactionTemplate transactions, Clock clock, Consumer<String> packPublishing) {
+        return new PackEntryService(entries, transactions, clock, packPublishing);
+    }
+
+    /**
+     * Sends a language's pack to eDeng as a pull request, in the background, signed by the GitHub App. Without all of
+     * the App's settings nothing is published.
+     *
+     * @param entries the entry repository
+     * @param transactions transactions over the pool
+     * @param pool the database pool, which gives the publish lock its connection
+     * @param clock the wall clock
+     * @param appId the GitHub App's id
+     * @param installationId the id of its installation on the organization
+     * @param privateKey its private key in PEM form
+     * @return what takes the language to publish
+     */
+    @Bean
+    Consumer<String> packPublishing(
+            PackEntryRepo entries,
+            TransactionTemplate transactions,
+            HikariDataSource pool,
+            Clock clock,
+            @Value("${werger.github.app-id}") String appId,
+            @Value("${werger.github.installation-id}") String installationId,
+            @Value("${werger.github.private-key}") String privateKey) {
+        if (Stream.of(appId, installationId, privateKey).anyMatch(String::isBlank)) {
+            LOG.info("GitHub App settings are missing, so no language pack is published");
+            return language -> {};
+        }
+        RestClient http = HttpTimeouts.apply(RestClient.builder()).build();
+        GitHubAppToken token = new GitHubAppToken(http, appId, Long.parseLong(installationId), privateKey, clock);
+        GitHubPackTarget target = new GitHubPackTarget(new GitHubClient(http, token, "ZirekHQ", "eDeng"), "main");
+        AdvisoryPackLock lock = new AdvisoryPackLock(pool, Duration.ofSeconds(30));
+        return new PackPublishing(new PackPublisher(entries, target, transactions, lock)::publish);
+    }
+
+    /**
+     * Asks on start for a run of each language with entries, because a shutdown drops the runs that were waiting.
+     *
+     * @param entries the stored entries
+     * @param packPublishing what takes the language to publish
+     * @return the runner, which does not wait for the runs
+     */
+    @Bean
+    ApplicationRunner packCatchUp(PackEntryRepo entries, Consumer<String> packPublishing) {
+        return _ -> {
+            if (packPublishing instanceof PackPublishing publishing) {
+                publishing.catchUp(entries::languagesWithEntries);
+            }
+        };
+    }
+
+    /**
+     * Invitation links.
+     *
+     * @param jdbc JDBC access
+     * @return the repository
+     */
+    @Bean
+    InviteRepo inviteRepo(JdbcTemplate jdbc) {
+        return new InviteRepo(jdbc);
+    }
+
+    /**
+     * Making and accepting invitation links.
+     *
+     * @param invites the invite repository
+     * @param entries holds the speakers of each language
+     * @param transactions transactions over the pool
+     * @param clock the wall clock
+     * @param baseUrl the address of the site, which starts every link
+     * @return the service
+     */
+    @Bean
+    InviteService inviteService(
+            InviteRepo invites,
+            PackEntryRepo entries,
+            TransactionTemplate transactions,
+            Clock clock,
+            @Value("${werger.site.base-url}") String baseUrl) {
+        return new InviteService(invites, entries, transactions, clock, baseUrl);
     }
 
     /**

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Future;
+import javax.sql.DataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -45,6 +46,14 @@ public final class ItFixture implements AutoCloseable {
 
     public TransactionTemplate transactions() {
         return new TransactionTemplate(new DataSourceTransactionManager(pool));
+    }
+
+    public static String packLockNamespace() {
+        return AdvisoryPackLock.NAMESPACE;
+    }
+
+    public DataSource pool() {
+        return pool;
     }
 
     public JdbcTemplate jdbc() {
@@ -134,6 +143,9 @@ public final class ItFixture implements AutoCloseable {
     @Override
     public void close() {
         try {
+            createdUsers.forEach(this::deletePackRows);
+            // Only after every user's entries are gone: one user's entry can sit in another's language.
+            createdUsers.forEach(user -> jdbc.update("delete from languages where created_by = ?", user));
             String ownedItems = "select id from work_items where source_adapter = ?";
             jdbc.update("update work_items set pending_submission_id = null where source_adapter = ?", adapter);
             jdbc.update(
@@ -158,6 +170,26 @@ public final class ItFixture implements AutoCloseable {
         } finally {
             pool.close();
         }
+    }
+
+    private void deletePackRows(UUID user) {
+        jdbc.update(
+                "delete from pack_entry_reviews where reviewer_id = ? or entry_id in "
+                        + "(select id from pack_entries where submitter_id = ?)",
+                user,
+                user);
+        jdbc.update(
+                "update pack_entries set replaces_landed = null where replaces_landed in "
+                        + "(select id from pack_entries where submitter_id = ?)",
+                user);
+        jdbc.update(
+                "update pack_entries set supersedes = null where supersedes in "
+                        + "(select id from pack_entries where submitter_id = ?)",
+                user);
+        jdbc.update("delete from pack_entries where submitter_id = ?", user);
+        jdbc.update("delete from language_speakers where user_id = ?", user);
+        jdbc.update("delete from language_invites where inviter_id = ? or accepted_by = ?", user, user);
+        jdbc.update("delete from volunteer_terms where user_id = ?", user);
     }
 
     // A purged user has no auth_provider_ref, so the adapter-prefix clean-up above cannot reach their fixes.
