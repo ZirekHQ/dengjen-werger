@@ -214,12 +214,38 @@ it's enforced by convention and PR review only.
  file only if
  it is byte for byte what Werger renders from its own entries of that language,
  apart from the values of `min_engine`, `inventory_version` and `source`. Any
- other hand edit stops publishing for that language, and Werger closes its open
- pull request, which would overwrite that edit. A hand-edited `source`
+ other hand edit of `language.toml` stops Werger writing that file. Unless the
+ word file below is there, publishing stops for that language, and Werger closes
+ its open pull request, which would overwrite that edit. A hand-edited `source`
  line is merged: the next pull request names its parts and the contributors'
  sources, split at `; `. Without the GitHub App settings nothing is published.
  `POST /packs/render` returns the pack of unsaved entries and stores nothing;
  it answers 422 `no-spelling` when no spelling can be kept.
+* *A pack with hand-written parts gets its words in `volunteers.tsv`* (#172).
+ Werger reads `volunteers.tsv` beside `language.toml`, at the same commit, and
+ proposes only that file. It never writes such a `language.toml`. A maintainer
+ creates the file once, with exactly this line, a tab between the three names
+ and a newline at the end:
++
+----
+written	say	note
+----
++
+The maintainer also adds its `[[data]]` entry to `language.toml`, with
+`licence = "CC0-1.0"` and a `source`. Without the file, nothing is published, as
+above. Werger owns the file while it is byte for byte the header and the sorted
+rows of its own entries, without notes. A spelling gives one row: its written
+example, and its reading between slashes. Letter rules and sounds have no place
+in the file, so the pull request body lists them for the maintainer to add by
+hand. From `language.toml` Werger reads the `inventory`, `fold` and
+`tokens.joiners` that eDeng's word list loader uses, and leaves out a row that
+loader would refuse, or one that holds an email address; the body lists the
+entries left out. Two words are one when the loader takes them for one, and then
+the reading submitted last counts. Werger does not read `words.tsv`: eDeng's
+check stops on a word that is in both files and names both. A sound is never
+`landed` through this file, and a change of a letter rule or sound alone makes no
+pull request, since the file stays the same. A new source makes none either,
+because the file names none.
 * *A speaker invites another speaker by link* (#167). `POST
  /languages/{code}/invites` gives a speaker of the language, and no one else, a
  link `<base>/?invite=<token>` below `WERGER_BASE_URL`, never below the
