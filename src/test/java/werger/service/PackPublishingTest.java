@@ -179,6 +179,36 @@ class PackPublishingTest {
     }
 
     @Test
+    void a_retry_left_over_from_before_a_success_does_not_stand_in_for_the_next_one() {
+        Later later = new Later();
+        AtomicBoolean up = new AtomicBoolean();
+        BlockingQueue<String> runs = new LinkedBlockingQueue<>();
+        try (PackPublishing publishing = new PackPublishing(
+                language -> {
+                    // Read before the run shows itself, so the test cannot change the outcome under it.
+                    boolean answers = up.get();
+                    runs.add(language);
+                    return answers ? Result.ok(new PackPublication.UpToDate()) : down();
+                },
+                later)) {
+            publishing.accept("zxx");
+            take(runs);
+            Later.Delayed stale = later.next();
+            up.set(true);
+            publishing.accept("zxx");
+            take(runs);
+            up.set(false);
+            publishing.accept("zxx");
+            take(runs);
+
+            assertThat(later.next().delay()).isEqualTo(Duration.ofSeconds(30));
+            stale.task().run();
+            publishing.accept("end");
+            assertThat(take(runs)).isEqualTo("end");
+        }
+    }
+
+    @Test
     void a_retry_that_comes_due_after_shutdown_does_nothing() {
         Later later = new Later();
         AtomicInteger runs = new AtomicInteger();

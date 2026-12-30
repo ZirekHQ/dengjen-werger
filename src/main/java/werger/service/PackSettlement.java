@@ -158,7 +158,10 @@ final class PackSettlement {
     /** A dead entry the file no longer holds has left the pack. */
     private void dropDead() {
         next.values().stream()
-                .filter(row -> row.state().landed() && dead(row) && !held.test(row.entry()) && !stale(now.get(id(row))))
+                .filter(row -> row.state().landed()
+                        && PackRows.dead(row)
+                        && !held.test(row.entry())
+                        && !stale(now.get(id(row))))
                 .toList()
                 .forEach(row -> next.put(id(row), with(row, row.state(), false, row.supersededFrom())));
     }
@@ -235,10 +238,6 @@ final class PackSettlement {
             case PENDING_REVIEW, APPROVED, ONE_SPEAKER, LANDED -> true;
             case REJECTED, SUPERSEDED -> false;
         };
-    }
-
-    private static boolean dead(PackRow row) {
-        return row.supersededFrom().orElse(row.state().status()) == PackEntryStatus.REJECTED;
     }
 
     private List<PackRow> changed() {

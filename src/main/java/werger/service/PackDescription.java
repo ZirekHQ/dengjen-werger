@@ -19,11 +19,16 @@ final class PackDescription {
 
     private PackDescription() {}
 
-    /** Names what a reviewer has to check: {@code rows} are the pack's entries, {@code people} their submitters. */
-    static String of(List<PackRow> rows, List<Contributor> people, Optional<String> borrowedVoice) {
+    /**
+     * Names what a reviewer has to check: {@code rows} are the pack's entries, {@code dropped} those the file on main
+     * holds and this one cannot, {@code people} the submitters.
+     */
+    static String of(
+            List<PackRow> rows, List<PackRow> dropped, List<Contributor> people, Optional<String> borrowedVoice) {
         String text = Stream.of(
                         Optional.of("Licence: " + PackFile.LICENCE),
                         borrowedVoice.map(key -> "heard only in the borrowed voice `" + key + "`"),
+                        section("Left out of the pack:", dropped.stream().map(row -> line(row.entry()))),
                         section("One speaker only:", oneSpeaker(rows)),
                         section("Credits:", credits(people)),
                         section("Sources:", people.stream().map(Contributor::sources)))
@@ -57,7 +62,7 @@ final class PackDescription {
                 .sorted();
     }
 
-    private static Optional<String> name(Credit credit) {
+    static Optional<String> name(Credit credit) {
         return switch (credit) {
             case Credit.Named(String name) -> Optional.of(name);
             case Credit.Alias(String alias) -> Optional.of(alias);

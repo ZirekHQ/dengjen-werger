@@ -384,6 +384,18 @@ class PackPublisherTest {
     }
 
     @Test
+    void a_spelling_the_file_holds_that_loses_its_sound_is_named_in_the_description() {
+        base();
+        PackEntry removed = row(PackEntries.vowel("a"), PackEntryStatus.REJECTED, true);
+        PackEntry lost = row(spelling("q", "a"), PackEntryStatus.LANDED, true);
+        target.content = Optional.of(packOf(removed, lost));
+
+        assertThat(publish()).isEqualTo(new PackPublication.Proposed(PULL, List.of()));
+
+        assertThat(target.descriptions.getFirst()).contains("Left out of the pack:\nspelling q (");
+    }
+
+    @Test
     void a_removed_landed_entry_makes_a_proposal() {
         PackEntry a = vowel("a");
         PackEntry e = vowel("e");

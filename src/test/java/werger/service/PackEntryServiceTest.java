@@ -390,10 +390,37 @@ class PackEntryServiceTest {
 
     @Test
     void a_new_entry_with_an_email_address_is_refused() {
-        for (PackEntry draft : HOLDING_AN_ADDRESS) {
-            assertThat(service.save(SPEAKER, draft)).isEqualTo(Result.err(new EntryError.EmailAddress()));
+        List<String> fields = List.of("letters", "exampleWritten", "exampleWord", "symbol", "sounds", "exampleSaid");
+        for (int i = 0; i < fields.size(); i++) {
+            assertThat(service.save(SPEAKER, HOLDING_AN_ADDRESS.get(i)))
+                    .isEqualTo(Result.err(new EntryError.EmailAddress(fields.get(i))));
         }
         assertThat(entries.rows).isEmpty();
+    }
+
+    @Test
+    void an_address_in_a_note_is_refused_and_the_field_is_named() {
+        PackEntry noted = new PackEntry.Sound(
+                UUID.randomUUID(),
+                "kmr",
+                UUID.randomUUID(),
+                Instant.EPOCH,
+                Optional.of("write me@example.org"),
+                "a",
+                SoundClass.VOWEL,
+                "word");
+
+        assertThat(service.save(SPEAKER, noted)).isEqualTo(Result.err(new EntryError.EmailAddress("note")));
+    }
+
+    @Test
+    void an_address_in_the_terms_is_refused_and_the_field_is_named() {
+        assertThat(service.acceptTerms(SPEAKER, "ask me@example.org", new Credit.None()))
+                .isEqualTo(Result.err(new EntryError.EmailAddress("sources")));
+        assertThat(service.acceptTerms(SPEAKER, "my own speech", new Credit.Named("me@example.org")))
+                .isEqualTo(Result.err(new EntryError.EmailAddress("creditText")));
+        assertThat(service.acceptTerms(SPEAKER, "my own speech", new Credit.Alias("me@example.org")))
+                .isEqualTo(Result.err(new EntryError.EmailAddress("creditText")));
     }
 
     @Test
@@ -401,7 +428,7 @@ class PackEntryServiceTest {
         PackEntry old = saved(SPEAKER, "a");
 
         assertThat(service.replace(SPEAKER, old.id(), spellingWith("a", "me@example.org")))
-                .isEqualTo(Result.err(new EntryError.EmailAddress()));
+                .isEqualTo(Result.err(new EntryError.EmailAddress("exampleWritten")));
         assertThat(status(old)).isEqualTo(PackEntryStatus.PENDING_REVIEW);
         assertThat(entries.rows).hasSize(1);
     }

@@ -50,7 +50,19 @@ public class PackEntryService {
     }
 
     public Result<EntryError, Void> acceptTerms(User by, String sources, Credit credit) {
+        Optional<String> field = Emails.in(sources)
+                ? Optional.of("sources")
+                : PackDescription.name(credit).filter(Emails::in).map(_ -> "creditText");
+        if (field.isPresent()) {
+            return Result.err(new EntryError.EmailAddress(field.get()));
+        }
         return entries.saveTerms(by.id(), sources, credit) ? Result.ok(null) : Result.err(new EntryError.NotActive());
+    }
+
+    private static Optional<EntryError> address(PackEntry entry) {
+        return PackInventory.addressField(entry)
+                .or(() -> entry.note().filter(Emails::in).map(_ -> "note"))
+                .map(EntryError.EmailAddress::new);
     }
 
     public Result<EntryError, Language> addLanguage(User by, Language language) {
@@ -70,9 +82,10 @@ public class PackEntryService {
             return Result.err(new EntryError.TermsMissing());
         }
         PackEntry entry = stamped(draft, by.id());
-        // The pack is public, so it takes no address; publishing checks again.
-        if (PackInventory.holdsAddress(entry)) {
-            return Result.err(new EntryError.EmailAddress());
+        // The pack is public, so no field takes an address; publishing checks what it writes again.
+        Optional<EntryError> refused = address(entry);
+        if (refused.isPresent()) {
+            return Result.err(refused.get());
         }
         return atomically(() -> store(by, entry));
     }
@@ -93,8 +106,9 @@ public class PackEntryService {
             when old.entry().getClass() != draft.getClass() -> Result.err(new EntryError.Conflict());
             case Result.Ok<EntryError, EntryView> _ -> {
                 PackEntry entry = stamped(draft, by.id());
-                if (PackInventory.holdsAddress(entry)) {
-                    yield Result.err(new EntryError.EmailAddress());
+                Optional<EntryError> refused = address(entry);
+                if (refused.isPresent()) {
+                    yield Result.err(refused.get());
                 }
                 yield announced(entry.language(), atomically(() -> swap(id, entry)));
             }

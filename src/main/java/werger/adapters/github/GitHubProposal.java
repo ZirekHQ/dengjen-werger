@@ -49,12 +49,17 @@ record GitHubProposal(String branch, String path, String title) {
             github.pointBranch(branch, commit);
         }
         require(held);
-        return open.map(pull -> {
-                    github.updatePull(pull.number(), base, description);
-                    return pull.htmlUrl();
-                })
+        return open.map(pull -> update(github, pull, base, description))
                 .orElseGet(() ->
                         github.createPull(title, branch, base, description).htmlUrl());
+    }
+
+    private static URI update(GitHubClient github, GitHubClient.Pull pull, String base, String description) {
+        // A commit pushed after a merge is in no pull request; the next run opens one for it.
+        if (!github.updatePull(pull.number(), base, description)) {
+            throw new PullClosed();
+        }
+        return pull.htmlUrl();
     }
 
     /** Stops the call under {@link #attempt} before its next change, once {@code held} answers false. */
@@ -65,6 +70,10 @@ record GitHubProposal(String branch, String path, String title) {
     }
 
     private static final class LockLost extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+    }
+
+    private static final class PullClosed extends RuntimeException {
         private static final long serialVersionUID = 1L;
     }
 
@@ -81,6 +90,8 @@ record GitHubProposal(String branch, String path, String title) {
             return Result.ok(call.get());
         } catch (LockLost _) {
             return Result.err(new SourceError.Transient("the publish lock was lost"));
+        } catch (PullClosed _) {
+            return Result.err(new SourceError.Transient("the pull request was closed during the run"));
         } catch (RestClientResponseException e) {
             return Result.err(toError(e));
         } catch (RestClientException e) {

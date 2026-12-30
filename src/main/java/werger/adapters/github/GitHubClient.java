@@ -35,6 +35,8 @@ public class GitHubClient {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Pull(long number, @JsonProperty("html_url") URI htmlUrl, GitObject head) {}
 
+    private record PullState(String state) {}
+
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Created(String sha) {}
 
@@ -160,9 +162,20 @@ public class GitHubClient {
     /**
      * Replaces the description of pull request {@code number} and points it back at {@code base}, in case someone
      * retargeted it: one call, so the pull request never says one thing while targeting another branch.
+     *
+     * @return whether the pull request is still open; one merged or closed meanwhile takes the change too
      */
-    public void updatePull(long number, String base, String body) {
-        send(HttpMethod.PATCH, at("pulls/" + number).build().toUri(), Map.of("base", base, "body", body));
+    public boolean updatePull(long number, String base, String body) {
+        PullState pull = http.patch()
+                .uri(at("pulls/" + number).build().toUri())
+                .headers(h -> headers(h, JSON))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("base", base, "body", body))
+                .retrieve()
+                .body(PullState.class);
+        return Optional.ofNullable(pull)
+                .map(answer -> !"closed".equals(answer.state()))
+                .orElse(true);
     }
 
     /** Closes pull request {@code number} and leaves its branch. */

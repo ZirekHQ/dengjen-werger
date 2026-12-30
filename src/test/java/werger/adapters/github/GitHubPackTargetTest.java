@@ -217,6 +217,22 @@ class GitHubPackTargetTest {
     }
 
     @Test
+    void a_pull_request_merged_while_it_was_updated_asks_for_another_run() {
+        expectOpenPulls(PULL);
+        server.expect(requestTo(REPO + "git/commits/old-proposal"))
+                .andRespond(withSuccess(
+                        "{\"sha\":\"old-proposal\",\"tree\":{\"sha\":\"t\"},\"parents\":[{\"sha\":\"main-sha\"}]}",
+                        MediaType.APPLICATION_JSON));
+        expectFile(CRATE, BRANCH, "pack");
+        server.expect(requestTo(REPO + "pulls/7"))
+                .andRespond(withSuccess("{\"state\":\"closed\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(propose(Optional.of("old"), CRATE, () -> true))
+                .isEqualTo(Result.err(new SourceError.Transient("the pull request was closed during the run")));
+        server.verify();
+    }
+
+    @Test
     void a_refusal_is_a_value_and_not_an_exception() {
         server.expect(requestTo(REPO + "git/ref/heads/main")).andRespond(withStatus(HttpStatus.UNAUTHORIZED));
 

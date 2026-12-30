@@ -133,7 +133,7 @@ class PackEntryControllerTest {
 
     @Test
     void aRefusedEmailAddressIsUnprocessableAndNamed() throws Exception {
-        when(service.save(eq(ACTIVE), any())).thenReturn(Result.err(new EntryError.EmailAddress()));
+        when(service.save(eq(ACTIVE), any())).thenReturn(Result.err(new EntryError.EmailAddress("note")));
 
         mvc.perform(signedIn(post(ENTRIES), SOUND_JSON))
                 .andExpect(status().isUnprocessableContent())

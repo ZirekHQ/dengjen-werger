@@ -91,7 +91,11 @@ public class PackPublisher {
         Set<PackEntry> rendered = Set.copyOf(kept);
         List<PackRow> rows =
                 inPack.stream().filter(row -> rendered.contains(row.entry())).toList();
-        return propose(language, snapshot, existing, rows, held);
+        List<PackRow> dropped = inPack.stream()
+                .filter(row -> !rendered.contains(row.entry()))
+                .filter(row -> existing.map(pack -> pack.holds(row.entry())).orElse(false))
+                .toList();
+        return propose(language, snapshot, existing, rows, dropped, held);
     }
 
     /** Closes the open pull request, if any: this run proposes nothing, so its content no longer stands. */
@@ -106,10 +110,11 @@ public class PackPublisher {
             PackTarget.Snapshot snapshot,
             Optional<ExistingPack> existing,
             List<PackRow> rows,
+            List<PackRow> dropped,
             BooleanSupplier held) {
         List<Contributor> people = contributorsOf(language, rows);
         String content = PackFile.render(language, entriesOf(rows), header(existing, people));
-        String description = PackDescription.of(rows, people, borrowedVoice(language, snapshot));
+        String description = PackDescription.of(rows, dropped, people, borrowedVoice(language, snapshot));
         List<UUID> waiting = rows.stream()
                 .filter(row -> !row.state().landed())
                 .map(row -> row.entry().id())

@@ -21,8 +21,8 @@ import werger.ports.SourceError;
 
 /**
  * Publishes a language's pack in the background, so that the caller never waits and never sees a failure. Runs do not
- * overlap, and a request made during a run leads to a later one. A run that fails for a passing reason is asked for
- * again, after a delay that doubles with each further failure of the language up to an hour.
+ * overlap, and a request made during a run leads to a later one. A run that ends in a transient error or an exception
+ * is asked for again, after a delay that doubles with each further failure of the language up to an hour.
  */
 public class PackPublishing implements Consumer<String>, AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(PackPublishing.class);
@@ -36,7 +36,7 @@ public class PackPublishing implements Consumer<String>, AutoCloseable {
     private final ExecutorService worker =
             Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
     private final Set<String> waiting = ConcurrentHashMap.newKeySet();
-    private final Set<String> retrying = ConcurrentHashMap.newKeySet();
+    private final Map<String, Object> retrying = new ConcurrentHashMap<>();
     private final Map<String, Integer> failures = new ConcurrentHashMap<>();
 
     public PackPublishing(Function<String, Result<SourceError, PackPublication>> publish) {
@@ -106,17 +106,23 @@ public class PackPublishing implements Consumer<String>, AutoCloseable {
             case Result.Err<SourceError, PackPublication>(SourceError.Transient _) -> retry(language);
             // The other server may have read the entries before the one that asked for this run.
             case Result.Ok<SourceError, PackPublication>(PackPublication.Busy _) -> accept(language);
-            default -> failures.remove(language);
+            default -> {
+                failures.remove(language);
+                retrying.remove(language);
+            }
         }
     }
 
     /** One retry waits for a language at a time, however many of its runs fail. */
     private void retry(String language) {
         int failed = failures.merge(language, 1, Integer::sum);
-        if (retrying.add(language)) {
+        Object retry = new Object();
+        if (retrying.putIfAbsent(language, retry) == null) {
             later.accept(delay(failed), () -> {
-                retrying.remove(language);
-                accept(language);
+                // A success since this one was scheduled has cancelled it.
+                if (retrying.remove(language, retry)) {
+                    accept(language);
+                }
             });
         }
     }

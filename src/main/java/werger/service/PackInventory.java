@@ -2,6 +2,7 @@ package werger.service;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -49,17 +50,25 @@ record PackInventory(List<String> vowels, List<String> consonants) {
     }
 
     static boolean holdsAddress(PackEntry entry) {
-        Stream<String> texts = switch (entry) {
-            case PackEntry.Sound sound -> Stream.of(sound.symbol(), sound.exampleWord());
+        return addressField(entry).isPresent();
+    }
+
+    /** The request field of the first text eDeng would get that holds an email address. */
+    static Optional<String> addressField(PackEntry entry) {
+        Stream<Text> texts = switch (entry) {
+            case PackEntry.Sound sound ->
+                Stream.of(new Text("symbol", sound.symbol()), new Text("exampleWord", sound.exampleWord()));
             case PackEntry.Spelling spelling ->
                 Stream.of(
-                        spelling.letters(),
-                        String.join("", spelling.sounds()),
-                        spelling.exampleWritten(),
-                        String.join("", spelling.exampleSaid()));
+                        new Text("letters", spelling.letters()),
+                        new Text("sounds", String.join("", spelling.sounds())),
+                        new Text("exampleWritten", spelling.exampleWritten()),
+                        new Text("exampleSaid", String.join("", spelling.exampleSaid())));
         };
-        return texts.anyMatch(Emails::in);
+        return texts.filter(text -> Emails.in(text.value())).map(Text::field).findFirst();
     }
+
+    private record Text(String field, String value) {}
 
     /**
      * How many sounds the joined {@code elements} split into, longest symbol first. Empty when an element is no sound or

@@ -725,6 +725,38 @@ class PackPublisherIT {
     }
 
     @Test
+    void a_rejected_landed_entry_stays_out_of_the_pack_after_it_is_replaced() {
+        User author = author();
+        PackEntry x = landedSpelling(author);
+        confirmed(service.save(author, spellingDraft("y", "m")).fold(error -> null, entry -> entry));
+        mergePack();
+        publish();
+        reject(x);
+        reject(x);
+        PackEntry pending = replaced(author, x, spellingDraft("x", "a"));
+
+        publish();
+
+        assertThat(target.proposed.getLast()).contains("\"y\"").doesNotContain("\"x\"");
+        assertThat(state(pending).status()).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+    }
+
+    @Test
+    void a_merged_change_whose_change_was_withdrawn_before_a_run_is_the_landed_entry() {
+        User author = author();
+        PackEntry a = landedSpelling(author);
+        PackEntry b = confirmed(replaced(author, a, spellingDraft("x", "a")));
+        mergePack();
+        PackEntry c = replaced(author, b, spellingDraft("x", "e"));
+        assertThat(service.withdraw(author, c.id())).isInstanceOf(Result.Ok.class);
+
+        assertNothingOld();
+
+        assertOnlyLanded(b, a, c);
+        assertLandedAgain(b);
+    }
+
+    @Test
     void a_merged_change_that_was_changed_again_is_the_landed_entry() {
         User author = author();
         PackEntry a = landedSpelling(author);
