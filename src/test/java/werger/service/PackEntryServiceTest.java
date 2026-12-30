@@ -175,15 +175,16 @@ class PackEntryServiceTest {
 
         @Override
         public boolean withdraw(UUID id) {
-            return move(id, Set.of(PackEntryStatus.SUPERSEDED, PackEntryStatus.LANDED));
+            return !landed.contains(id) && move(id, Set.of(PackEntryStatus.SUPERSEDED, PackEntryStatus.LANDED));
         }
 
         final Map<UUID, Integer> rounds = new LinkedHashMap<>();
+        final Set<UUID> landed = new LinkedHashSet<>();
 
         @Override
         public Optional<ReviewState> reviewState(UUID id) {
             return find(id).map(view ->
-                    new ReviewState(view.status(), Optional.empty(), rounds.getOrDefault(id, 1), false));
+                    new ReviewState(view.status(), Optional.empty(), rounds.getOrDefault(id, 1), landed.contains(id)));
         }
 
         void set(UUID id, PackEntryStatus status) {
@@ -579,6 +580,25 @@ class PackEntryServiceTest {
         assertThat(asked).containsExactly("kmr", "kmr");
         assertThat(status(approved)).isEqualTo(PackEntryStatus.APPROVED);
         assertThat(status(reopened)).isEqualTo(PackEntryStatus.PENDING_REVIEW);
+    }
+
+    @Test
+    void a_withdrawn_or_landed_entry_is_refused_without_asking_edeng() {
+        PackEntry withdrawn = saved(SPEAKER, "ç");
+        entries.set(withdrawn.id(), PackEntryStatus.SUPERSEDED);
+        PackEntry landed = saved(SPEAKER, "ş");
+        entries.set(landed.id(), PackEntryStatus.LANDED);
+        entries.landed.add(landed.id());
+        PackEntry reopened = saved(SPEAKER, "ê");
+        entries.rounds.put(reopened.id(), 2);
+        entries.landed.add(reopened.id());
+        PackEntryService unasked = checking(language -> {
+            throw new AssertionError("nothing left to check");
+        });
+
+        for (PackEntry entry : List.of(withdrawn, landed, reopened)) {
+            assertThat(unasked.withdraw(SPEAKER, entry.id())).isEqualTo(Result.err(new EntryError.Conflict()));
+        }
     }
 
     @Test

@@ -27,9 +27,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -532,6 +534,69 @@ class PackPublisherIT {
         assertThat(target.proposed.getLast()).doesNotContain("\"a\"");
         assertThat(state(a).status()).isEqualTo(PackEntryStatus.SUPERSEDED);
         assertThat(state(a).landed()).isFalse();
+    }
+
+    @Test
+    void concurrent_withdrawals_leave_the_database_pool_to_other_requests() throws Exception {
+        User author = author();
+        List<PackEntry> waiting = IntStream.range(0, 12)
+                .mapToObj(n -> confirmed(vowel(String.valueOf((char) ('n' + n)))))
+                .toList();
+        target.onCurrent = PackPublisherIT::answerSlowly;
+        try (HikariDataSource pool = Db.lazyPooled(DbConfig.fromEnv(name -> Optional.ofNullable(System.getenv(name))));
+                ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            PackEntryService checking = serviceOver(pool);
+
+            var results = waiting.stream()
+                    .map(entry -> executor.submit(() -> checking.withdraw(author, entry.id())))
+                    .toList();
+            Duration slowest = slowestProbe(new JdbcTemplate(pool), results);
+
+            assertThat(slowest).isLessThan(Duration.ofMillis(500));
+            for (Future<Result<EntryError, Void>> result : results) {
+                assertThat(result.get()).matches(PackPublisherIT::withdrawnOrUnchecked);
+            }
+        }
+    }
+
+    /** The service as production runs it, with everything on {@code pool}. */
+    private PackEntryService serviceOver(HikariDataSource pool) {
+        var jdbc = new JdbcTemplate(pool);
+        var transactions = new TransactionTemplate(new DataSourceTransactionManager(pool));
+        var stored = new PackEntryRepo(jdbc);
+        var onPool = new PackPublisher(
+                stored,
+                new HandRuleRepo(jdbc),
+                target,
+                transactions,
+                new AdvisoryPackLock(pool, Duration.ofSeconds(30)));
+        return new PackEntryService(
+                stored,
+                new AccountGuard(new UserRepo(jdbc), transactions),
+                Clock.systemUTC(),
+                _ -> {},
+                new OneAtATimeLandingCheck(onPool::recordLanded, Duration.ofSeconds(10)));
+    }
+
+    private static <T> Duration slowestProbe(JdbcTemplate jdbc, List<Future<T>> running) {
+        Duration slowest = Duration.ZERO;
+        while (!running.stream().allMatch(Future::isDone)) {
+            long start = System.nanoTime();
+            jdbc.queryForObject("select 1", Integer.class);
+            Duration took = Duration.ofNanos(System.nanoTime() - start);
+            slowest = took.compareTo(slowest) > 0 ? took : slowest;
+            LockSupport.parkNanos(Duration.ofMillis(20).toNanos());
+        }
+        return slowest;
+    }
+
+    // The slow GitHub read itself, not a wait for another thread.
+    private static void answerSlowly() {
+        LockSupport.parkNanos(Duration.ofSeconds(1).toNanos());
+    }
+
+    private static boolean withdrawnOrUnchecked(Result<EntryError, Void> result) {
+        return result.fold(EntryError.PackUnchecked.class::isInstance, _ -> true);
     }
 
     private User account(UUID id, Role role) {

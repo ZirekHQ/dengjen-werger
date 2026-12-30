@@ -151,17 +151,21 @@ public class PackEntryService {
 
     private Result<EntryError, Void> withdrawChecked(UUID actor, EntryView old) {
         String language = old.entry().language();
-        if (mayBeProposed(old) && !landing.recordLanded(language)) {
+        if (needsCheck(old) && !landing.recordLanded(language)) {
             return Result.err(new EntryError.PackUnchecked());
         }
         return announced(language, atomically(actor, () -> takeBack(old.entry().id())));
     }
 
-    /** False for an entry still waiting for its first verdict, which no pull request has held. */
-    private boolean mayBeProposed(EntryView view) {
-        return view.status() != PackEntryStatus.PENDING_REVIEW
-                || entries.reviewState(view.entry().id())
-                        .filter(state -> state.round() > 1 || state.landed())
+    /**
+     * True when a pull request can have held the entry, and the answer can still change: it is neither withdrawn nor
+     * recorded as landed. No pull request has held an entry that waits for its first verdict.
+     */
+    private boolean needsCheck(EntryView view) {
+        return view.status() != PackEntryStatus.SUPERSEDED
+                && entries.reviewState(view.entry().id())
+                        .filter(state -> !state.landed())
+                        .filter(state -> view.status() != PackEntryStatus.PENDING_REVIEW || state.round() > 1)
                         .isPresent();
     }
 

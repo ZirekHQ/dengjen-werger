@@ -22,6 +22,7 @@ import werger.adapters.github.GitHubAppToken;
 import werger.adapters.github.GitHubClient;
 import werger.adapters.github.GitHubPackTarget;
 import werger.service.LandingCheck;
+import werger.service.OneAtATimeLandingCheck;
 import werger.service.PackPublisher;
 import werger.service.PackPublishing;
 
@@ -81,7 +82,8 @@ public class PublishingWiring {
     }
 
     /**
-     * Records what eDeng has merged, before a withdrawal. Without a publisher there is nothing to record.
+     * Records what eDeng has merged, before a withdrawal, one call at a time. Without a publisher there is nothing to
+     * record.
      *
      * @param eDeng the publisher, if there is one
      * @return the check
@@ -89,7 +91,8 @@ public class PublishingWiring {
     @Bean
     LandingCheck landingCheck(EDeng eDeng) {
         return eDeng.publisher()
-                .<LandingCheck>map(publisher -> publisher::recordLanded)
+                .<LandingCheck>map(
+                        publisher -> new OneAtATimeLandingCheck(publisher::recordLanded, Duration.ofSeconds(10)))
                 .orElseGet(() -> language -> true);
     }
 

@@ -135,7 +135,11 @@ it's enforced by convention and PR review only.
  applies, and settles the entries under the publish lock, proposing and closing
  nothing. When eDeng cannot be read or the lock stays taken, nothing changes and
  the call answers 503 `pack-unchecked`. An entry still waiting for its first
- verdict is not checked, because no pull request has held it. The check and the
+ verdict is not checked, because no pull request has held it, and neither is one
+already withdrawn or recorded as landed, because the answer cannot change. One
+withdrawal check runs at a time on a server (`OneAtATimeLandingCheck`). The
+others wait without a database connection and answer 503 after ten seconds, so
+withdrawals cannot use up the pool. The check and the
  withdrawal are not one step: an entry merged between them is withdrawn, and the
  next run proposes its removal. A change of a landed entry records it in
  `replaces_landed`, and later changes inherit the reference. Withdrawing or
