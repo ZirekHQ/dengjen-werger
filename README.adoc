@@ -75,6 +75,8 @@ Postgres that matches the database defaults:
 |The site's own address, an `http` or `https` URL that starts every invitation link; defaults to `http://localhost:8080`
 |`DENGJEN_GRPC_TARGET`
 |Where `dengjen-tts-grpc` listens, as `host:port`; defaults to `localhost:49314`. The server binds loopback only, so it runs beside Werger
+|`DENGJEN_GRPC_AUTH_TOKEN`
+|The access token that `dengjen-tts-grpc` reads from the same variable; Werger sends it with every call. Only the characters `!` to `~`, or the server does not start. Leave it unset only when the gRPC server runs with `DENGJEN_GRPC_ALLOW_UNAUTHENTICATED=1`
 |`DENGJEN_VOICE_CONFIG`
 |The voice's `.onnx.json` path as the gRPC server sees it. Unset, the page shows the sentences but has no audio
 |`DENGJEN_VOICES_DIR`

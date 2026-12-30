@@ -31,6 +31,7 @@ import werger.adapters.db.UserRepo;
 import werger.adapters.db.WorkItemRepo;
 import werger.adapters.dengjen.DengjenBaseVoices;
 import werger.adapters.dengjen.DengjenGrpcSynthesizer;
+import werger.adapters.dengjen.EngineAuth;
 import werger.adapters.github.GitHubAppToken;
 import werger.adapters.github.GitHubClient;
 import werger.adapters.github.GitHubPackTarget;
@@ -341,11 +342,17 @@ public class AppWiring {
      * Nothing connects until the first call.
      *
      * @param target the server's {@code host:port}
+     * @param authToken the server's access token; blank when the server asks for none
      * @return the channel, shut down by Spring on exit
      */
     @Bean(destroyMethod = "shutdownNow")
-    ManagedChannel dengjenChannel(@Value("${werger.speech.grpc-target}") String target) {
-        return ManagedChannelBuilder.forTarget(target).usePlaintext().build();
+    ManagedChannel dengjenChannel(
+            @Value("${werger.speech.grpc-target}") String target,
+            @Value("${werger.speech.auth-token}") String authToken) {
+        return ManagedChannelBuilder.forTarget(target)
+                .usePlaintext()
+                .intercept(new EngineAuth(authToken))
+                .build();
     }
 
     /**
