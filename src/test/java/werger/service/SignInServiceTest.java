@@ -90,7 +90,9 @@ class SignInServiceTest {
     void anAccountThatIsMissingWithoutADeletionIsADefect() {
         StubUsers users = new StubUsers(Optional.empty(), List.of()) {
             @Override
-            public void provision(String subject) {}
+            public Optional<User> findByAuthProviderRef(String subject) {
+                return Optional.empty();
+            }
         };
         SignInService service = new SignInService(users, NoTransactions.template());
 
