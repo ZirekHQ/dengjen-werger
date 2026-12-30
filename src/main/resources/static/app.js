@@ -588,7 +588,10 @@ function checkedSettings(settings) {
   if (!project || !settings.publishableKey) {
     throw new SyntaxError("not the page settings");
   }
-  return { supabaseUrl: `https://${project}.supabase.co`, publishableKey: settings.publishableKey };
+  return {
+    supabaseUrl: `https://${encodeURIComponent(project)}.supabase.co`,
+    publishableKey: settings.publishableKey,
+  };
 }
 
 async function fetchConfig() {
