@@ -13,7 +13,8 @@ function say(message) {
 
 function saved() {
   try {
-    return JSON.parse(localStorage.getItem(STORE));
+    const session = JSON.parse(localStorage.getItem(STORE));
+    return session?.account ? session : null;
   } catch {
     return null;
   }
@@ -29,12 +30,16 @@ function token(value) {
   return value;
 }
 
+const ACCOUNT = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
 function save(session) {
   const lifetime = Number.parseInt(session.expires_in, 10);
-  if (!Number.isSafeInteger(lifetime) || lifetime <= 0) {
+  const id = ACCOUNT.exec(session.user?.id)?.[0];
+  if (!Number.isSafeInteger(lifetime) || lifetime <= 0 || !id) {
     throw new Error("not a Supabase session");
   }
   localStorage.setItem(STORE, JSON.stringify({
+    account: id,
     accessToken: token(session.access_token),
     refreshToken: token(session.refresh_token),
     expiresAt: Date.now() + lifetime * 1000,
@@ -90,16 +95,25 @@ async function auth(path, body) {
   return response.status === 204 ? null : response.json();
 }
 
+// The volunteer's request never left the page. A renewal request before it may have.
+class NotSent extends Error {}
+class NotRenewed extends NotSent {}
+class AccountChanged extends NotSent {}
+
+// All tabs share one saved session, so a sign-in in another tab can replace the account this tab shows.
+let account;
+
 function currentToken() {
   const session = saved();
   if (!session) {
     say("You are signed out. Sign in again.");
     return null;
   }
+  if (session.account !== account) {
+    throw new AccountChanged();
+  }
   return session.accessToken;
 }
-
-class NotRenewed extends Error {}
 
 // Another tab may have replaced the session being renewed, so both functions compare before they write.
 const isStillSaved = (refreshToken) => saved()?.refreshToken === refreshToken;
@@ -138,7 +152,7 @@ let renewal;
 
 async function accessToken() {
   const session = saved();
-  if (!session || session.expiresAt - Date.now() > 60_000) {
+  if (!session || session.account !== account || session.expiresAt - Date.now() > 60_000) {
     return currentToken();
   }
   renewal ??= renew(session.refreshToken).finally(() => {
@@ -176,7 +190,7 @@ const problem = async (response) => explain(await problemBody(response), respons
 
 // Turns a request that got no usable answer into a value. Callers catch only the request, never the rendering.
 function unanswered(error) {
-  if (!(error instanceof SignedOut || error instanceof NotRenewed)) {
+  if (!(error instanceof SignedOut || error instanceof NotSent)) {
     console.error(error);
   }
   return { error };
@@ -186,14 +200,24 @@ function reason(error) {
   if (error instanceof NotRenewed) {
     return `your session could not be renewed, because ${reason(error.cause)}`;
   }
+  if (error instanceof AccountChanged) {
+    return "another account signed in on this browser";
+  }
   if (error instanceof AuthError) {
     return `the server answered ${error.status}`;
   }
   return error instanceof TypeError ? "the server could not be reached" : "the page could not read the answer";
 }
 
+function nextStep(error) {
+  if (error instanceof AccountChanged) {
+    return " Reload the page.";
+  }
+  return error instanceof NotRenewed ? " Try again." : "";
+}
+
 // A signed-out volunteer has already been told why.
-function sayFailure(what, error, advice = error instanceof NotRenewed ? " Try again." : "") {
+function sayFailure(what, error, advice = nextStep(error)) {
   if (!(error instanceof SignedOut)) {
     say(`${what}: ${reason(error)}.${advice}`);
   }
@@ -208,7 +232,7 @@ function sayProblem(what, { message, error }, advice) {
 }
 
 function sayUnsaved(error, notSent, unclear, advice) {
-  if (error instanceof NotRenewed) {
+  if (error instanceof NotSent) {
     sayFailure(notSent, error);
   } else {
     sayFailure(unclear, error, advice);
@@ -408,6 +432,11 @@ $("google").addEventListener("click", () => {
 });
 
 $("sign-out").addEventListener("click", () => {
+  const session = saved();
+  if (session && session.account !== account) {
+    sayFailure("Not signed out", new AccountChanged());
+    return;
+  }
   localStorage.removeItem(STORE);
   showSignIn();
   say("Signed out.");
@@ -523,9 +552,9 @@ function sayNoDecision({ unclear, error }, word) {
   const retry = word ? "" : " You can try again.";
   if (unclear) {
     say(`${unsure}: ${unclear}.${retry}`);
-  } else if (error instanceof NotRenewed) {
+  } else if (error instanceof NotSent) {
     const notSaved = word ? `Your review of ${word} was not saved` : "Not saved";
-    sayFailure(notSaved, error, word ? "" : undefined);
+    sayFailure(notSaved, error, word && error instanceof NotRenewed ? "" : undefined);
   } else {
     sayFailure(unsure, error, retry);
   }
@@ -572,7 +601,9 @@ async function fetchConfig() {
 
 async function openSession() {
   await takeSessionFromUrl();
-  if (saved()) {
+  const session = saved();
+  if (session) {
+    account = session.account;
     await showSignedIn();
   } else {
     showSignIn();
