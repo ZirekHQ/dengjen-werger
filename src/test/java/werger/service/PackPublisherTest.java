@@ -555,6 +555,19 @@ class PackPublisherTest {
     }
 
     @Test
+    void the_fallback_text_as_a_contributed_source_is_not_proposed_again_after_the_merge() {
+        PackEntry a = vowel("a");
+        target.content = Optional.of(packOf(a).replace("Knowledge of volunteers on Werger", "an older source"));
+        base();
+        row(a, PackEntryStatus.LANDED, true);
+        contributor(a, "Knowledge of volunteers on Werger; a newer source", new Credit.None());
+        publish();
+        target.content = Optional.of(target.proposed.getFirst());
+
+        assertThat(publish()).isEqualTo(new PackPublication.UpToDate());
+    }
+
+    @Test
     void the_cut_note_counts_lines_not_entries() {
         base();
         PackEntry a = approved(vowel("a"));
