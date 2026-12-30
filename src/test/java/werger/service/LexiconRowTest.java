@@ -80,6 +80,50 @@ class LexiconRowTest {
     }
 
     @Test
+    void aWordOfAHundredCharactersIsTheLongestAccepted() {
+        assertThat(LexiconRow.parseWritten("a".repeat(100))).isEqualTo(Result.ok("a".repeat(100)));
+        assertThat(LexiconRow.parseWritten("a".repeat(101)))
+                .isEqualTo(Result.err(new LexiconRowError.TooLong(LexiconRowError.Column.WRITTEN, 100)));
+    }
+
+    @Test
+    void aPronunciationOfThreeHundredCharactersIsTheLongestAccepted() {
+        assertThat(LexiconRow.parseSay("a".repeat(300)))
+                .isEqualTo(Result.ok(new PronunciationSay.Respelling("a".repeat(300))));
+        assertThat(LexiconRow.parseSay("a".repeat(301)))
+                .isEqualTo(Result.err(new LexiconRowError.TooLong(LexiconRowError.Column.SAY, 300)));
+    }
+
+    @Test
+    void aNoteOfAThousandCharactersIsTheLongestAccepted() {
+        assertThat(LexiconRow.parseNote(Optional.of("a".repeat(1_000))))
+                .isEqualTo(Result.ok(Optional.of("a".repeat(1_000))));
+        assertThat(LexiconRow.parseNote(Optional.of("a".repeat(1_001))))
+                .isEqualTo(Result.err(new LexiconRowError.TooLong(LexiconRowError.Column.NOTE, 1_000)));
+    }
+
+    @Test
+    void aBlankOrMissingNoteIsAbsent() {
+        assertThat(LexiconRow.parseNote(Optional.of("  "))).isEqualTo(Result.ok(Optional.empty()));
+        assertThat(LexiconRow.parseNote(Optional.empty())).isEqualTo(Result.ok(Optional.empty()));
+    }
+
+    @Test
+    void theLimitCountsTheInputAsTypedIncludingOuterSpaces() {
+        assertThat(LexiconRow.parseWritten(" ".repeat(100) + "a"))
+                .isEqualTo(Result.err(new LexiconRowError.TooLong(LexiconRowError.Column.WRITTEN, 100)));
+    }
+
+    @Test
+    void overlongCombiningMarksAreRefusedForTheirLengthNotTheirContent() {
+        String marks = "\u0301\u0323".repeat(200);
+        assertThat(LexiconRow.parseWritten("two words" + marks))
+                .isEqualTo(Result.err(new LexiconRowError.TooLong(LexiconRowError.Column.WRITTEN, 100)));
+        assertThat(LexiconRow.parseSay("a" + marks))
+                .isEqualTo(Result.err(new LexiconRowError.TooLong(LexiconRowError.Column.SAY, 300)));
+    }
+
+    @Test
     void aNoteCannotBreakTheRowWithATabOrNewline() {
         assertThat(LexiconRow.render(fix(
                         "AB",

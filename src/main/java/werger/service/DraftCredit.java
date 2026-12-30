@@ -18,6 +18,12 @@ public final class DraftCredit {
      */
     static final int MAX_SCORED_LENGTH = 2_000;
 
+    /**
+     * Longest text, as typed, that is normalized. NFC takes more than linear time on a long run of combining marks, so
+     * beyond this only an unchanged draft counts as confirmed.
+     */
+    private static final int MAX_NORMALIZED_LENGTH = 10_000;
+
     private DraftCredit() {}
 
     public static PointsReason pointsReasonFor(
@@ -35,11 +41,16 @@ public final class DraftCredit {
         return Normalizer.normalize(s, Normalizer.Form.NFC).strip();
     }
 
+    private static boolean confirms(String proposed, String draft, double threshold) {
+        if (Math.max(proposed.length(), draft.length()) > MAX_NORMALIZED_LENGTH) {
+            return proposed.equals(draft);
+        }
+        return similarEnough(normalize(proposed), normalize(draft), threshold);
+    }
+
     // Confirmed when 1 - distance / maxLen >= threshold. Only distances up to (1 - threshold) * maxLen can
     // confirm, so the edit distance is computed within that bound and gives up as soon as it is exceeded.
-    private static boolean confirms(String proposed, String draft, double threshold) {
-        String a = normalize(proposed);
-        String b = normalize(draft);
+    private static boolean similarEnough(String a, String b, double threshold) {
         int maxLen = Math.max(a.length(), b.length());
         if (maxLen == 0 || threshold == 0.0) {
             return true;
