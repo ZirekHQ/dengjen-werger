@@ -239,7 +239,10 @@ it's enforced by convention and PR review only.
  forced: the role that runs the migrations owns the tables, and `DB_USER` must be that role (`werger` in Compose, assumed to be
  `postgres` on Supabase). A new table needs `ENABLE ROW LEVEL SECURITY` in its
  own migration, and an integration test names one that lacks it.
-* *Deleting an account keeps a hash of the sign-in subject.* A deletion
+* *Deleting an account keeps a hash of the sign-in subject.* `DELETE /me`
+ deletes the caller's own account through `AccountDeletionService` and answers
+ 204; the page asks for a confirmation first. The row is kept (a soft delete),
+ and the person's languages with pack entries are published again. A deletion
  removes the email and the Supabase subject from the `users` row and keeps
  the row, so contributions stay attributed. It also writes the SHA-256 hash of
  the subject and the time of the deletion to `account_deletions` (`V12`),

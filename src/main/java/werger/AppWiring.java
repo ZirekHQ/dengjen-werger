@@ -27,11 +27,13 @@ import werger.adapters.db.InviteRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.PronunciationFixRepo;
 import werger.adapters.db.UserRepo;
+import werger.adapters.db.WorkItemRepo;
 import werger.adapters.dengjen.DengjenGrpcSynthesizer;
 import werger.adapters.github.GitHubAppToken;
 import werger.adapters.github.GitHubClient;
 import werger.adapters.github.GitHubPackTarget;
 import werger.ports.SpeechSynthesizer;
+import werger.service.AccountDeletionService;
 import werger.service.AccountGuard;
 import werger.service.InviteService;
 import werger.service.ListeningService;
@@ -122,6 +124,37 @@ public class AppWiring {
     @Bean
     AccountGuard accountGuard(UserRepo users, TransactionTemplate transactions) {
         return new AccountGuard(users, transactions);
+    }
+
+    /**
+     * Leased translation work.
+     *
+     * @param jdbc JDBC access
+     * @return the repository
+     */
+    @Bean
+    WorkItemRepo workItemRepo(JdbcTemplate jdbc) {
+        return new WorkItemRepo(jdbc);
+    }
+
+    /**
+     * Deleting a volunteer's account.
+     *
+     * @param users the user repository
+     * @param workItems holds the unfinished work to release
+     * @param transactions transactions over the pool
+     * @param entries the pack entry repository
+     * @param packPublishing hears each language the person has pack entries in
+     * @return the service
+     */
+    @Bean
+    AccountDeletionService accountDeletionService(
+            UserRepo users,
+            WorkItemRepo workItems,
+            TransactionTemplate transactions,
+            PackEntryRepo entries,
+            Consumer<String> packPublishing) {
+        return new AccountDeletionService(users, workItems, transactions, entries, packPublishing);
     }
 
     /**

@@ -5,7 +5,7 @@ let config;
 let fix;
 let sentences = [];
 let current = 0;
-const SIGNED_IN = ["listen", "suggest", "review", "who", "sign-out"];
+const SIGNED_IN = ["listen", "suggest", "review", "account", "who", "sign-out"];
 
 function say(message) {
   $("status").textContent = message;
@@ -173,7 +173,27 @@ async function api(path, init = {}) {
   if (init.body) {
     headers["Content-Type"] = "application/json";
   }
-  return fetch(path, { ...init, headers });
+  const response = await fetch(path, { ...init, headers });
+  if (response.status === 401) {
+    await dropRefusedSession(response, token);
+  }
+  return response;
+}
+
+// Returns only when another tab has saved a different session, which the refusal says nothing about.
+async function dropRefusedSession(response, token) {
+  const { detail } = await problemBody(response);
+  const current = saved()?.accessToken;
+  if (current && current !== token) {
+    return;
+  }
+  showSignIn();
+  // Without a session the volunteer has already been told why.
+  if (current) {
+    localStorage.removeItem(STORE);
+    say(`Werger no longer accepts your sign-in${detail ? `: ${detail}` : ". Sign in again"}.`);
+  }
+  throw new SignedOut();
 }
 
 async function problemBody(response) {
@@ -244,6 +264,12 @@ function showSignIn() {
     $(id).hidden = true;
   }
   $("sign-in").hidden = false;
+  askToDelete(false);
+}
+
+function askToDelete(asking) {
+  $("delete-confirm").hidden = !asking;
+  $("delete-start").hidden = asking;
 }
 
 async function fetchAccount() {
@@ -594,6 +620,44 @@ function checkedSettings(settings) {
   };
 }
 
+$("delete-start").addEventListener("click", () => {
+  askToDelete(true);
+  $("delete-cancel").focus();
+});
+
+$("delete-cancel").addEventListener("click", () => {
+  askToDelete(false);
+  $("delete-start").focus();
+});
+
+async function requestDeletion() {
+  const response = await api("/me", { method: "DELETE" });
+  if (response.status === 204) {
+    return { done: true };
+  }
+  const why = await problem(response);
+  return response.status >= 400 && response.status < 500 ? { rejected: why } : { unclear: why };
+}
+
+async function deleteAccount() {
+  const answer = await requestDeletion().catch(unanswered);
+  const unsure = "It is not clear if your account was deleted";
+  const check = " Reload the page to check.";
+  if (answer.done) {
+    localStorage.removeItem(STORE);
+    showSignIn();
+    say("Your account is deleted.");
+    $("email").focus();
+  } else if (answer.rejected) {
+    say(`Your account was not deleted: ${answer.rejected}.`);
+  } else if (answer.unclear) {
+    say(`${unsure}: ${answer.unclear}.${check}`);
+  } else {
+    sayUnsaved(answer.error, "Your account was not deleted", unsure, check);
+  }
+}
+
+$("delete-yes").addEventListener("click", () => deleteAccount());
 async function fetchConfig() {
   const response = await fetch("/page-config");
   if (!response.ok) {
