@@ -48,13 +48,12 @@ import werger.ports.Result;
 import werger.ports.SourceError;
 import werger.ports.TranslationSource;
 
-/** Runs an account deletion and a save of that account at the same time, in both orders of who holds the account. */
+/** Overlaps an account deletion with a save of that account. Each side takes the account lock first in turn. */
 class AccountDeletionRaceIT {
     private static final Instant NOW = Instant.parse("2026-09-01T12:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     private static final String ADAPTER = "account-deletion-race-it";
 
-    /** The families of saves. */
     enum Save {
         CLAIM,
         SUBMIT,

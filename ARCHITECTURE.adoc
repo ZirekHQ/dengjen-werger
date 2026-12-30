@@ -232,9 +232,11 @@ it's enforced by convention and PR review only.
  Superusers and the secret `service_role` key still read and write everything,
  so that key must stay secret. `V13` also revokes the privileges of `anon` and
  `authenticated` on the tables, sequences and functions in schema `public`, and
- stops new functions of the migration role being executable by `PUBLIC`. Row
- level security is not forced: the role that runs the migrations owns the
- tables, and `DB_USER` must be that role (`werger` in Compose, assumed to be
+ stops new functions of the migration role being executable by `PUBLIC`. It
+ closes Werger's own functions, which the migration role owns. For a function of
+ a role it cannot act for, `V13` warns and leaves the grants, or stops when the
+ migration role may not execute that function. Row level security is not
+ forced: the role that runs the migrations owns the tables, and `DB_USER` must be that role (`werger` in Compose, assumed to be
  `postgres` on Supabase). A new table needs `ENABLE ROW LEVEL SECURITY` in its
  own migration, and an integration test names one that lacks it.
 * *Deleting an account keeps a hash of the sign-in subject.* A deletion
@@ -259,7 +261,8 @@ it's enforced by convention and PR review only.
  in before a deletion commits and save after it. Every save of a volunteer
  therefore runs through `AccountGuard`: one transaction that first takes a
  share lock on the account's row and refuses a deleted account. The deletion
- waits for running saves and then clears what they stored. A save that reaches
+ waits for running saves, then removes the personal details and returns
+ unfinished work to the queue; contributions stay. A save that reaches
  the guard after the deletion is answered like an old sign-in; a check made
  before the guard, such as whether the volunteer speaks the language, can
  answer 403 or 404 instead. A translation review locks the author's row too,
