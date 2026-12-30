@@ -18,10 +18,12 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import werger.adapters.db.PackEntryRepo;
+import werger.domain.Contributor;
 import werger.domain.Credit;
 import werger.domain.EntryView;
 import werger.domain.HandRule;
 import werger.domain.Language;
+import werger.domain.ListedLanguage;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
 import werger.domain.ReviewVerdict;
@@ -36,6 +38,8 @@ import werger.service.PackEntryService;
 /** The volunteer site's calls: the terms, new languages, and the Sounds and Spelling of a language. */
 @RestController
 public class PackEntryController {
+    static final String INVALID_ENTRY_DETAIL = "fill in every field of a sound or a spelling, within its length limit";
+
     private final PackEntryService service;
     private final PackEntryRepo entries;
     private final HandRuleService handRules;
@@ -110,7 +114,7 @@ public class PackEntryController {
 
     /**
      * An entry as the page shows it, without its submitter. The fields of the other kind are null. {@code oneSpeaker}
-     * says that a maintainer alone confirmed it.
+     * says that a maintainer alone confirmed it, and {@code mine} that the caller submitted it.
      */
     public record EntryResponse(
             UUID id,
@@ -125,10 +129,12 @@ public class PackEntryController {
             List<String> sounds,
             String exampleWritten,
             List<String> exampleSaid,
-            boolean waitingForMaintainer) {
+            boolean waitingForMaintainer,
+            boolean mine) {
         /** {@code waiting} holds the rules of the entry's language that no maintainer has confirmed. */
-        static EntryResponse of(EntryView view, Set<HandRule> waiting) {
+        static EntryResponse of(EntryView view, Set<HandRule> waiting, User viewer) {
             PackEntry entry = view.entry();
+            boolean mine = entry.submitter().equals(viewer.id());
             String state = view.status().name().toLowerCase(Locale.ROOT);
             String note = entry.note().orElse(null);
             boolean waits = waiting.contains(HandRule.of(entry));
@@ -147,7 +153,8 @@ public class PackEntryController {
                             null,
                             null,
                             null,
-                            waits);
+                            waits,
+                            mine);
                 case PackEntry.Spelling s ->
                     new EntryResponse(
                             s.id(),
@@ -162,7 +169,8 @@ public class PackEntryController {
                             s.sounds(),
                             s.exampleWritten(),
                             s.exampleSaid(),
-                            waits);
+                            waits,
+                            mine);
             };
         }
     }
@@ -194,6 +202,16 @@ public class PackEntryController {
                 case "alias" -> typed ? Optional.of(new Credit.Alias(creditText.strip())) : Optional.empty();
                 case "none" -> Optional.of(new Credit.None());
                 default -> Optional.empty();
+            };
+        }
+
+        /** The stored terms in the words {@link #parsedCredit} reads. */
+        static Terms of(Contributor stored) {
+            String sources = stored.sources();
+            return switch (stored.credit()) {
+                case Credit.Named(String name) -> new Terms(sources, "named", name);
+                case Credit.Alias(String alias) -> new Terms(sources, "alias", alias);
+                case Credit.None _ -> new Terms(sources, "none", null);
             };
         }
     }
@@ -231,6 +249,30 @@ public class PackEntryController {
     }
 
     /**
+     * The terms the volunteer accepted.
+     *
+     * @param user the signed-in volunteer
+     * @return 200 with their choices, or 204 when they have not accepted the terms
+     */
+    @GetMapping("/volunteer/terms")
+    public ResponseEntity<Terms> terms(User user) {
+        return service.terms(user)
+                .map(stored -> ResponseEntity.ok(Terms.of(stored)))
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    /**
+     * Every language, by name and then code.
+     *
+     * @param user the signed-in volunteer
+     * @return each language, with whether they speak it
+     */
+    @GetMapping("/languages")
+    public List<ListedLanguage> languages(User user) {
+        return service.languages(user);
+    }
+
+    /**
      * Adds a language.
      *
      * @param user the signed-in volunteer
@@ -265,7 +307,7 @@ public class PackEntryController {
     public List<EntryResponse> list(User user, @PathVariable String code) {
         Set<HandRule> waiting = handRules.waitingFor(code);
         return service.list(code).stream()
-                .map(view -> EntryResponse.of(view, waiting))
+                .map(view -> EntryResponse.of(view, waiting, user))
                 .toList();
     }
 
@@ -280,7 +322,7 @@ public class PackEntryController {
     @PostMapping("/languages/{code}/entries")
     public ResponseEntity<Object> save(User user, @PathVariable String code, @RequestBody EntryForm form) {
         return form.draft(code)
-                .map(draft -> created(service.save(user, draft)))
+                .map(draft -> created(user, service.save(user, draft)))
                 .orElseGet(PackEntryController::invalidEntry);
     }
 
@@ -297,7 +339,7 @@ public class PackEntryController {
     public ResponseEntity<Object> replace(
             User user, @PathVariable String code, @PathVariable UUID id, @RequestBody EntryForm form) {
         return form.draft(code)
-                .map(draft -> created(service.replace(user, id, draft)))
+                .map(draft -> created(user, service.replace(user, id, draft)))
                 .orElseGet(PackEntryController::invalidEntry);
     }
 
@@ -324,7 +366,7 @@ public class PackEntryController {
     @GetMapping("/languages/{code}/entries/next")
     public ResponseEntity<EntryResponse> next(User user, @PathVariable String code) {
         return service.nextForReview(user, code)
-                .map(view -> ResponseEntity.ok(EntryResponse.of(view, handRules.waitingFor(code))))
+                .map(view -> ResponseEntity.ok(EntryResponse.of(view, handRules.waitingFor(code), user)))
                 .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
@@ -374,13 +416,14 @@ public class PackEntryController {
                         done -> ResponseEntity.noContent().build());
     }
 
-    private ResponseEntity<Object> created(Result<EntryError, PackEntry> result) {
+    private ResponseEntity<Object> created(User by, Result<EntryError, PackEntry> result) {
         return result.fold(
                 PackEntryController::refused,
                 entry -> ResponseEntity.status(HttpStatus.CREATED)
                         .body(EntryResponse.of(
                                 new EntryView(entry, PackEntryStatus.PENDING_REVIEW),
-                                handRules.waitingFor(entry.language()))));
+                                handRules.waitingFor(entry.language()),
+                                by)));
     }
 
     static ResponseEntity<Object> refused(EntryError error) {
@@ -423,7 +466,7 @@ public class PackEntryController {
     }
 
     static ResponseEntity<Object> invalidEntry() {
-        return unprocessable("invalid-entry", "fill in every field of a sound or a spelling, within its length limit");
+        return unprocessable("invalid-entry", INVALID_ENTRY_DETAIL);
     }
 
     static ResponseEntity<Object> unprocessable(String error, String detail) {

@@ -17,6 +17,7 @@ import werger.domain.Contributor;
 import werger.domain.Credit;
 import werger.domain.EntryView;
 import werger.domain.Language;
+import werger.domain.ListedLanguage;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
 import werger.domain.PackRow;
@@ -250,6 +251,30 @@ public class PackEntryRepo {
                                       where e.submitter_id = t.user_id and e.language_code = ?)
                         order by t.user_id
                         """, PackEntryRepo::toContributor, language);
+    }
+
+    /** The volunteer terms of the user, empty before they accept them. */
+    public Optional<Contributor> terms(UUID user) {
+        return jdbc
+                .query(
+                        "select user_id, sources, credit_kind, credit_text from volunteer_terms where user_id = ?",
+                        PackEntryRepo::toContributor,
+                        user)
+                .stream()
+                .findFirst();
+    }
+
+    /** Every language by name and then code. A suspended or deleted account speaks none. */
+    public List<ListedLanguage> languages(UUID user) {
+        return jdbc.query(
+                """
+                select l.code, l.name,
+                  exists (select 1 from language_speakers s join users u on u.id = s.user_id
+                          where s.language_code = l.code and s.user_id = ? and u.status = 'active') as speaker
+                from languages l order by l.name, l.code
+                """,
+                (row, _) -> new ListedLanguage(row.getString("code"), row.getString("name"), row.getBoolean("speaker")),
+                user);
     }
 
     /** The key of the voice a language without its own is heard in. */

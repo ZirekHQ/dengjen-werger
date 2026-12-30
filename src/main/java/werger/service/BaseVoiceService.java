@@ -76,21 +76,30 @@ public class BaseVoiceService {
                                 : Result.err(new BaseVoiceError.UnknownVoice()));
     }
 
-    /** Speaks in the stored voice only, so that what is heard matches the voice the pack names. */
+    /** Speaks in the stored voice, so that what is heard matches the voice the pack names. */
     public Result<BaseVoiceError, Speech> speak(String language, List<String> phonemes) {
         if (!entries.hasLanguage(language)) {
             return Result.err(unknownLanguage());
         }
-        Optional<String> stored = entries.baseVoice(language);
-        if (stored.isEmpty()) {
-            return Result.err(new BaseVoiceError.NoBaseVoice());
+        return entries.baseVoice(language)
+                .map(stored -> speakIn(stored, phonemes, new BaseVoiceError.NoBaseVoice()))
+                .orElseGet(() -> Result.err(new BaseVoiceError.NoBaseVoice()));
+    }
+
+    /** Speaks in the voice {@code key} and stores nothing, so that voices can be compared before one is chosen. */
+    public Result<BaseVoiceError, Speech> speak(String language, String key, List<String> phonemes) {
+        if (!entries.hasLanguage(language)) {
+            return Result.err(unknownLanguage());
         }
+        return speakIn(key, phonemes, new BaseVoiceError.UnknownVoice());
+    }
+
+    private Result<BaseVoiceError, Speech> speakIn(String key, List<String> phonemes, BaseVoiceError missing) {
         return catalogue
-                .voice(stored.get())
+                .voice(key)
                 .fold(
                         error -> Result.err(new BaseVoiceError.Speechless(error)),
-                        found -> found.map(voice -> speak(voice, phonemes))
-                                .orElseGet(() -> Result.err(new BaseVoiceError.NoBaseVoice())));
+                        found -> found.map(voice -> speak(voice, phonemes)).orElseGet(() -> Result.err(missing)));
     }
 
     private Result<BaseVoiceError, List<BaseVoice>> installed(String language) {

@@ -19,9 +19,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import werger.adapters.db.PackEntryRepo;
+import werger.domain.Contributor;
 import werger.domain.Credit;
 import werger.domain.EntryView;
 import werger.domain.Language;
+import werger.domain.ListedLanguage;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
 import werger.domain.ReviewState;
@@ -54,6 +56,18 @@ class PackEntryServiceTest {
         @Override
         public boolean hasTerms(UUID user) {
             return accepted.contains(user);
+        }
+
+        @Override
+        public Optional<Contributor> terms(UUID user) {
+            return accepted.contains(user)
+                    ? Optional.of(new Contributor(user, "my own speech", new Credit.None()))
+                    : Optional.empty();
+        }
+
+        @Override
+        public List<ListedLanguage> languages(UUID user) {
+            return List.of(new ListedLanguage("kmr", "Kurmanji", speakers.contains(user)));
         }
 
         @Override
@@ -228,6 +242,21 @@ class PackEntryServiceTest {
                 .isEqualTo(Result.err(new EntryError.EmailAddress("name")));
         assertThat(entries.languages).doesNotContain("qaa");
         assertThat(service.addLanguage(SPEAKER, new Language("qaa", "Example"))).isInstanceOf(Result.Ok.class);
+    }
+
+    @Test
+    void theTermsAndTheLanguagesAreReadForTheCaller() {
+        User stranger = user(Role.CONTRIBUTOR);
+        entries.speakers.add(SPEAKER.id());
+
+        assertThat(service.terms(SPEAKER)).map(Contributor::user).contains(SPEAKER.id());
+        assertThat(service.terms(stranger)).isEmpty();
+        assertThat(service.languages(SPEAKER))
+                .extracting(ListedLanguage::speaker)
+                .containsExactly(true);
+        assertThat(service.languages(stranger))
+                .extracting(ListedLanguage::speaker)
+                .containsExactly(false);
     }
 
     @BeforeEach

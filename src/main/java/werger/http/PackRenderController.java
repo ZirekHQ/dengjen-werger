@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -26,14 +27,17 @@ public class PackRenderController {
     /** The entries to render, as the volunteer typed them. */
     public record RenderRequest(String language, List<PackEntryController.EntryForm> entries) {}
 
+    /** Why a render was refused, and the zero-based position in the request of the entry that caused it. */
+    record EntryProblem(String error, String detail, int entry) {}
+
     /**
      * Renders the entries of {@code request} and stores nothing. One incomplete or too long entry refuses the whole
      * request. An entry eDeng would refuse, such as a spelling with an unknown sound, is left out.
      *
      * @param user the signed-in volunteer
      * @param request a language and its entries
-     * @return 200 with the pack as plain text, or 422 with the code {@code invalid-language}, {@code invalid-entry} or,
-     *     when no spelling can be kept, {@code no-spelling}
+     * @return 200 with the pack as plain text, or 422 with the code {@code invalid-language}, {@code invalid-entry},
+     *     {@code too-many-entries} or, when no spelling can be kept, {@code no-spelling}
      */
     @PostMapping("/packs/render")
     public ResponseEntity<Object> render(User user, @RequestBody RenderRequest request) {
@@ -41,30 +45,38 @@ public class PackRenderController {
         if (!code.matches("[a-z]{3}")) {
             return PackEntryController.unprocessable("invalid-language", "a language code is three lowercase letters");
         }
-        return views(code, request.entries())
-                .map(views -> rendered(code, views))
-                .orElseGet(PackEntryController::invalidEntry);
+        if (request.entries() == null) {
+            return PackEntryController.invalidEntry();
+        }
+        if (request.entries().size() > MAX_ENTRIES) {
+            return PackEntryController.unprocessable(
+                    "too-many-entries", "a pack preview takes at most " + MAX_ENTRIES + " entries");
+        }
+        return preview(code, request.entries());
     }
 
-    private static ResponseEntity<Object> rendered(String code, List<EntryView> views) {
+    private static ResponseEntity<Object> preview(String code, List<PackEntryController.EntryForm> forms) {
+        List<Optional<PackEntry>> drafts = forms.stream()
+                .map(form -> Optional.ofNullable(form).flatMap(typed -> typed.draft(code)))
+                .toList();
+        int unusable = drafts.indexOf(Optional.<PackEntry>empty());
+        return unusable < 0
+                ? rendered(code, drafts.stream().map(Optional::orElseThrow).toList())
+                : unusableEntry(unusable);
+    }
+
+    private static ResponseEntity<Object> unusableEntry(int position) {
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT)
+                .body(new EntryProblem("invalid-entry", PackEntryController.INVALID_ENTRY_DETAIL, position));
+    }
+
+    private static ResponseEntity<Object> rendered(String code, List<PackEntry> drafts) {
+        List<EntryView> views = drafts.stream()
+                .map(draft -> new EntryView(PackEntryService.asStored(draft), PackEntryStatus.APPROVED))
+                .toList();
         return PackFile.render(new Language(code, code), views, List.of())
                 .map(pack -> ResponseEntity.ok().contentType(TEXT).<Object>body(pack))
                 .orElseGet(() -> PackEntryController.unprocessable(
                         "no-spelling", "a pack needs at least one spelling that can be kept"));
-    }
-
-    /** Empty when there are too many entries or one of them is incomplete or too long. */
-    private static Optional<List<EntryView>> views(String code, List<PackEntryController.EntryForm> forms) {
-        if (forms == null || forms.size() > MAX_ENTRIES) {
-            return Optional.empty();
-        }
-        List<PackEntry> drafts = forms.stream()
-                .flatMap(form -> Optional.ofNullable(form).flatMap(f -> f.draft(code)).stream())
-                .toList();
-        return drafts.size() == forms.size()
-                ? Optional.of(drafts.stream()
-                        .map(draft -> new EntryView(PackEntryService.asStored(draft), PackEntryStatus.APPROVED))
-                        .toList())
-                : Optional.empty();
     }
 }

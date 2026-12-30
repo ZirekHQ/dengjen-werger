@@ -161,7 +161,11 @@ it's enforced by convention and PR review only.
  rows, but a deleted account no longer counts as a speaker. A suspended account
  does not count while it is suspended, so a language whose only speakers are
  suspended takes entries like one without a speaker. Purging also sets its
- credit to none and keeps its sources.
+ credit to none and keeps its sources. `GET /languages` lists every language by
+ name and then code, each with whether the caller speaks it. `GET
+ /volunteer/terms` returns the caller's own terms in the form `PUT` reads, or
+ 204 before they accept them. Every entry response says in `mine` whether the
+ caller submitted the entry, and never who else did.
 * *A second speaker reviews each volunteer entry* (#166). `GET
  /languages/{code}/entries/next` gives a speaker the oldest waiting entry that
  they are no author of and have not reviewed; `POST .../{id}/review` records
@@ -255,7 +259,10 @@ it's enforced by convention and PR review only.
  line is merged: the next pull request names its parts and the contributors'
  sources, split at `; `. Without the GitHub App settings nothing is published.
  `POST /packs/render` returns the pack of unsaved entries and stores nothing;
- it answers 422 `no-spelling` when no spelling can be kept.
+ it answers 422 `no-spelling` when no spelling can be kept. It takes at most
+ 2000 entries and answers 422 `too-many-entries` to more. An unusable entry
+ answers 422 `invalid-entry`, and `entry` gives the zero-based position of the
+ first one.
 * *A pack with hand-written parts gets its words in `volunteers.tsv`* (#172).
  Werger reads `volunteers.tsv` beside `language.toml`, at the same commit, and
  proposes only that file. It never writes such a `language.toml`. A maintainer
@@ -331,7 +338,10 @@ because the file names none.
  entry, and a change of the stored voice asks for a publish run, so that an
  open pull request names the new voice. `POST /languages/{code}/speech` takes
  phonemes and returns WAV audio in
- the stored voice. A voice reads a symbol as given when its sound set holds it,
+ the stored voice, or in the installed voice that the optional `voice` key
+ names, so that voices can be compared before one is chosen. Such a request
+ stores nothing, and a blank or unlisted key answers 422 `unknown-voice`. A
+ voice reads a symbol as given when its sound set holds it,
  or holds every code point of it. Otherwise each character of the NFC form is
  sent as the canonically equal symbol of the set, or else as its decomposed
  characters, so `ĩ` reaches a voice that has `i` and U+0303. That form counts
