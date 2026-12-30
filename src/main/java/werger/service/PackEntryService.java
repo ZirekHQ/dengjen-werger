@@ -10,9 +10,11 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.dao.PessimisticLockingFailureException;
 import werger.adapters.db.PackEntryRepo;
+import werger.domain.Contributor;
 import werger.domain.Credit;
 import werger.domain.EntryView;
 import werger.domain.Language;
+import werger.domain.ListedLanguage;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
 import werger.domain.ReviewState;
@@ -77,6 +79,14 @@ public class PackEntryService {
         return PackInventory.addressField(entry)
                 .or(() -> entry.note().filter(Emails::in).map(_ -> "note"))
                 .map(EntryError.EmailAddress::new);
+    }
+
+    public Optional<Contributor> terms(User of) {
+        return entries.terms(of.id());
+    }
+
+    public List<ListedLanguage> languages(User viewer) {
+        return entries.languages(viewer.id());
     }
 
     public Result<EntryError, Language> addLanguage(User by, Language language) {

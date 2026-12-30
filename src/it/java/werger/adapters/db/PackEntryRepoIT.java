@@ -8,13 +8,16 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
+import werger.domain.Contributor;
 import werger.domain.Credit;
 import werger.domain.EntryView;
 import werger.domain.Language;
+import werger.domain.ListedLanguage;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
 import werger.domain.SoundClass;
@@ -126,6 +129,60 @@ class PackEntryRepoIT {
                                 String.class,
                                 user))
                 .isEqualTo("a dictionary none -");
+    }
+
+    @Test
+    void theTermsComeBackForEachCreditAsStored() {
+        for (Credit credit : List.of(new Credit.Named("Rojda"), new Credit.Alias("Zana"), new Credit.None())) {
+            repo.saveTerms(user, "my own speech", credit);
+
+            assertThat(repo.terms(user)).contains(new Contributor(user, "my own speech", credit));
+        }
+    }
+
+    @Test
+    void anotherUsersTermsAreNotShown() {
+        UUID other = db.newUser();
+        repo.saveTerms(other, "their speech", new Credit.Named("Rojda"));
+
+        assertThat(repo.terms(user)).isEmpty();
+
+        repo.saveTerms(user, "my own speech", new Credit.None());
+        assertThat(repo.terms(user)).contains(new Contributor(user, "my own speech", new Credit.None()));
+        assertThat(repo.terms(other)).contains(new Contributor(other, "their speech", new Credit.Named("Rojda")));
+    }
+
+    private String languageNamed(String name) {
+        String code = db.newLanguage();
+        db.jdbc().update("update languages set name = ? where code = ?", name, code);
+        return code;
+    }
+
+    @Test
+    void theLanguagesComeByNameThenCodeAndSayWhichTheUserSpeaks() {
+        List<String> twins =
+                Stream.of(languageNamed("it-b"), languageNamed("it-b")).sorted().toList();
+        String first = languageNamed("it-a");
+        repo.addSpeaker(twins.getFirst(), user);
+        repo.addSpeaker(twins.getLast(), db.newUser());
+
+        List<String> mine = List.of(first, twins.getFirst(), twins.getLast());
+        assertThat(repo.languages(user).stream().filter(language -> mine.contains(language.code())))
+                .containsExactly(
+                        new ListedLanguage(first, "it-a", false),
+                        new ListedLanguage(twins.getFirst(), "it-b", true),
+                        new ListedLanguage(twins.getLast(), "it-b", false));
+    }
+
+    @Test
+    void aSuspendedUserSpeaksNoLanguage() {
+        repo.addSpeaker(language, user);
+        db.jdbc().update("update users set status = 'suspended' where id = ?", user);
+
+        assertThat(repo.languages(user))
+                .filteredOn(listed -> listed.code().equals(language))
+                .extracting(ListedLanguage::speaker)
+                .containsExactly(false);
     }
 
     @Test

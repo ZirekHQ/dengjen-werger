@@ -3,6 +3,7 @@ package werger.http;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -132,6 +133,47 @@ class VolunteerSpeechControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentType("audio/wav"))
                 .andExpect(content().bytes(SPEECH.wav()));
+    }
+
+    @Test
+    void aGivenVoiceIsHeardAndNothingIsStored() throws Exception {
+        var arabic = new BaseVoice("ar-voice", "ar_JO", Set.of("c", "a"));
+        when(engine.voice("ar-voice")).thenReturn(Result.ok(Optional.of(arabic)));
+        when(engine.speak("ar-voice", List.of("c", "a"))).thenReturn(Result.ok(SPEECH));
+
+        mvc.perform(signedIn(post(SPEAK), "{\"phonemes\":[\"c\",\"a\"],\"voice\":\"ar-voice\"}"))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(SPEECH.wav()));
+
+        verify(engine).speak("ar-voice", List.of("c", "a"));
+        verify(entries, never()).setBaseVoice(any(), any());
+        verifyNoInteractions(packEntries);
+    }
+
+    @Test
+    void aGivenVoiceThatIsBlankOrUnknownIsUnprocessable() throws Exception {
+        for (String key : List.of("removed", "", " ")) {
+            when(engine.voice(key)).thenReturn(Result.ok(Optional.empty()));
+
+            mvc.perform(signedIn(post(SPEAK), "{\"phonemes\":[\"c\",\"a\"],\"voice\":\"" + key + "\"}"))
+                    .andExpect(status().isUnprocessableContent())
+                    .andExpect(jsonPath("$.error").value("unknown-voice"));
+        }
+        verify(engine, never()).speak(any(), any());
+    }
+
+    @Test
+    void aNullVoiceMeansTheStoredOne() throws Exception {
+        mvc.perform(signedIn(post(SPEAK), "{\"phonemes\":[\"c\",\"a\"],\"voice\":null}"))
+                .andExpect(status().isOk());
+
+        verify(engine).speak("fa-voice", List.of("c", "a"));
+    }
+
+    @Test
+    void anUnknownLanguageIsNotFoundWithAGivenVoiceToo() throws Exception {
+        mvc.perform(signedIn(post("/languages/qqq/speech"), "{\"phonemes\":[\"a\"],\"voice\":\"fa-voice\"}"))
+                .andExpect(status().isNotFound());
     }
 
     @Test

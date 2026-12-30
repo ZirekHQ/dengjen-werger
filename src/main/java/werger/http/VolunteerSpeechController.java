@@ -31,7 +31,7 @@ public class VolunteerSpeechController {
 
     record ChoiceRequest(String key) {}
 
-    record SpeechRequest(List<String> phonemes) {}
+    record SpeechRequest(List<String> phonemes, String voice) {}
 
     @GetMapping("/languages/{code}/base-voices")
     public ResponseEntity<Object> voices(User user, @PathVariable String code) {
@@ -62,7 +62,10 @@ public class VolunteerSpeechController {
                     "invalid-phonemes",
                     "send 1 to " + MAX_PHONEMES + " phonemes, each a sound of the base voice or one space");
         }
-        return service.speak(code, phonemes.get()).fold(VolunteerSpeechController::refused, ListeningController::audio);
+        return Optional.ofNullable(request.voice())
+                .map(key -> service.speak(code, key, phonemes.get()))
+                .orElseGet(() -> service.speak(code, phonemes.get()))
+                .fold(VolunteerSpeechController::refused, ListeningController::audio);
     }
 
     private static boolean speakable(List<String> phonemes) {

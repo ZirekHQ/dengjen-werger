@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -31,13 +32,16 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import werger.adapters.db.PackEntryRepo;
+import werger.domain.Contributor;
 import werger.domain.Credit;
 import werger.domain.EntryView;
 import werger.domain.HandRule;
 import werger.domain.Language;
+import werger.domain.ListedLanguage;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
 import werger.domain.ReviewVerdict;
@@ -153,6 +157,92 @@ class PackEntryControllerTest {
                 .andExpect(jsonPath("$.waitingForMaintainer").value(true));
         mvc.perform(signedIn(post(ENTRIES), SOUND_JSON))
                 .andExpect(jsonPath("$.waitingForMaintainer").value(true));
+    }
+
+    @Test
+    void onlyTheCallersEntriesAreMarkedAsTheirs() throws Exception {
+        var theirs = new PackEntry.Sound(
+                UUID.randomUUID(),
+                "kmr",
+                UUID.randomUUID(),
+                SOUND.submittedAt(),
+                Optional.empty(),
+                "ʒ",
+                SoundClass.CONSONANT,
+                "jin");
+        var theirView = new EntryView(theirs, PackEntryStatus.PENDING_REVIEW);
+        when(service.list("kmr")).thenReturn(List.of(new EntryView(SOUND, PackEntryStatus.PENDING_REVIEW), theirView));
+        when(service.nextForReview(ACTIVE, "kmr")).thenReturn(Optional.of(theirView));
+        when(service.save(eq(ACTIVE), any())).thenReturn(Result.ok(SOUND));
+        when(service.replace(eq(ACTIVE), eq(SOUND.id()), any())).thenReturn(Result.ok(SOUND));
+
+        mvc.perform(signedIn(get(ENTRIES), ""))
+                .andExpect(jsonPath("$[0].mine").value(true))
+                .andExpect(jsonPath("$[1].mine").value(false))
+                .andExpect(jsonPath("$[0].submitter").doesNotExist());
+        mvc.perform(signedIn(get(ENTRIES + "/next"), ""))
+                .andExpect(jsonPath("$.mine").value(false))
+                .andExpect(jsonPath("$.submitter").doesNotExist());
+        mvc.perform(signedIn(post(ENTRIES), SOUND_JSON))
+                .andExpect(jsonPath("$.mine").value(true));
+        mvc.perform(signedIn(put(ENTRY), SOUND_JSON))
+                .andExpect(jsonPath("$.mine").value(true));
+    }
+
+    @Test
+    void theNextEntryIsMarkedWhenItIsTheCallers() throws Exception {
+        when(service.nextForReview(ACTIVE, "kmr"))
+                .thenReturn(Optional.of(new EntryView(SOUND, PackEntryStatus.PENDING_REVIEW)));
+
+        mvc.perform(signedIn(get(ENTRIES + "/next"), ""))
+                .andExpect(jsonPath("$.mine").value(true));
+    }
+
+    @Test
+    void theLanguagesAreListedWithWhetherTheCallerSpeaksThem() throws Exception {
+        when(service.languages(ACTIVE))
+                .thenReturn(List.of(
+                        new ListedLanguage("kmr", "Kurmanji", true), new ListedLanguage("qaa", "Other", false)));
+
+        mvc.perform(signedIn(get("/languages"), ""))
+                .andExpect(status().isOk())
+                .andExpect(content()
+                        .json(
+                                "[{\"code\":\"kmr\",\"name\":\"Kurmanji\",\"speaker\":true},"
+                                        + "{\"code\":\"qaa\",\"name\":\"Other\",\"speaker\":false}]",
+                                JsonCompareMode.STRICT));
+    }
+
+    @Test
+    void theStoredTermsComeBackAsPutReadsThem() throws Exception {
+        for (var stored : Map.of(
+                        new Credit.Named("Rojda"), "\"named\",\"creditText\":\"Rojda\"",
+                        new Credit.Alias("Zana"), "\"alias\",\"creditText\":\"Zana\"",
+                        new Credit.None(), "\"none\",\"creditText\":null")
+                .entrySet()) {
+            when(service.terms(ACTIVE))
+                    .thenReturn(Optional.of(new Contributor(ACTIVE.id(), "my own speech", stored.getKey())));
+
+            mvc.perform(signedIn(get("/volunteer/terms"), ""))
+                    .andExpect(status().isOk())
+                    .andExpect(content()
+                            .json(
+                                    "{\"sources\":\"my own speech\",\"credit\":" + stored.getValue() + "}",
+                                    JsonCompareMode.STRICT));
+        }
+    }
+
+    @Test
+    void termsNotYetAcceptedAnswerNoContent() throws Exception {
+        when(service.terms(ACTIVE)).thenReturn(Optional.empty());
+
+        mvc.perform(signedIn(get("/volunteer/terms"), "")).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void theListsOfTheSignedInVolunteerNeedSignIn() throws Exception {
+        mvc.perform(get("/languages")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/volunteer/terms")).andExpect(status().isUnauthorized());
     }
 
     @Test

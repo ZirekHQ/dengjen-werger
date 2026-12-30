@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.nio.charset.StandardCharsets;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Optional;
 import java.util.UUID;
@@ -107,19 +108,35 @@ class PackRenderControllerTest {
     }
 
     @Test
-    void an_entry_that_could_not_be_saved_is_refused() throws Exception {
+    void the_first_entry_that_could_not_be_saved_is_named_by_its_position() throws Exception {
         String tooLong = SOUND.replace("\"av\"", "\"" + "a".repeat(101) + "\"");
 
-        for (String body : new String[] {
-            pack("zxx", tooLong),
-            pack("zxx", "null"),
-            "{\"language\":\"zxx\"}",
-            pack("zxx", Collections.nCopies(2001, SOUND).toArray(String[]::new))
-        }) {
-            render(body)
+        for (String bad : new String[] {tooLong, "null", "{}"}) {
+            render(pack("zxx", SOUND, bad, SPELLING, bad))
                     .andExpect(status().isUnprocessableContent())
-                    .andExpect(jsonPath("$.error").value("invalid-entry"));
+                    .andExpect(jsonPath("$.error").value("invalid-entry"))
+                    .andExpect(jsonPath("$.detail").isNotEmpty())
+                    .andExpect(jsonPath("$.entry").value(1));
         }
+    }
+
+    @Test
+    void a_missing_list_is_refused_without_a_position() throws Exception {
+        render("{\"language\":\"zxx\"}")
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.error").value("invalid-entry"))
+                .andExpect(jsonPath("$.entry").doesNotExist());
+    }
+
+    @Test
+    void more_than_two_thousand_entries_are_refused_without_a_position() throws Exception {
+        var most = new ArrayList<>(Collections.nCopies(1999, SOUND));
+        most.add(SPELLING);
+        render(pack("zxx", most.toArray(String[]::new))).andExpect(status().isOk());
+        render(pack("zxx", Collections.nCopies(2001, "null").toArray(String[]::new)))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.error").value("too-many-entries"))
+                .andExpect(jsonPath("$.entry").doesNotExist());
     }
 
     @Test

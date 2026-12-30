@@ -146,6 +146,35 @@ class BaseVoiceServiceTest {
         assertThat(events).containsExactly("voice fa-voice");
     }
 
+    @Test
+    void aGivenVoiceIsHeardInPlaceOfTheStoredOneAndNothingIsStored() {
+        entries.stored = Optional.of("fa-voice");
+
+        assertThat(service.speak("zxx", "ar-voice", List.of("q"))).isEqualTo(Result.ok(SPEECH));
+
+        assertThat(spoken).containsExactly("ar-voice [q]");
+        assertThat(entries.stored).contains("fa-voice");
+        assertThat(events).containsExactly("voice ar-voice");
+    }
+
+    @Test
+    void aGivenVoiceNeedsNoStoredOne() {
+        assertThat(service.speak("zxx", "ar-voice", List.of("a"))).isEqualTo(Result.ok(SPEECH));
+
+        assertThat(entries.stored).isEmpty();
+    }
+
+    @Test
+    void aGivenVoiceThatIsBlankOrNotInstalledIsUnknownAndNeverTheStoredOne() {
+        entries.stored = Optional.of("fa-voice");
+
+        for (String key : List.of("removed", "", " ")) {
+            assertThat(service.speak("zxx", key, List.of("a")))
+                    .isEqualTo(Result.err(new BaseVoiceError.UnknownVoice()));
+        }
+        assertThat(spoken).isEmpty();
+    }
+
     private static User user(Role role) {
         return new User(
                 UUID.randomUUID(),
@@ -234,6 +263,8 @@ class BaseVoiceServiceTest {
 
         assertThat(service.choices("qqq")).isEqualTo(unknown);
         assertThat(service.speak("qqq", List.of("a"))).isEqualTo(unknown);
+        assertThat(service.speak("qqq", "fa-voice", List.of("a"))).isEqualTo(unknown);
+        assertThat(service.speak("qqq", "", List.of("a"))).isEqualTo(unknown);
         assertThat(events).isEmpty();
     }
 
