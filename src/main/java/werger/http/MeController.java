@@ -55,7 +55,7 @@ public class MeController {
     @DeleteMapping("/me")
     public ResponseEntity<Void> delete(User user) {
         return switch (deletions.delete(user)) {
-            case Result.Ok<DeletionError, SignInRecordState>(SignInRecordState record) -> deleted(record);
+            case Result.Ok<DeletionError, SignInRecordState>(SignInRecordState state) -> deleted(state);
             case Result.Err<DeletionError, SignInRecordState>(DeletionError reason) -> throw refused(reason);
         };
     }
@@ -67,8 +67,8 @@ public class MeController {
     }
 
     /** 204 once the sign-in record is gone too, 202 while it still waits. */
-    private static ResponseEntity<Void> deleted(SignInRecordState record) {
-        HttpStatus status = switch (record) {
+    private static ResponseEntity<Void> deleted(SignInRecordState state) {
+        HttpStatus status = switch (state) {
             case REMOVED -> HttpStatus.NO_CONTENT;
             case PENDING -> HttpStatus.ACCEPTED;
         };

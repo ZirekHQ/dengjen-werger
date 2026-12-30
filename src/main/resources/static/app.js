@@ -195,7 +195,8 @@ async function dropRefusedSession(response, token) {
   showSignIn();
   if (savedToken) {
     localStorage.removeItem(STORE);
-    say(`Werger no longer accepts your sign-in${detail ? `: ${detail}` : ". Sign in again"}.`);
+    const why = detail ? `: ${detail}` : ". Sign in again";
+    say(`Werger no longer accepts your sign-in${why}.`);
   } else if (!told) {
     say("You are signed out. Sign in again.");
   }
@@ -658,10 +659,10 @@ async function requestDeletion() {
 async function deleteAccount() {
   const answer = await requestDeletion().catch(unanswered);
   const unsure = "It is not clear if your account was deleted";
-  // A reload shows whichever account is saved now.
-  const replaced = saved() && saved().account !== account;
+  // A reload shows the account saved now, or only the sign-in form.
+  const gone = saved()?.account !== account;
   // Signing in to a removed account creates a new one, so the advice deletes whatever the sign-in finds.
-  const check = replaced
+  const check = gone
     ? " To make sure, sign in to the account you tried to delete and delete it again."
     : " Reload the page to check.";
   if (answer.done) {

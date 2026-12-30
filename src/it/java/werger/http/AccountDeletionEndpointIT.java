@@ -1,6 +1,7 @@
 package werger.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -9,7 +10,6 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -141,14 +141,6 @@ class AccountDeletionEndpointIT {
         return new SignInRemovalRepo(db.jdbc()).subjects().contains(subject);
     }
 
-    private static boolean soon(BooleanSupplier condition) throws InterruptedException {
-        Instant deadline = Instant.now().plus(Duration.ofSeconds(10));
-        while (!condition.getAsBoolean() && Instant.now().isBefore(deadline)) {
-            Thread.sleep(50);
-        }
-        return condition.getAsBoolean();
-    }
-
     @Test
     void deletingPurgesOnlyTheCallerAndRefusesTheSubjectAfterwards() {
         String subject = db.newSubject();
@@ -167,7 +159,7 @@ class AccountDeletionEndpointIT {
     }
 
     @Test
-    void aRecordTheProviderKeepsIsRemovedAfterARestart() throws InterruptedException {
+    void aRecordTheProviderKeepsIsRemovedAfterARestart() {
         String subject = db.newSubject();
         signUp(subject);
         app.getBean(Provider.class).down = true;
@@ -178,7 +170,9 @@ class AccountDeletionEndpointIT {
         app.close();
         startApp();
 
-        assertThat(soon(() -> !waiting(subject))).isTrue();
+        await().atMost(Duration.ofSeconds(10))
+                .pollInterval(Duration.ofMillis(50))
+                .until(() -> !waiting(subject));
     }
 
     @Test
