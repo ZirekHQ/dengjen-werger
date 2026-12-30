@@ -72,7 +72,7 @@ function fakeElement(id, log, find, focus) {
     },
     remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); },
     focus() { focus.last = this; },
-    contains: () => false,
+    contains(node) { return node === this || this.children.some((child) => child.contains(node)); },
     closest: () => find(`${id}-parent`),
     play: async () => {},
   };
@@ -88,7 +88,9 @@ function fakeElements(log, focus) {
   return find;
 }
 
-const fakeDocument = (element, routes, create) => ({
+const fakeDocument = (element, routes, create, focus) => ({
+  get activeElement() { return focus.last; },
+  set activeElement(element) { focus.last = element; },
   getElementById: element,
   createElement: create,
   querySelector: (selector) => {
@@ -155,9 +157,9 @@ const fakeFetch = (routes, calls, context) => async (url, init) => {
   return reply(context, ...result);
 };
 
-const pageGlobals = (element, create, routes, storage, errors) => ({
+const pageGlobals = (element, create, routes, storage, errors, focus) => ({
   console: { error: (error) => errors.push(error) },
-  document: fakeDocument(element, routes, create),
+  document: fakeDocument(element, routes, create, focus),
   localStorage: storage,
   location: { hash: "", pathname: "/", origin: "http://x" },
   history: { replaceState() {} },
@@ -173,7 +175,7 @@ function browser(routes, stored) {
   const element = fakeElements(log, focus);
   const create = (tag) => fakeElement(tag, log, element, focus);
   const storage = fakeStorage(stored);
-  const context = vm.createContext(pageGlobals(element, create, routes, storage, errors));
+  const context = vm.createContext(pageGlobals(element, create, routes, storage, errors, focus));
   context.fetch = fakeFetch(routes, calls, context);
   return { routes, log, errors, calls, element, storage, context, focused: () => focus.last };
 }

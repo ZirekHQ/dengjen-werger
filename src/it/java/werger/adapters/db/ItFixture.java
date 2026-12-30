@@ -144,11 +144,11 @@ public final class ItFixture implements AutoCloseable {
     public void close() {
         try {
             createdUsers.forEach(this::deletePackRows);
-            // Only after every user's entries are gone: one user's entry can sit in another's language.
             createdUsers.forEach(user -> jdbc.update(
                     "delete from pack_hand_rules where language_code in "
                             + "(select code from languages where created_by = ?)",
                     user));
+            // Only after every user's entries are gone: one user's entry can sit in another's language.
             createdUsers.forEach(user -> jdbc.update("delete from languages where created_by = ?", user));
             jdbc.update("delete from pack_hand_rules where language_code like ?", "x-" + adapter + "-%");
             String ownedItems = "select id from work_items where source_adapter = ?";

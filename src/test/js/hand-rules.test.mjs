@@ -15,7 +15,10 @@ const signedIn = (rules, extra) =>
 
 const lines = (p) => p.element("hand-rules-list").children.map((item) => item.children[0].textContent.trimEnd());
 const button = (p, at) => p.element("hand-rules-list").children[at].children.at(-1);
-const press = (p, at) => button(p, at).listeners.click();
+const press = (p, at) => {
+  button(p, at).focus();
+  return button(p, at).listeners.click();
+};
 
 test("shows no rules to anybody but a maintainer", async () => {
   const p = await load({ "/me": [200, { role: "contributor" }], "/listening/sentences": NO_SENTENCES });
@@ -56,6 +59,35 @@ test("removes a confirmed rule and moves the focus on, then to the heading", asy
   assert.deepEqual(lines(p), []);
   assert.equal(p.element("hand-rules-empty").hidden, false);
   assert.equal(p.focused(), p.element("hand-rules-heading"));
+});
+
+const confirmingFirst = async () => {
+  const late = held();
+  const p = await signedIn([200, [SPELLING, SOUND]], { [confirmOf(1)]: late.route });
+  const running = press(p, 0);
+  await tick();
+  const answer = () => {
+    late.release([204, {}]);
+    return running;
+  };
+  return { p, answer };
+};
+
+test("leaves the focus where the user moved it while the confirmation ran", async () => {
+  const { p, answer } = await confirmingFirst();
+  p.element("sign-out").focus();
+  await answer();
+  assert.deepEqual(lines(p), [SOUND_LINE]);
+  assert.equal(p.focused(), p.element("sign-out"));
+});
+
+test("moves the focus on for a user who waited on the button", async () => {
+  const { p, answer } = await confirmingFirst();
+  const next = button(p, 1);
+  assert.equal(p.focused(), button(p, 0));
+  assert.equal(button(p, 0).disabled, undefined);
+  await answer();
+  assert.equal(p.focused(), next);
 });
 
 for (const [name, answer, message] of [

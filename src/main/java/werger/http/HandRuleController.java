@@ -1,6 +1,7 @@
 package werger.http;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -39,15 +40,29 @@ public class HandRuleController {
             String exampleWritten,
             List<String> exampleSaid) {
         static RuleResponse of(WaitingRule waiting) {
-            PackEntry example = waiting.example().orElse(null);
             return switch (waiting.listed().rule()) {
-                case HandRule.Letters letters -> spelling(waiting.listed(), letters, example);
-                case HandRule.Phoneme phoneme -> sound(waiting.listed(), phoneme, example);
+                case HandRule.Letters letters -> spelling(waiting.listed(), letters, waiting.example());
+                case HandRule.Phoneme phoneme -> sound(waiting.listed(), phoneme, waiting.example());
             };
         }
 
-        private static RuleResponse spelling(ListedHandRule listed, HandRule.Letters rule, PackEntry example) {
-            PackEntry.Spelling shown = example instanceof PackEntry.Spelling s ? s : null;
+        private static Optional<PackEntry.Spelling> asSpelling(PackEntry entry) {
+            return switch (entry) {
+                case PackEntry.Spelling spelling -> Optional.of(spelling);
+                case PackEntry.Sound _ -> Optional.empty();
+            };
+        }
+
+        private static Optional<PackEntry.Sound> asSound(PackEntry entry) {
+            return switch (entry) {
+                case PackEntry.Sound sound -> Optional.of(sound);
+                case PackEntry.Spelling _ -> Optional.empty();
+            };
+        }
+
+        private static RuleResponse spelling(
+                ListedHandRule listed, HandRule.Letters rule, Optional<PackEntry> example) {
+            Optional<PackEntry.Spelling> shown = example.flatMap(RuleResponse::asSpelling);
             return new RuleResponse(
                     listed.id(),
                     listed.language(),
@@ -57,12 +72,11 @@ public class HandRuleController {
                     null,
                     null,
                     null,
-                    shown == null ? null : shown.exampleWritten(),
-                    shown == null ? null : shown.exampleSaid());
+                    shown.map(PackEntry.Spelling::exampleWritten).orElse(null),
+                    shown.map(PackEntry.Spelling::exampleSaid).orElse(null));
         }
 
-        private static RuleResponse sound(ListedHandRule listed, HandRule.Phoneme rule, PackEntry example) {
-            String word = example instanceof PackEntry.Sound s ? s.exampleWord() : null;
+        private static RuleResponse sound(ListedHandRule listed, HandRule.Phoneme rule, Optional<PackEntry> example) {
             return new RuleResponse(
                     listed.id(),
                     listed.language(),
@@ -71,7 +85,9 @@ public class HandRuleController {
                     null,
                     rule.symbol(),
                     rule.soundClass(),
-                    word,
+                    example.flatMap(RuleResponse::asSound)
+                            .map(PackEntry.Sound::exampleWord)
+                            .orElse(null),
                     null,
                     null);
         }

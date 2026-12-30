@@ -266,8 +266,8 @@ because the file names none.
   is landed with an open change. `GET /hand-rules` gives a maintainer the
   waiting rules of all languages, `POST /hand-rules/{id}/confirm` records who
   added one, and the page shows both. An entry's `waitingForMaintainer` is true
-  while its rule waits; the word lands without it. Werger does not list rules to
-  remove from eDeng by hand.
+  while its rule waits. The word lands whether or not the rule is confirmed.
+  Werger does not list rules to remove from eDeng by hand.
 * *A speaker invites another speaker by link* (#167). `POST
  /languages/{code}/invites` gives a speaker of the language, and no one else, a
  link `<base>/?invite=<token>` below `WERGER_BASE_URL`, never below the

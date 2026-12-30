@@ -547,10 +547,13 @@ function dropRule(item, button) {
   if (at < 0) {
     return;
   }
+  const holdsFocus = item.contains(document.activeElement);
   ruleButtons.splice(at, 1);
   item.remove();
   $("hand-rules-empty").hidden = ruleButtons.length > 0;
-  (ruleButtons[at] ?? ruleButtons[at - 1] ?? $("hand-rules-heading")).focus();
+  if (holdsFocus) {
+    (ruleButtons[at] ?? ruleButtons[at - 1] ?? $("hand-rules-heading")).focus();
+  }
 }
 
 async function confirmRule(id, text, item, button) {

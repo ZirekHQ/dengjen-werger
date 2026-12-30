@@ -14,7 +14,7 @@ import werger.domain.HandRule;
 import werger.domain.ListedHandRule;
 import werger.domain.SoundClass;
 
-/** The rules a maintainer adds to eDeng by hand. A stored rule changes only when a maintainer confirms it. */
+/** The rules a maintainer adds to eDeng by hand. Rows are added and removed; only a confirmation updates one. */
 public class HandRuleRepo {
     private final JdbcTemplate jdbc;
 
