@@ -226,6 +226,15 @@ it's enforced by convention and PR review only.
  accepting account, then the link and its sender's account, so two users cannot
  both use it, a purged or suspended account cannot join, and the sender cannot
  be purged or suspended during an accept. The site sends no email.
+* *The database refuses every role but Werger's* (#178). Every table has row
+ level security with no policy (`V13`), so the Supabase Data API reads and
+ writes nothing, whatever its grants are. `V13` also takes the privileges on
+ schema `public` away from `anon` and `authenticated`. Row level security is not
+ forced: the role that runs the migrations owns the tables, and `DB_USER` must be
+ that role (`werger` in Compose, assumed to be `postgres` on Supabase). Another
+ role reads no rows and gets no error. A new table needs
+ `ENABLE ROW LEVEL SECURITY` in its own migration, and an integration test names
+ one that lacks it.
 * *Deleting an account keeps a hash of the sign-in subject.* A deletion
  removes the email and the Supabase subject from the `users` row and keeps
  the row, so contributions stay attributed. It also writes the SHA-256 hash of
