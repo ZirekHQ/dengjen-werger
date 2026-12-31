@@ -89,7 +89,8 @@ test("gives the panel its start title back when the language of the entry is lef
   await p.send("language-form");
   await settle();
   const title = p.element("entry-title");
-  assert.deepEqual([title.textContent, title.attributes.lang, title.attributes.dir], ["The entry", undefined, undefined]);
+  assert.equal(title.textContent, "The entry");
+  assert.deepEqual([title.attributes.lang, title.attributes.dir], [undefined, undefined]);
 });
 
 test("shows a sound and its note", async () => {

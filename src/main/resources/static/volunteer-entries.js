@@ -12,8 +12,8 @@ import { wireExtras } from "./volunteer-try.js";
 import { recountVoices } from "./volunteer-voice.js";
 
 const freshBook = () => ({
-  code: undefined, entries: [], loaded: false, loading: false, report: emptyReport(), module: undefined, draft: undefined,
-  asking: undefined,
+  code: undefined, entries: [], loaded: false, loading: false, report: emptyReport(), module: undefined,
+  draft: undefined, asking: undefined,
   editing: {}, saidTyped: false, offer: undefined, sounds: undefined,
   buttons: { sound: new Map(), spelling: new Map() },
   withdrawing: new Set(), announced: {}, reviewed: undefined, confirming: undefined,
