@@ -66,7 +66,7 @@ test("announces a new problem of the form's row once", async () => {
   const fields = { "spelling-letters": "x", "spelling-sounds": "s", "spelling-example": "as", "spelling-said": "a s" };
   await type(p, "spelling", fields);
   await type(p, "spelling", { "spelling-note": "n" });
-  assert.deepEqual(p.log.filter((line) => line === "say:bad"), ["say:bad"]);
+  assert.deepEqual(p.log.filter((line) => line === "say:Bad."), ["say:Bad."]);
 });
 
 test("clears a tried word at a change of language and drops its late audio", async () => {

@@ -152,7 +152,7 @@ test("says a problem of the form's row that a reload brings", async () => {
   await type(p, "spelling", { ...FIELDS, "spelling-said": "s a" });
   await p.send("spelling-form");
   await settle();
-  assert.match(p.status(), /^Not saved: held\..* bad now$/);
+  assert.match(p.status(), /^Not saved: held\..* Bad now\.$/);
 });
 
 test("says a new problem that appears without typing, after what was just said", async () => {
@@ -163,7 +163,7 @@ test("says a new problem that appears without typing, after what was just said",
   await type(p, "sound", { "sound-letters": "x", "sound-example": "xa", "sound-symbol": "s" });
   await p.send("sound-form");
   await settle();
-  assert.match(p.status(), /^Saved the sound\..* Check it and save it\. bad/);
+  assert.match(p.status(), /^Saved the sound\..* Check it and save it\. Bad\./);
 });
 
 test("says the same problem again at the next Change", async () => {
@@ -172,7 +172,7 @@ test("says the same problem again at the next Change", async () => {
   for (let turn = 0; turn < 2; turn++) {
     await named(p, "spelling", "Change x").listeners.click();
     await settle();
-    assert.equal(p.status(), "bad");
+    assert.equal(p.status(), "Bad.");
     p.element("status").textContent = "";
     await p.press("spelling-cancel");
     await settle();
@@ -200,7 +200,8 @@ const unreadable = edengWith({
     return [...word].join(" ");
   },
 });
-const UNREAD_Q = "cannot read q. Use an example word whose letters all have a spelling.";
+const UNREAD_Q = "Cannot read q. Use an example word whose letters all have a spelling. Until the other letters have "
+  + "one, use the letters of this spelling as the example.";
 
 test("refuses a draft whose example eDeng cannot read although the reading is typed", async () => {
   const p = await zazaki({ [ENTRIES]: [200, [SOUND]] }, { edeng: unreadable, entries: [SOUND] });

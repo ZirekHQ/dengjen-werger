@@ -1,4 +1,5 @@
 // Plays the volunteer's own sounds in the chosen voice.
+import { sentence } from "./volunteer-text.js";
 import { NO_MODULE, currentVoice, playable } from "./volunteer-voice.js";
 
 // The server's limit for one speech request.
@@ -68,8 +69,17 @@ async function send(ctx, audio, phonemes) {
   return played && !stale();
 }
 
-/** Plays `words` (lists of sounds without stress marks) and says why when it cannot. */
-async function speak(ctx, audio, words) {
+// The vowel on both sides is for the ear only, so what the voice replaces or lacks of it is not told.
+function between({ phonemes, ...told }, soundSet, mapTo) {
+  const vowel = mapping([["a"]], soundSet, mapTo).phonemes;
+  return { ...told, phonemes: phonemes.length ? [...vowel, ...phonemes, ...vowel] : phonemes };
+}
+
+/**
+ * Plays `words` (lists of sounds without stress marks) and says why when it cannot. A single `consonant` is played
+ * between two `a`, because alone it is too short to hear.
+ */
+async function speak(ctx, audio, words, consonant) {
   const stale = leftSince(ctx);
   ctx.say("");
   const module = await ctx.soundModule();
@@ -80,17 +90,19 @@ async function speak(ctx, audio, words) {
   if (why) {
     ctx.say(why);
   } else {
-    await playMapped(ctx, audio, mapping(words, currentVoice(ctx.state).soundSet, module.map_to));
+    const { soundSet } = currentVoice(ctx.state);
+    const read = mapping(words, soundSet, module.map_to);
+    await playMapped(ctx, audio, consonant ? between(read, soundSet, module.map_to) : read);
   }
 }
 
 async function playMapped(ctx, audio, { phonemes, missing }) {
   if (!phonemes.length) {
-    ctx.say(`No audio: ${missing.join("; ") || "there is no sound to play."}`);
+    ctx.say(sentence(`No audio: ${missing.join("; ") || "there is no sound to play"}`));
   } else if (phonemes.length > MAX_PHONEMES) {
     ctx.say("No audio: the word is too long to play. Try a shorter one.");
   } else if (await send(ctx, audio, phonemes) && missing.length) {
-    ctx.say(`Not played: ${missing.join("; ")}.`);
+    ctx.say(sentence(`Not played: ${missing.join("; ")}`));
   }
 }
 
@@ -104,7 +116,7 @@ function hearing({ state }, words, module) {
 export function createAudio(ctx) {
   const audio = { engineDown: false };
   return {
-    speak: (words) => speak(ctx, audio, words),
+    speak: (words, consonant) => speak(ctx, audio, words, consonant),
     note: () => note(ctx, audio.engineDown),
     hearing: (words, module) => hearing(ctx, words, module),
     silent: (module) => Boolean(whyNot(ctx, module)),

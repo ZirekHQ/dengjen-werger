@@ -41,7 +41,7 @@ export const HIDDEN_AT_START = [
   "voice-step", "voice-form", "voice-none", "accent-notice",
   "sound-content", "spelling-content", "audio-note", "check-note", "table-problem", "sound-none", "sound-cancel",
   "sound-problem", "spelling-cancel", "spelling-problem", "sound-changes", "spelling-changes", "said-filled",
-  "entry-speakers-only", "entry-next", "entry-under-review", "invite", "invite-manual",
+  "entry-speakers-only", "entry-next", "entry-under-review", "entry-consonant", "invite", "invite-manual",
 ];
 
 // A signed-in page asks for these; a test about the first visit or the entries replaces them.

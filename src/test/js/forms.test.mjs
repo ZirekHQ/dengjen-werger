@@ -87,7 +87,7 @@ test("puts a problem under its row and goes on with the other rows", async () =>
   const p = await zazaki({}, { edeng: refusing("x"), entries });
   const rows = p.element("spelling-rows").children;
   assert.equal(rows.length, 4);
-  assert.equal(rows[2].children[0].children[0].textContent, "bad");
+  assert.equal(rows[2].children[0].children[0].textContent, "Bad.");
   assert.equal(named(p, "spelling", "Listen to s").attributes["aria-disabled"], "false");
   assert.equal(named(p, "spelling", "Listen to x").attributes["aria-disabled"], "true");
 });
@@ -95,9 +95,9 @@ test("puts a problem under its row and goes on with the other rows", async () =>
 test("does not send a row with a problem of its own", async () => {
   const p = await zazaki({}, { edeng: refusing("s"), entries: SOUNDS });
   await type(p, "spelling", { ...SPELLING, "spelling-said": "a s" });
-  assert.equal(problem(p, "spelling"), "bad");
+  assert.equal(problem(p, "spelling"), "Bad.");
   await submit(p, "spelling");
-  assert.equal(p.status(), "Not sent: bad");
+  assert.equal(p.status(), "Not sent: Bad.");
   assert.deepEqual(sent(p, ENTRIES), []);
 });
 
@@ -105,14 +105,14 @@ test("blames the form's row for an unnamed problem when the pack is fine without
   const check = (pack) => JSON.stringify(pack.includes('match = "s"') ? [{ rule: null, message: "broken" }] : []);
   const p = await zazaki({}, { edeng: edengWith({ check }), entries: SOUNDS });
   await type(p, "spelling", SPELLING);
-  assert.equal(problem(p, "spelling"), "broken");
+  assert.equal(problem(p, "spelling"), "Broken.");
   assert.equal(p.element("table-problem").hidden, true);
 });
 
 test("shows an unnamed problem above the table when no form row explains it", async () => {
   const check = () => JSON.stringify([{ rule: null, message: "broken" }]);
   const p = await zazaki({}, { edeng: edengWith({ check }), entries: SOUNDS });
-  assert.equal(p.element("table-problem").textContent, "broken");
+  assert.equal(p.element("table-problem").textContent, "Broken.");
 });
 
 test("says which row the server's pack leaves out", async () => {
@@ -125,7 +125,7 @@ test("puts an entry that the server refuses to render under its row", async () =
   const refuse = (init) => (JSON.parse(init.body).entries.length > 1
     ? [422, { error: "invalid-entry", entry: 1, detail: "blank word" }] : rendered(init));
   const p = await zazaki({ [RENDER]: refuse }, { entries: SOUNDS });
-  assert.equal(p.element("sound-rows").children[2].children[0].children[0].textContent, "blank word");
+  assert.equal(p.element("sound-rows").children[2].children[0].children[0].textContent, "Blank word.");
 });
 
 test("names a letter of the example word that no spelling reads", async () => {

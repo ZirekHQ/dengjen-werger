@@ -106,6 +106,7 @@
         <p id="audio-note" hidden></p>
         <p id="check-note" hidden>The check of your entries is not available right now. You can still save them.</p>
         <p id="table-problem" hidden></p>
+        <p>Consonants are played between two "a" sounds, because a consonant alone is too short to hear.</p>
         <div class="table">
           <table>
             <caption>The sounds of your language</caption>
@@ -130,6 +131,7 @@
             <option value="CONSONANT">Consonant</option>
           </select>
           <button type="button" id="sound-pick">Pick the sound by ear</button>
+          <p>Consonants are played between two "a" sounds, because a consonant alone is too short to hear.</p>
           <ul id="sound-candidates"></ul>
           <button type="button" id="sound-none" hidden>None of these</button>
           <label for="sound-symbol">Symbol of the sound</label>
@@ -198,6 +200,8 @@
         <dl id="entry-facts"></dl>
         <p id="entry-problems"></p>
         <p><button type="button" id="entry-listen">Listen to the entry</button></p>
+        <p id="entry-consonant" hidden>Consonants are played between two "a" sounds, because a consonant alone is too
+          short to hear.</p>
         <label for="entry-comment">Comment (optional)</label>
         <textarea id="entry-comment" rows="2" maxlength="2000" dir="auto"></textarea>
         <p>

@@ -171,7 +171,7 @@ test("puts a rule's problem under each row with its letters", async () => {
   const check = (pack) => JSON.stringify(pack.includes('match = "x"') ? [{ rule: "x", message: "bad" }] : []);
   const entries = [S, spellingEntry("2", "x", ["s"]), spellingEntry("3", "X", ["s"])];
   const p = await zazaki({}, { edeng: edengWith({ check }), entries });
-  assert.deepEqual(rowsOf(p, "spelling").filter((row) => row.children.length === 1).map(text), ["bad", "bad"]);
+  assert.deepEqual(rowsOf(p, "spelling").filter((row) => row.children.length === 1).map(text), ["Bad.", "Bad."]);
 });
 
 test("says that another spelling with the same letters is used", async () => {
@@ -196,7 +196,7 @@ test("puts a refused entry under its row also after other rows were removed", as
   const p = await zazaki({ [RENDER]: refuseY }, { edeng: edengWith({ check }), entries });
   const problems = rowsOf(p, "spelling").map(text);
   assert.equal(problems.length, 4);
-  assert.deepEqual([problems[1], problems[3]], ["bad", "blank word"]);
+  assert.deepEqual([problems[1], problems[3]], ["Bad.", "Blank word."]);
 });
 
 test("says that it is not clear whether an entry was withdrawn", async () => {

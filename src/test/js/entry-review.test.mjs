@@ -107,14 +107,14 @@ test("plays the entry under review", async () => {
 test("shows what the voice replaces, and plays it", async () => {
   const edeng = edengWith({ map_to: () => JSON.stringify({ phonemes: ["s"], approximate: [["ʃ", "s"]] }) });
   const p = await shown({}, { edeng });
-  assert.match(p.element("entry-problems").textContent, /approximate: ʃ plays as s/);
+  assert.match(p.element("entry-problems").textContent, /Approximate: ʃ plays as s\./);
 });
 
 test("shows the problems of the entry under review and does not play it", async () => {
   const edeng = edengWith({ check: (pack) =>
     JSON.stringify(pack.includes('match = "s"') ? [{ rule: "s", message: "bad" }] : []) });
   const p = await shown({}, { edeng });
-  assert.equal(p.element("entry-problems").textContent, "bad");
+  assert.equal(p.element("entry-problems").textContent, "Bad.");
   assert.equal(p.element("entry-listen").attributes["aria-disabled"], "true");
   await press(p, "entry-listen");
   assert.equal(p.status(), "No audio for s: fix the problem under this row first.");
@@ -145,7 +145,7 @@ test("rejects with the comment, and the next entry starts with an empty one", as
 
 for (const [code, status, advice] of [
   ["own-entry", 403, "Another speaker has to review your own entry. Show the next entry."],
-  ["conflict", 409, "Someone else decided or changed s first. Or you confirmed it alone, "
+  ["conflict", 409, "Either someone else decided or changed s first, or you confirmed it alone "
     + "and another speaker has to review it. Show the next entry."],
   ["not-found", 404, "It was changed or withdrawn. Show the next entry."],
 ]) {

@@ -32,8 +32,17 @@ export function statusWords({ status, oneSpeaker, waitingForMaintainer }) {
 
 export const normal = (text) => text.normalize("NFC").trim();
 
+/** A message with a capital first letter, unless it starts with a quote or a symbol, and one full stop at its end. */
+export function sentence(message) {
+  const text = String(message).trim().replace(/\.+$/, "").replace(/^[a-z](?![A-Z])/, (first) => first.toUpperCase());
+  return /[?!]$/.test(text) ? text : `${text}.`;
+}
+
+export const sentences = (messages) => messages.map(sentence).join(" ");
+
 /** What a spelling says whose example word eDeng refused to read with `error`. */
-export const unreadExample = (error) => `${error}. Use an example word whose letters all have a spelling.`;
+export const unreadExample = (error) => `${sentence(error)} Use an example word whose letters all have a spelling. `
+  + "Until the other letters have one, use the letters of this spelling as the example.";
 
 const spells = (entry, symbol) =>
   entry.kind === "spelling" && LIVE.has(entry.status) && entry.sounds.length === 1

@@ -2,15 +2,18 @@
 import { createAudio } from "./volunteer-audio.js";
 import { checkRows, createRenderer, readExample } from "./volunteer-check.js";
 import {
-  KINDS, clearForm, complete, fillForm, offerSpelling, sendForm, typedForm, unchanged, withdrawEntry,
+  KINDS, clearForm, complete, fillForm, sendForm, typedForm, unchanged, withdrawEntry,
 } from "./volunteer-forms.js";
+import { offerNext, offeredExample, useLetters } from "./volunteer-offer.js";
 import { createPicker } from "./volunteer-pick.js";
 import {
   askAlone, confirmAlone, drawReview, keepWaiting, resetReview, showEntry, wireReview,
 } from "./volunteer-review.js";
 import { drawTable } from "./volunteer-tables.js";
-import { LIVE, approximateWords, formOf, normal, soundList, spokenWords } from "./volunteer-text.js";
-import { NO_MODULE } from "./volunteer-voice.js";
+import {
+  LIVE, approximateWords, formOf, normal, sentence, sentences, soundList, spokenWords,
+} from "./volunteer-text.js";
+import { NO_MODULE, recountVoices } from "./volunteer-voice.js";
 
 const emptyReport = () =>
   ({ pack: undefined, problems: new Map(), table: [], unavailable: false, changed: new Map() });
@@ -18,7 +21,8 @@ const draftId = ({ kind, editing }) => editing ?? `draft-${kind}`;
 
 const freshBook = () => ({
   code: undefined, entries: [], report: emptyReport(), module: undefined, draft: undefined, asking: undefined,
-  editing: {}, saidTyped: false, buttons: { sound: new Map(), spelling: new Map() },
+  editing: {}, saidTyped: false, offer: undefined, sounds: undefined,
+  buttons: { sound: new Map(), spelling: new Map() },
   withdrawing: new Set(), announced: {}, reviewed: undefined, confirming: undefined,
 });
 
@@ -72,11 +76,11 @@ function showMessages(ctx, book) {
   const { $ } = ctx;
   for (const kind of KINDS) {
     const problems = problemsOfForm(ctx, book, kind);
-    $(`${kind}-problem`).textContent = problems.join(" ");
+    $(`${kind}-problem`).textContent = sentences(problems);
     $(`${kind}-problem`).hidden = !problems.length;
     showChanges(ctx, kind, book.draft === kind ? [...book.report.changed.values()] : []);
   }
-  $("table-problem").textContent = book.report.table.join(" ");
+  $("table-problem").textContent = sentences(book.report.table);
   $("table-problem").hidden = !book.report.table.length;
   $("check-note").hidden = !book.report.unavailable;
 }
@@ -140,13 +144,23 @@ async function judge(view, draft, tools) {
 }
 
 async function checkPack(view, tools, isStale) {
-  const { report, reading } = await judge(view, typedDraft(view.ctx, view.book, view.book.draft), tools);
-  if (isStale()) {
-    return;
+  const draft = typedDraft(view.ctx, view.book, view.book.draft);
+  const offer = view.book.offer;
+  const first = await judge(view, draft, tools);
+  const judged = await offeredExample(offer, draft, first, (other) => judge(view, other, tools));
+  // Typing drops the offer before its own check starts.
+  if (!isStale() && !(judged.instead && view.book.offer !== offer)) {
+    showJudged(view, judged);
   }
+}
+
+function showJudged(view, { report, reading, instead }) {
   // The volunteer may have typed a reading while eDeng's was on the way.
   if (hasAnswer(reading) && !view.book.saidTyped) {
     view.ctx.$("spelling-said").value = reading.said ?? "";
+  }
+  if (instead) {
+    useLetters(view, instead);
   }
   view.book.report = report;
   draw(view);
@@ -185,7 +199,18 @@ async function checked(view, sending) {
 async function refuse(view, kind, problems) {
   view.book.draft = kind;
   await check(view);
-  view.ctx.say(`Not sent: ${problems.join(" ")}`);
+  // Recorded as said, so that a check still due does not replace "Not sent:" with the same problem.
+  view.book.announced[kind] = shownText(view.ctx, kind);
+  view.ctx.say(`Not sent: ${sentences(problems)}`);
+}
+
+// The entries of a voice's shared sounds are the Sounds, so only their change makes the counts stale.
+function recountIfSoundsChanged({ ctx, book }) {
+  const sounds = JSON.stringify(book.entries.filter((entry) => entry.kind === "sound"));
+  if (book.sounds !== undefined && book.sounds !== sounds) {
+    recountVoices(ctx);
+  }
+  book.sounds = sounds;
 }
 
 async function reload(view) {
@@ -195,6 +220,7 @@ async function reload(view) {
   const answer = await ctx.load(`/languages/${book.code}/entries`, "Entries not loaded", stale);
   if (answer) {
     book.entries = answer.value;
+    recountIfSoundsChanged(view);
     draw(view);
     await check(view);
     if (book.draft && !stale()) {
@@ -250,10 +276,12 @@ async function edited(view, kind) {
   }
 }
 
+const shownText = ({ $ }, kind) => [$(`${kind}-problem`), $(`${kind}-changes`)]
+  .filter((element) => !element.hidden).map((element) => element.textContent).join(" ");
+
 // A new message of the form's row is said once, after `lead`; the same one is not repeated at the next key press.
 function announce({ ctx, book }, kind, lead = "") {
-  const text = [ctx.$(`${kind}-problem`), ctx.$(`${kind}-changes`)]
-    .filter((element) => !element.hidden).map((element) => element.textContent).join(" ");
+  const text = shownText(ctx, kind);
   if (text && text !== book.announced[kind]) {
     ctx.say(`${lead} ${text}`.trim());
   }
@@ -267,6 +295,7 @@ async function change(view, entry) {
   book.draft = kind;
   fillForm(ctx.$, kind, entry);
   if (kind === "spelling") {
+    book.offer = undefined;
     book.saidTyped = true;
     ctx.$("spelling-said").value = entry.exampleSaid.join(" ");
   }
@@ -292,6 +321,7 @@ function leaveForm(view, kind) {
   }
   if (kind === "spelling") {
     view.book.saidTyped = false;
+    view.book.offer = undefined;
     view.ctx.$("spelling-approximate").textContent = "";
   }
   clearForm(view.ctx.$, kind);
@@ -309,16 +339,6 @@ function keepForm(view, { kind, editing }) {
 function withdrawn(view, { id, kind }) {
   if (view.book.editing[kind] === id) {
     leaveForm(view, kind);
-  }
-}
-
-// After a new sound, a pack still needs a spelling of it before it can be read.
-function offerNext(view, form) {
-  if (offerSpelling(view.ctx.$, form)) {
-    view.book.draft = "spelling";
-    view.book.saidTyped = false;
-    view.ctx.say("Saved the sound. A pack needs a spelling before it can be read, so the spelling form below now "
-      + "holds your letters, sound and example word. Check it and save it.");
   }
 }
 
@@ -371,6 +391,7 @@ async function withdraw(view, entry, name) {
 
 function typed(view, kind, target) {
   if (kind === "spelling") {
+    view.book.offer = undefined;
     view.ctx.$("spelling-approximate").textContent = "";
   }
   if (target === view.ctx.$("spelling-said")) {
@@ -419,7 +440,7 @@ function read(view) {
   try {
     return book.module.phonemize(book.report.pack, word);
   } catch (error) {
-    ctx.say(`Not read: ${error}.`);
+    ctx.say(sentence(`Not read: ${error}`));
     return undefined;
   }
 }

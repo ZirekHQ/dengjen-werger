@@ -1,5 +1,5 @@
 // The base voice: the list, the choice, and listening to a voice before choosing it.
-import { LIVE, unstressed } from "./volunteer-text.js";
+import { LIVE, sentence, unstressed } from "./volunteer-text.js";
 
 const PREVIEW_SOUNDS = 5;
 const FALLBACK_SOUNDS = ["a", "m", "i"];
@@ -44,12 +44,12 @@ async function speak({ state, load, play, say }, voice, { map_to }, stale) {
   }
   const { phonemes, missing } = playable(previewSounds(entries.value), voice.soundSet, map_to);
   if (!phonemes.length) {
-    say(`No audio: ${missing.join("; ")}. Try another voice.`);
+    say(`${sentence(`No audio: ${missing.join("; ")}`)} Try another voice.`);
     return;
   }
   const body = JSON.stringify({ phonemes: spaced(phonemes), voice: voice.key });
   if (await play(`/languages/${state.code}/speech`, { method: "POST", body }, stale) && missing.length && !stale()) {
-    say(`Not played: ${missing.join("; ")}.`);
+    say(sentence(`Not played: ${missing.join("; ")}`));
   }
 }
 
@@ -85,10 +85,40 @@ function voiceItem(ctx, voice, at, checked) {
   const radio = ctx.create("input");
   const text = ctx.create("span");
   Object.assign(radio, { type: "radio", name: "voice", id: `voice-${at}`, value: voice.key, checked });
-  text.textContent = `${voice.key}: ${voice.language} voice, shares ${voice.shared} of ${voice.total} sounds`;
+  text.textContent = described(voice);
   label.append(radio, text);
   line.append(label, listenButton(ctx, voice));
-  return { line, radio };
+  return { line, radio, key: voice.key, text };
+}
+
+const described = ({ key, language, shared, total }) =>
+  `${key}: ${language} voice, shares ${shared} of ${total} sounds`;
+
+// Only the words change, so that the focus and a choice not yet saved stay.
+function recount({ state }, fresh) {
+  const now = new Map(fresh.map(({ key, shared, total }) => [key, { shared, total }]));
+  state.voices = state.voices.map((voice) => ({ ...voice, ...now.get(voice.key) }));
+  for (const voice of state.voices) {
+    const text = state.counted.get(voice.key);
+    text.textContent = described(voice);
+  }
+}
+
+/** Brings the shared sounds of the listed voices up to date; a failure keeps the old list and says nothing. */
+export async function recountVoices(ctx) {
+  const { state, counts, api, failures, signOutCheck } = ctx;
+  const signedOut = signOutCheck();
+  const [code, list, mine] = [state.code, counts.voiceLoads, ++counts.recounts];
+  const stale = () => signedOut() || state.code !== code || counts.voiceLoads !== list || counts.recounts !== mine;
+  try {
+    const response = await api(`/languages/${code}/base-voices`);
+    const fresh = response.ok ? await response.json() : undefined;
+    if (fresh && !stale()) {
+      recount(ctx, fresh);
+    }
+  } catch (error) {
+    failures.unanswered(error);
+  }
 }
 
 // Never shows the notice: while the voices load, the list is empty.
@@ -102,6 +132,7 @@ function showVoices(ctx, voices, chosen) {
   const { $, state } = ctx;
   const items = voices.map((voice, at) => voiceItem(ctx, voice, at, voice.key === chosen));
   state.radios = items.map(({ radio }) => radio);
+  state.counted = new Map(items.map(({ key, text }) => [key, text]));
   $("voice-list").replaceChildren(...items.map(({ line }) => line));
   $("voice-none").textContent = voices.length ? NOT_CHOSEN : NO_VOICE;
   $("voice-none").hidden = false;

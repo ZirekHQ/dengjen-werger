@@ -1,6 +1,6 @@
 // The Sounds and Spelling tables.
 import {
-  LIVE, approximateWords, lettersFor, spokenWords, statusWords, unreadExample, unstressed,
+  LIVE, approximateWords, lettersFor, sentence, spokenWords, statusWords, unreadExample, unstressed,
 } from "./volunteer-text.js";
 
 const HEADINGS = { sound: "sounds-heading", spelling: "spelling-heading" };
@@ -36,6 +36,7 @@ export function viewOf(entry, book, audio) {
   const heard = words.length ? audio.hearing(words, book.module) : undefined;
   return {
     entry, text, words, bad: bad || Boolean(unread), unread,
+    consonant: sound && entry.soundClass === "CONSONANT",
     missing: heard?.missing ?? [],
     approximate: approximateWords(heard?.approximate ?? []),
     letters: sound ? lettersFor(entry.symbol, book.entries) : entry.letters,
@@ -73,14 +74,14 @@ export function whyMute({ bad, words, missing, letters }) {
   if (!words.length) {
     return `No audio for ${letters}: this entry has no reading.`;
   }
-  return missing.length ? `No audio for ${letters}: ${missing.join("; ")}.` : undefined;
+  return missing.length ? sentence(`No audio for ${letters}: ${missing.join("; ")}`) : undefined;
 }
 
 /** The problems of a row and what its audio replaces or lacks. */
 export const notesOf = (view, report) => [
-  ...(report.problems.get(view.entry.id) ?? []),
+  ...(report.problems.get(view.entry.id) ?? []).map(sentence),
   ...(view.unread ? [view.unread] : []),
-  ...view.missing.map((why) => `No audio: ${why}`),
+  ...view.missing.map((why) => sentence(`No audio: ${why}`)),
   ...(view.approximate ? [view.approximate] : []),
 ];
 
@@ -90,7 +91,7 @@ function listenCell(table, view) {
   const listen = button(table, view, "listen", {
     text: "Listen",
     label: `Listen to ${view.letters}`,
-    press: () => (why ? ctx.say(why) : audio.speak(view.words)),
+    press: () => (why ? ctx.say(why) : audio.speak(view.words, view.consonant)),
   });
   listen.setAttribute("aria-disabled", String(Boolean(why) || audio.silent(book.module)));
   const holder = ctx.create("td");
@@ -153,7 +154,9 @@ function confirmButtons(table, view) {
 function statusCell(table, view) {
   const holder = table.ctx.create("td");
   const words = cell(table.ctx, "span", statusWords(view.entry));
-  holder.append(words, ...reviewButtons(table, view), ...confirmButtons(table, view), ...changeButtons(table, view));
+  const pressable = [...reviewButtons(table, view), ...confirmButtons(table, view), ...changeButtons(table, view)];
+  // The space keeps a screen reader from running the status into the first button.
+  holder.append(words, ...(pressable.length ? [cell(table.ctx, "span", " "), ...pressable] : []));
   return holder;
 }
 

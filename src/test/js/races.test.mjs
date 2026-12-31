@@ -57,7 +57,7 @@ test("checks the row it sends although the volunteer types in the other form", a
   await pending;
   await settle();
   assert.deepEqual(sent(p, ENTRIES), []);
-  assert.equal(p.status(), "Not sent: bad");
+  assert.equal(p.status(), "Not sent: Bad.");
 });
 
 test("keeps a change that was started while the save was sent", async () => {
@@ -128,7 +128,7 @@ test("refuses a draft whose rule does not load although its example needs a remo
     .map((rule) => ({ rule, message: `bad ${rule}` })));
   const p = await zazaki({}, { edeng: edengWith({ check }), entries: [S, spellingEntry("3", "x", ["s"])] });
   await type(p, "spelling", { ...SPELLING, "spelling-letters": "y", "spelling-example": "xy" });
-  assert.equal(p.element("spelling-problem").textContent, "bad y");
+  assert.equal(p.element("spelling-problem").textContent, "Bad y.");
   await p.send("spelling-form");
   await settle();
   assert.deepEqual(sent(p, ENTRIES), []);

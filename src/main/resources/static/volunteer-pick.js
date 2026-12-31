@@ -24,13 +24,13 @@ function candidateButton({ ctx }, text, label, press) {
 }
 
 function candidate(picker, symbol) {
-  const { ctx, audio, chose } = picker;
+  const { ctx, audio, chose, consonant } = picker;
   const item = ctx.create("li");
   const name = ctx.create("span");
   name.textContent = symbol;
   item.append(
     name,
-    candidateButton(picker, "Listen", `Listen to ${symbol}`, () => audio.speak([[symbol]])),
+    candidateButton(picker, "Listen", `Listen to ${symbol}`, () => audio.speak([[symbol]], consonant)),
     candidateButton(picker, "This one", `This one: ${symbol}`, () => chose(symbol)),
   );
   return item;
@@ -67,7 +67,8 @@ function offer(picker, module) {
     ctx.say(module.nearest ? "Choose a base voice first, or type the symbol yourself." : `No sounds: ${NO_MODULE}`);
     return;
   }
-  Object.assign(picker, { found: search(picker, module, voice), from: 0 });
+  const consonant = ctx.$("sound-class").value === "CONSONANT";
+  Object.assign(picker, { found: search(picker, module, voice), from: 0, consonant });
   showPage(picker);
   ctx.say(picker.found.length ? "" : "This voice has no such sound. Type the symbol yourself.");
 }

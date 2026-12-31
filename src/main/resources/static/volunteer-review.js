@@ -1,6 +1,6 @@
 // A second speaker's review of one entry, and a maintainer's confirmation without one.
 import { notesOf, viewOf, whyMute } from "./volunteer-tables.js";
-import { LIVE } from "./volunteer-text.js";
+import { LIVE, sentences } from "./volunteer-text.js";
 
 const GONE = "The entry under review was changed or withdrawn. Show the next entry.";
 const VERDICTS = { "entry-approve": "APPROVED", "entry-reject": "REJECTED" };
@@ -12,7 +12,7 @@ const ADVICE = {
   "own-entry": () => "Another speaker has to review your own entry. Show the next entry.",
   "not-a-speaker": () =>
     "Only speakers of this language review its entries. Ask a speaker for an invitation link.",
-  conflict: (name) => `Someone else decided or changed ${name} first. Or you confirmed it alone, `
+  conflict: (name) => `Either someone else decided or changed ${name} first, or you confirmed it alone `
     + "and another speaker has to review it. Show the next entry.",
   "not-found": () => "It was changed or withdrawn. Show the next entry.",
 };
@@ -69,7 +69,8 @@ function drawEntry(view, entry) {
   title.setAttribute("lang", book.code);
   title.setAttribute("dir", "auto");
   ctx.$("entry-facts").replaceChildren(...factsOf(view, shown));
-  ctx.$("entry-problems").textContent = notesOf(shown, book.report).join(" ");
+  ctx.$("entry-problems").textContent = sentences(notesOf(shown, book.report));
+  ctx.$("entry-consonant").hidden = !shown.consonant;
   ctx.$("entry-listen").setAttribute("aria-disabled", String(Boolean(whyMute(shown)) || audio.silent(book.module)));
   const busy = String(view.deciding.has(entry.id));
   Object.keys(VERDICTS).forEach((id) => ctx.$(id).setAttribute("aria-disabled", busy));
@@ -220,7 +221,7 @@ function listen(view) {
   }
   const shown = viewOf(entry, view.book, view.audio);
   const why = whyMute(shown);
-  return why ? view.ctx.say(why) : view.audio.speak(shown.words);
+  return why ? view.ctx.say(why) : view.audio.speak(shown.words, shown.consonant);
 }
 
 export function wireReview(view) {

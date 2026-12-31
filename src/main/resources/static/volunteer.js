@@ -299,7 +299,7 @@ function contextOf(deps) {
   const ctx = {
     ...deps,
     state: freshState(),
-    counts: { listens: 0, voiceLoads: 0 },
+    counts: { listens: 0, voiceLoads: 0, recounts: 0 },
     listeners: [],
     busy: busyGuard(deps.$),
     soundModule: soundModuleOf(deps),
