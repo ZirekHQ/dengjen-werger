@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import * as edeng from "../../main/resources/static/vendor/edeng_wasm.js";
+import { checkRows } from "../../main/resources/static/volunteer-check.js";
 import {
   ENTRIES as SAVE, RENDER, named, rowsOf, sent, settle, soundEntry, spellingEntry, text, type, voice, zazaki,
 } from "./entries.mjs";
@@ -152,8 +153,10 @@ test("reads an example whose left-out letters belong to a longer spelling of the
 });
 
 const WALK_SOUNDS = [...SOUNDS, soundEntry("s", "s", { exampleWord: "sa" }),
-  soundEntry("h", "h", { exampleWord: "ha" })];
-const WALK_VOICES = { ...VOICES, "/languages/zza/base-voices": [200, [voice("first", ["a", "t", "ʃ", "s", "h"])]] };
+  soundEntry("h", "h", { exampleWord: "ha" }), soundEntry("i", "i", { soundClass: "VOWEL", exampleWord: "i" })];
+const WALK_VOICES = {
+  ...VOICES, "/languages/zza/base-voices": [200, [voice("first", ["a", "t", "ʃ", "s", "h", "i"])]],
+};
 const walkPage = (entries) => zazaki({ ...WALK_VOICES, [RENDER]: leavingOut,
   [SAVE]: (init) => (init.method === undefined ? [200, entries] : [201, {}]) }, { edeng: module });
 const rule = (letters, sound, word, said) => spelt(`w-${letters}`, letters, sound, word, said.split(" "));
@@ -179,6 +182,10 @@ const WALKS = [
     rule("abb", "a", "abb", "t"), gone("b"), /"abb" is read "a", not "t"/],
   ["in capitals with a mark that eDeng drops", [S, A], rule("t", "t", "TS\u0327A", "t s a"), gone("ş"), null],
   ["whose marked letter eDeng reads without the mark", [S, A], rule("t", "t", "tşa", "t ʃ a"), gone("ş"), names("ş")],
+  ["with a dotted capital I that eDeng reads as i", [A, rule("t", "t", "ta", "t a"), rule("i", "i", "i", "i")],
+    rule("s", "s", "sİta", "s i t a"), gone("İ"), null],
+  ["with a zero width non-joiner inside a spelling", [rule("sh", "ʃ", "sha", "ʃ a"), A],
+    rule("t", "t", "ts\u200Cha", "t ʃ a"), gone("s"), null],
 ];
 
 for (const [what, held, row, left, problem] of WALKS) {
@@ -200,6 +207,35 @@ for (const [what, held, row, left, problem] of WALKS) {
     assert.match(p.element("spelling-problem").textContent, problem ?? /^$/);
   });
 }
+
+for (const [what, held, row, left] of WALKS.filter(([, , , , problem]) => !problem)) {
+  test(`fills the reading of a draft example ${what}`, async () => {
+    const p = await walkPage([...WALK_SOUNDS, ...held, left]);
+    await type(p, "spelling", { "spelling-letters": row.letters, "spelling-sounds": row.sounds.join(" "),
+      "spelling-example": row.exampleWritten });
+    assert.equal(p.element("spelling-said").value.replaceAll(" ", ""), row.exampleSaid.join(""));
+    await p.send("spelling-form");
+    await settle();
+    assert.equal(sent(p, SAVE).length, 1, p.status());
+  });
+}
+
+test("says that a word with an unread letter cannot be read although its example passes", async () => {
+  const rows = [...WALK_SOUNDS, A, rule("t", "t", "tsa", "t a"), gone("s")].map((form) => ({ id: form.id, form }));
+  const [, pack] = leavingOut({ body: JSON.stringify({ entries: rows.map((row) => row.form) }) });
+  assert.deepEqual(JSON.parse(edeng.check_examples(pack)), []);
+  const report = await checkRows(rows, { render: async () => ({ pack }), edeng });
+  assert.match(report.problems.get("w-t").join(" "), names("s"));
+});
+
+test("asks eDeng to read no example while the pack lacks no spelling", async () => {
+  const asked = [];
+  const counting = { ...edeng, phonemize: (pack, word) => asked.push(word) && edeng.phonemize(pack, word) };
+  const rows = ENTRIES.map((form) => ({ id: form.id, form }));
+  const report = await checkRows(rows, { render: async () => ({ pack: PACK }), edeng: counting });
+  assert.deepEqual([...report.problems], []);
+  assert.deepEqual(asked, []);
+});
 
 test("does not list a word as changed by a left-out draft when its shorter spellings read it", async () => {
   const p = await walkPage([...WALK_SOUNDS, S, H, A, rule("t", "t", "tsha", "t s h a")]);
