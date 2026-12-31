@@ -151,6 +151,24 @@ class GitHubPackTargetTest {
     }
 
     @Test
+    void an_open_pull_request_with_the_right_file_gets_the_new_text_without_a_commit() {
+        expectOpenPulls(PULL);
+        server.expect(requestTo(REPO + "git/commits/old-proposal"))
+                .andRespond(withSuccess(
+                        "{\"sha\":\"old-proposal\",\"tree\":{\"sha\":\"t\"},\"parents\":[{\"sha\":\"main-sha\"}]}",
+                        MediaType.APPLICATION_JSON));
+        expectFile(DRAFT, BRANCH, "pack");
+        server.expect(requestTo(REPO + "pulls/7"))
+                .andExpect(method(HttpMethod.PATCH))
+                .andExpect(jsonPath("$.body").value("the body"))
+                .andRespond(withSuccess());
+
+        assertThat(propose(Optional.empty(), DRAFT, () -> true))
+                .isEqualTo(Result.ok(URI.create("https://github.com/ZirekHQ/eDeng/pull/7")));
+        server.verify();
+    }
+
+    @Test
     void an_open_pull_request_without_the_file_is_replaced() {
         expectOpenPulls(PULL);
         server.expect(requestTo(REPO + "git/commits/old-proposal"))

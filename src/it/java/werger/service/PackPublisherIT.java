@@ -48,6 +48,8 @@ import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.UserRepo;
 import werger.domain.Contributor;
 import werger.domain.Credit;
+import werger.domain.HandRule;
+import werger.domain.ListedHandRule;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
 import werger.domain.PackRow;
@@ -69,6 +71,7 @@ class PackPublisherIT {
     private static final class StubTarget implements PackTarget {
         Optional<String> content = Optional.empty();
         Optional<String> words = Optional.empty();
+        Optional<String> handList = Optional.empty();
         final List<String> proposed = new CopyOnWriteArrayList<>();
         Runnable onCurrent = () -> {};
         Runnable onPropose = () -> {};
@@ -88,7 +91,10 @@ class PackPublisherIT {
         @Override
         public Result<SourceError, Snapshot> beside(Snapshot pack, String name) {
             onBeside.run();
-            return Result.ok(new Snapshot(words, pack.revision(), "drafts/beside/" + name));
+            Optional<String> file = name.equals(WordFile.NAME)
+                    ? words
+                    : Optional.of(name).filter(HandList.NAME::equals).flatMap(_ -> handList);
+            return Result.ok(new Snapshot(file, pack.revision(), "drafts/beside/" + name));
         }
 
         @Override
@@ -446,12 +452,17 @@ class PackPublisherIT {
     }
 
     private PackEntryService checkingWith(LandingCheck landing) {
+        return checkingWith(landing, _ -> java.util.Optional.of(false));
+    }
+
+    private PackEntryService checkingWith(LandingCheck landing, HandCheck hand) {
         return new PackEntryService(
                 entries,
                 new AccountGuard(new UserRepo(fixture.jdbc()), fixture.transactions()),
                 Clock.systemUTC(),
                 _ -> {},
-                landing);
+                landing,
+                hand);
     }
 
     @Test
@@ -483,6 +494,18 @@ class PackPublisherIT {
                 .isEqualTo(Result.err(new EntryError.Conflict()));
 
         assertLanded(x);
+    }
+
+    @Test
+    void a_word_in_the_hand_written_word_list_is_not_withdrawn() {
+        target.content = Optional.of(HAND_WRITTEN);
+        target.words = Optional.of(WordFile.HEADER);
+        target.handList = Optional.of("written\tsay\tnote\nox\t/a/\t\n");
+        User author = author();
+        PackEntry x = confirmed(saved(author, example("x", "ox")));
+
+        assertThat(checkingWith(publisher::recordLanded, publisher::heldByHand).withdraw(author, x.id()))
+                .isEqualTo(Result.err(new EntryError.HeldByHand()));
     }
 
     @Test
@@ -617,7 +640,8 @@ class PackPublisherIT {
                 new AccountGuard(new UserRepo(jdbc), transactions),
                 Clock.systemUTC(),
                 _ -> {},
-                new OneAtATimeLandingCheck(onPool::recordLanded, Duration.ofSeconds(10)));
+                new OneAtATimeLandingCheck(onPool::recordLanded, Duration.ofSeconds(10)),
+                onPool::heldByHand);
     }
 
     private static <T> Duration slowestProbe(JdbcTemplate jdbc, List<Future<T>> running) {
@@ -821,6 +845,62 @@ class PackPublisherIT {
         } catch (InterruptedException e) {
             throw new AssertionError(e);
         }
+    }
+
+    private List<ListedHandRule> seedHandList() {
+        HandRuleRepo rules = new HandRuleRepo(fixture.jdbc());
+        rules.add(language, new HandRule.Letters("q", List.of("q")));
+        return rules.stored(language);
+    }
+
+    private List<ListedHandRule> storedRules() {
+        return new HandRuleRepo(fixture.jdbc()).stored(language);
+    }
+
+    @Test
+    void a_run_that_does_not_stop_early_clears_the_hand_list() {
+        seedHandList();
+
+        publish();
+
+        assertThat(storedRules()).isEmpty();
+    }
+
+    @Test
+    void a_run_that_cannot_read_the_file_leaves_the_hand_list_alone() {
+        List<ListedHandRule> before = seedHandList();
+        target.unreadable = true;
+
+        assertThat(publish()).isEqualTo(Result.err(new SourceError.Transient("down")));
+
+        assertThat(storedRules()).isEqualTo(before);
+    }
+
+    @Test
+    void a_run_that_fails_while_it_settles_leaves_the_hand_list_alone() {
+        List<ListedHandRule> before = seedHandList();
+        var broken = new PackEntryRepo(fixture.jdbc()) {
+            @Override
+            public List<PackRow> lockRows(String code) {
+                throw new IllegalStateException("broken");
+            }
+        };
+        var run = new PackPublisher(broken, new HandRuleRepo(fixture.jdbc()), target, fixture.transactions(), lock());
+
+        assertThatThrownBy(() -> run.publish(language)).hasMessage("broken");
+
+        assertThat(storedRules()).isEqualTo(before);
+    }
+
+    @Test
+    void a_run_that_finds_another_at_work_leaves_the_hand_list_alone() {
+        List<ListedHandRule> before = seedHandList();
+
+        var result = lock().holding(
+                        language, _ -> publisher(target, Duration.ofMillis(200)).publish(language));
+
+        assertThat(result).contains(Result.ok(new PackPublication.Busy()));
+        assertThat(storedRules()).isEqualTo(before);
     }
 
     @Test

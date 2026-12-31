@@ -41,6 +41,9 @@ public class BaseVoiceService {
      */
     public record Choice(Ranked ranked, boolean selected) {}
 
+    /** The listed voices; {@code unavailable} is the stored key when none of them has it. */
+    public record Choices(List<Choice> voices, Optional<String> unavailable) {}
+
     public BaseVoiceService(
             PackEntryRepo entries,
             PackEntryService packEntries,
@@ -62,7 +65,7 @@ public class BaseVoiceService {
                 .toList();
     }
 
-    public Result<BaseVoiceError, List<Choice>> choices(String language) {
+    public Result<BaseVoiceError, Choices> choices(String language) {
         return installed(language).fold(Result::err, voices -> Result.ok(choices(language, voices)));
     }
 
@@ -113,13 +116,15 @@ public class BaseVoiceService {
         return new BaseVoiceError.Refused(new EntryError.NotFound());
     }
 
-    private List<Choice> choices(String language, List<BaseVoice> voices) {
+    private Choices choices(String language, List<BaseVoice> voices) {
         List<Ranked> ranked = ranked(sounds(entries.list(language)), voices);
-        Optional<String> selected = entries.baseVoice(language)
-                .or(() -> ranked.stream().findFirst().map(first -> first.voice().key()));
-        return ranked.stream()
+        Optional<String> stored = entries.baseVoice(language);
+        Optional<String> selected = stored.or(
+                () -> ranked.stream().findFirst().map(first -> first.voice().key()));
+        List<Choice> listed = ranked.stream()
                 .map(r -> new Choice(r, selected.equals(Optional.of(r.voice().key()))))
                 .toList();
+        return new Choices(listed, stored.filter(key -> find(voices, key).isEmpty()));
     }
 
     private Result<BaseVoiceError, Void> store(User by, String language, String key) {

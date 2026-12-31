@@ -1,6 +1,7 @@
 // The volunteer's page. It reads no browser global: app.js passes in everything it touches.
 import { createEntries } from "./volunteer-entries.js";
 import { acceptInvite, clearLink, forgetInvite, wireInvite } from "./volunteer-invite.js";
+import { isolated } from "./volunteer-text.js";
 import { choiceSince, clearVoices, currentVoice, reloadVoices, wireVoice } from "./volunteer-voice.js";
 
 export { hasInvite, takeInvite } from "./volunteer-invite.js";
@@ -12,7 +13,7 @@ const MODULE_NOTICE = "Listening to voices, sounds and spellings and checking yo
   + "the sound module did not load. Your entries can still be saved." + RELOAD;
 
 // Puts news in front of what the page just said, so that neither is lost.
-const sayBefore = ({ $, say }, news) => say(`${news} ${$("status").textContent}`);
+const sayBefore = ({ $, say }, news) => say(`${news} ${$("status").textContent}`.trim());
 
 export const orderedLanguages = (languages) =>
   [...languages].sort((a, b) => Number(b.speaker) - Number(a.speaker) || a.name.localeCompare(b.name));
@@ -36,6 +37,7 @@ async function load(ctx, path, what, isStale = () => false, tell = ctx.failures.
     return undefined;
   }
   if ("value" in answer) {
+    ctx.failures.settle(what);
     return answer;
   }
   tell(what, answer, RELOAD);
@@ -169,7 +171,7 @@ function languageOption(create, { code, name, speaker }) {
   const option = create("option");
   option.value = code;
   option.setAttribute("dir", "auto");
-  option.textContent = `${name} (${code})${speaker ? ", you speak it" : ""}`;
+  option.textContent = `${isolated(name)} (${code})${speaker ? ", you speak it" : ""}`;
   return option;
 }
 
@@ -197,7 +199,7 @@ function listLanguages({ $, state, create }) {
   $("language-choice").value = listed ? chosen : state.code ?? state.languages[0]?.code ?? "";
 }
 
-// A reload that follows a save must not hide what is on show when its failure is told.
+// A reload that follows a save or an invitation must not hide what is on show when its failure is told.
 function refreshSpeaker(ctx) {
   return reloadLanguages(ctx, (what, answer, advice) => {
     const news = ctx.$("status").textContent;
@@ -219,14 +221,14 @@ async function languageAdded(ctx, language, chosenSince) {
   const { code, name } = language;
   const signedOut = ctx.signOutCheck();
   if (await reloadLanguages(ctx)) {
-    ctx.say(`Added ${name}.`);
+    ctx.say(`Added ${isolated(name)}.`);
     clearAdded(ctx.$, language);
     // A volunteer who left the step or chose a language meanwhile keeps the language in use.
     if (!ctx.$("language-step").hidden && !chosenSince()) {
       await chooseLanguage(ctx, code, ctx.$("add-language-form"));
     }
   } else if (!signedOut()) {
-    sayBefore(ctx, `Added ${name}.`);
+    sayBefore(ctx, `Added ${isolated(name)}.`);
   }
 }
 
@@ -264,7 +266,7 @@ function wireLanguage(ctx) {
   $("language-change").addEventListener("click", () => goTo(ctx, "language", $("language-change")));
 }
 
-const accepted = (state, code) => `Invitation accepted: you are now a speaker of ${nameOf(state, code)}.`;
+const accepted = (state, code) => `Invitation accepted: you are now a speaker of ${isolated(nameOf(state, code))}.`;
 
 async function restore(ctx, invited) {
   const { state, storage, account, say } = ctx;
@@ -293,7 +295,7 @@ async function firstVisit(ctx) {
     return;
   }
   const terms = await ctx.load("/volunteer/terms", "Terms not loaded");
-  if (!terms || !await reloadLanguages(ctx)) {
+  if (!terms || !await refreshSpeaker(ctx)) {
     // The token is gone, so no reload would say this again.
     if (invited && !signedOut()) {
       sayBefore(ctx, accepted(ctx.state, invited));

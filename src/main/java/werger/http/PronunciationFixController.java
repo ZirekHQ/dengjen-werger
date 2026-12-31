@@ -166,6 +166,10 @@ public class PronunciationFixController {
             case LexiconRowError.TooLong(LexiconRowError.Column column, int limit) ->
                 new Problem("too-long", "the " + label(column) + " can have at most " + limit + " characters");
             case LexiconRowError.EmailAddress(LexiconRowError.Column column) -> emailAddress(label(column));
+            case LexiconRowError.DirectionMark(LexiconRowError.Column column) ->
+                new Problem(
+                        "direction-mark",
+                        "the " + label(column) + " must not hold an invisible character that changes text direction");
             case LexiconRowError.AccountDeleted _ -> throw SignedInUser.accountDeleted();
         };
     }

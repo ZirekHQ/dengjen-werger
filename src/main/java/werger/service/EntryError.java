@@ -40,6 +40,9 @@ public sealed interface EntryError {
     /** eDeng could not be fully checked for a merge, so the entry was not withdrawn. The call can be tried again. */
     record PackUnchecked() implements EntryError {}
 
+    /** A file of eDeng that a maintainer edited still holds the entry, so it was not withdrawn. */
+    record HeldByHand() implements EntryError {}
+
     /** Nobody reviews an entry they submitted, or one that replaced such an entry, directly or through others. */
     record OwnEntry() implements EntryError {}
 

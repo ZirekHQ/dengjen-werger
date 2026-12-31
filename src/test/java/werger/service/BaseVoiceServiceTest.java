@@ -224,7 +224,7 @@ class BaseVoiceServiceTest {
         entries.rows.add(new EntryView(PackEntries.vowel("o"), PackEntryStatus.REJECTED));
         entries.rows.add(new EntryView(PackEntries.spelling("u", "u"), PackEntryStatus.SUPERSEDED));
 
-        var first = ok(service.choices("zxx")).getFirst();
+        var first = ok(service.choices("zxx")).voices().getFirst();
 
         assertThat(first.ranked().voice()).isEqualTo(ARABIC);
         assertThat(first.ranked().shared()).isEqualTo(3);
@@ -233,28 +233,48 @@ class BaseVoiceServiceTest {
 
     @Test
     void theFirstVoiceIsSelectedUntilOneIsStored() {
-        assertThat(ok(service.choices("zxx")))
+        var choices = ok(service.choices("zxx"));
+
+        assertThat(choices.voices())
                 .extracting(BaseVoiceService.Choice::selected)
                 .containsExactly(true, false, false);
+        assertThat(choices.unavailable()).isEmpty();
     }
 
     @Test
     void theStoredVoiceIsSelected() {
         entries.stored = Optional.of("fa-voice");
 
-        assertThat(ok(service.choices("zxx")))
+        var choices = ok(service.choices("zxx"));
+
+        assertThat(choices.voices())
                 .filteredOn(BaseVoiceService.Choice::selected)
                 .extracting(choice -> choice.ranked().voice())
                 .containsExactly(FARSI);
+        assertThat(choices.unavailable()).isEmpty();
     }
 
     @Test
-    void aStoredVoiceThatIsNotListedLeavesNoneSelected() {
+    void aStoredVoiceThatIsNotListedLeavesNoneSelectedAndIsNamed() {
         entries.stored = Optional.of("removed");
 
-        assertThat(ok(service.choices("zxx")))
+        var choices = ok(service.choices("zxx"));
+
+        assertThat(choices.voices())
                 .extracting(BaseVoiceService.Choice::selected)
                 .containsExactly(false, false, false);
+        assertThat(choices.unavailable()).contains("removed");
+    }
+
+    @Test
+    void aStoredVoiceIsNamedWhenNoVoiceIsListed() {
+        entries.stored = Optional.of("removed");
+        installed = Result.ok(List.of());
+
+        var choices = ok(service.choices("zxx"));
+
+        assertThat(choices.voices()).isEmpty();
+        assertThat(choices.unavailable()).contains("removed");
     }
 
     @Test

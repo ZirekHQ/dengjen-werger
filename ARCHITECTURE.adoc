@@ -65,10 +65,12 @@ src/main/java/werger/
 │              SupabaseAuth checks sign-in tokens, SignedInUser asks SignInService for the user.
 │              PageController writes the Supabase address and publishable key into the page;
 │              SupabaseAuth sends a Content Security Policy under which the page's requests go only to
-│              this server and to the Supabase project address, and which lets the page compile the
-│              server's WebAssembly module
+│              this server and to the Supabase address, and which lets the page compile the
+│              server's WebAssembly module. That address is the project's custom domain when one is set;
+│              the token issuer, the keys and SupabaseAdmin stay on the project URL
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
 ├── PublishingWiring                 — the part of the composition root that publishes packs to eDeng
+├── SpeechWiring                     — the part of the composition root that speaks through the engine
 └── WergerApplication                — Spring Boot entrypoint
 ----
 
@@ -93,6 +95,11 @@ it's enforced by convention and PR review only.
  a verified risk, not a hypothetical — `DbConfig.jdbcUrl()` sets
  `prepareThreshold=0` to stop pgjdbc from ever creating one; check it
  before changing pooling or statement behavior.
+* *The database server is checked.* `DbConfig.jdbcUrl()` sets
+ `sslmode=verify-full` with the certificate authority from
+ `DB_SSL_ROOT_CERT`, because pgjdbc's default accepts any server and falls
+ back to no encryption. `DB_SSL=off` is accepted only for a database on the
+ same machine.
 * *One `TranslationSource` port, one implementation (`CrowdinSource`,
  in progress).* The trait's shape is set by Crowdin's real API, not
  speculative multi-backend support — see the port doc comment.
@@ -119,7 +126,9 @@ it's enforced by convention and PR review only.
  endpoint (task 18) will. Saving a fix refuses an email address in its note or
  phonemes, and reviewing one refuses an address in the comment. Each answers 422
  `email-address`, names the field and stores nothing. The written word and a
- respelling allow no `@`.
+ respelling allow no `@`. An invisible character that changes the text direction
+ in the word or the pronunciation answers 422 `direction-mark`, so that the
+ volunteer learns about a character that the page cannot show.
 * *Volunteer pack entries are never edited in place* (#164, #165). A
  `PackEntry` is a Sound or a Spelling of one language, stored in `pack_entries`
  (`V11`). The database allows one live entry per language, kind and key (the
@@ -138,9 +147,23 @@ it's enforced by convention and PR review only.
  during the check, nothing is recorded. When an entry that the file holds,
  replaces or drops changed during the check, the settlement leaves it for a
  later run and may record the rest. In both cases
- the withdrawal does not happen and the call answers 503 `pack-unchecked`. An
- entry still waiting for its first verdict is not checked, because no pull
- request has held it. Neither is one
+ the withdrawal does not happen and the call answers 503 `pack-unchecked`.
+ After that check, `HandEdits` reads the manifest and the word file where the
+ settlement did not: files that Werger did not write, and a `volunteers.tsv`
+ beside a manifest that Werger wrote. It also reads `words.tsv`, which no
+ settlement reads, for a row with the example word, or a word that the pack folds
+ to the same one, and the same reading, with or without a condition. While one of these files still holds the entry, the call
+ answers 409 `held-by-hand`; when none does and one cannot be read, 503
+ `pack-unchecked`. A
+ change that keeps the letters and sounds, or the sound and class, of the landed
+ entry it replaces is not held by the manifest, because withdrawing it gives
+ that entry back. It is held when that rule has the new example. For the same
+ reason, a change that keeps the example of that entry is not held by the word
+ file or `words.tsv`. A line without a tab in either counts as unreadable only
+ when it contains the entry's example word. Beside a hand-written manifest with a
+ `volunteers.tsv`, a confirmed sound is `landed` while the manifest lists it. An
+ entry that waits or is rejected in its first round is not checked, because no
+ pull request has held it. Neither is one
  already withdrawn or recorded as landed: the stored record alone refuses it. So
  when eDeng no longer holds a landed entry, a withdrawal answers 409 until a
  publishing run, at the latest the hourly sweep, settles the language. One
@@ -222,7 +245,11 @@ it's enforced by convention and PR review only.
  refuses one in the sources and the credit name, adding a language one in its
  name, and a review one in its comment. Each answers 422
  `email-address` and names the field. An address needs a dot after the `@`, so
- spellings that use `@` as a letter pass. eDeng lowercases the
+ spellings that use `@` as a letter pass. Saving and changing an entry also
+ refuse an invisible character that changes the text direction, in every field
+ that enters the pack (all but the note), with 422 `direction-mark`. Both
+ answers for an entry carry `field`, the name of the form's field, and the page
+ marks that field. eDeng lowercases the
  letters of a rule, so of spellings that differ in case only, the one submitted
  last counts. A confirmed entry still beats a later one of its key that waits for
  review. Nothing is proposed without a spelling, because eDeng refuses a
@@ -287,22 +314,38 @@ hand. From `language.toml` Werger reads the `inventory`, `fold` and
 `tokens.joiners` that eDeng's word list loader uses, and leaves out a row that
 loader would refuse, or one that holds an email address; the body lists the
 entries left out. Two words are one when the loader takes them for one, and then
-the reading submitted last counts. A landed spelling whose change is open stays
+the reading submitted last counts. When two
+confirmed spellings need one line, here or in the manifest, the run stores which
+entry has the line (`pack_entries.left_out_for`, `V17`), and writes only when
+that answer differs from the stored one. The entry list names the other entry
+while both are still confirmed or in eDeng. A landed spelling whose change is open stays
 landed until the file holds a confirmed change, so that a rejection or a
-withdrawal can give it back. Werger does not read `words.tsv`: eDeng's
-check stops on a word that is in both files and names both. A sound is never
-`landed` through this file, and a change of a letter rule or sound alone makes no
-pull request, since the file stays the same. A new source makes none either,
-because the file names none.
+withdrawal can give it back. eDeng's check stops on a word that is in both
+`words.tsv` and this file, so Werger leaves out a word that `words.tsv` reads
+without a condition. The pull request names it, as a conflict where the sounds
+differ. The entry stays confirmed and does not become `landed`, because Werger
+writes no line for it. The pull request also lists for removal each confirmed
+letter rule, and each confirmed or found sound, that the manifest still holds and
+no live entry needs. A live entry needs the rule it asks for, in any letter case,
+and each sound that its letter rule or reading uses, also while another sound of
+that reading is missing. A sound is never `landed` through this file. A change of
+a letter rule or sound alone, a removal or a conflict makes no pull request, since
+the file stays the same; an open pull request gets the new text. A new source
+makes none either, because the file names none. In a fully generated pack,
+`inventory_version` goes up once when the set of sounds differs from the file on
+the default branch.
 * *Werger lists the rules a maintainer must add by hand* (#172). A rule is
   content, not an entry: the letters and sounds of a spelling, or the symbol and
-  class of a sound, in one language. `pack_hand_rules` (`V15`) stores it. A run
+  class of a sound, in one language. `pack_hand_rules` (`V15`, `V18`) stores it. A run
   that reads the word file updates the list in one transaction, under the
   language's publish lock and also when there is nothing to propose. It adds
   each rule of an entry in the pack, except a sound that the `inventory` already
   holds in that class. It removes each rule, confirmed or not, that no such
-  entry has; an entry that reviewers rejected does not count. A confirmed rule
-  stays while an entry of the same content waits for review, so an edit of the
+  entry has; an entry that reviewers rejected does not count. A listed sound that
+  the `inventory` comes to hold is marked as found (`found_at`): it waits no
+  more, and its row stays while the manifest holds it. A confirmed rule also
+  stays while the manifest holds it or an entry of the same content waits for
+  review, so an edit of the
   example, reading or note keeps the confirmation. The run of a fully generated
   pack empties the language's list, and a run that ends before it reads the
   files, or finds a file that is not Werger's, leaves it. A spelling with a
@@ -313,7 +356,10 @@ because the file names none.
   waiting rules of all languages, `POST /hand-rules/{id}/confirm` records who
   added one, and the page shows both. An entry's `waitingForMaintainer` is true
   while its rule waits. The word lands whether or not the rule is confirmed.
-  Werger does not list rules to remove from eDeng by hand.
+  A letter rule that a maintainer wrote into eDeng with a context is not
+  recognised, so Werger never lists it for removal. The same holds for a rule
+  confirmed before its eDeng pull request merges, when no entry asks for it by
+  the time it merges.
 * *A speaker invites another speaker by link* (#167). `POST
  /languages/{code}/invites` gives a speaker of the language, and no one else, a
  link `<base>/?invite=<token>` below `WERGER_BASE_URL`, never below the
@@ -330,11 +376,13 @@ because the file names none.
  both use it, a purged or suspended account cannot join, and the sender cannot
  be purged or suspended during an accept. The site sends no email.
 * *A language without a voice is heard in a base voice* (#168). `GET
- /languages/{code}/base-voices` lists the installed voices that name a sound
- set, ordered by how many of the language's sounds each shares, then by key; the
- stored voice is marked selected, or the first voice when none is stored. A
- stored voice that is not listed leaves no voice selected, so that sending the
- selection back cannot replace it. The language's sounds are
+ /languages/{code}/base-voices` answers `voices`, the installed voices that name
+ a sound set, ordered by how many of the language's sounds each shares, then by
+ key; the stored voice is marked selected, or the first voice when none is
+ stored. A stored voice that is not listed leaves no voice selected, so that
+ sending the selection back cannot replace it; the answer then names its key in
+ `unavailable`, which is otherwise null, and the page says that this voice
+ cannot be loaded now and that the choice is kept. The language's sounds are
  those of its live sound and spelling entries. `PUT
  /languages/{code}/base-voice` stores the choice under the rules for adding an
  entry, and a change of the stored voice asks for a publish run, so that an
@@ -355,9 +403,17 @@ because the file names none.
  symbol is sent even if neighbouring symbols merge. The server holds no sound
  table and the engine gets no text.
  `DengjenBaseVoices` loads each installed voice once to read its sound set and
- keeps the descriptor. A voice that fails to load is logged and left out of the
- list, which fails only when nothing can be listed. No transaction is open
- during an engine call. While the
+ keeps the descriptor. One time limit covers a request's listing, its loads and
+ its wait for a load that another request runs. A voice that fails to load is
+ logged and left out of the list for one minute, after which the list tries it
+ again; a request that names the voice tries it at once. While that retry runs,
+ other lists leave the voice out and do not wait. A failure of the engine,
+ including a refusal for lack of a free slot, is not held against a voice.
+ Neither is a load that ran out of time after another voice used the request's
+ time, or that started with less than half of the limit left. The list fails
+ when the listing fails, or when no voice can be read and a load fails with a status other than `NOT_FOUND`. A voice that the engine answers with
+ `NOT_FOUND` is only left out, so the list can be empty when every installed
+ voice is broken. No transaction is open during an engine call. While the
  engine is down these calls answer 503 and entries still list and save.
 * *The Data API roles get nothing from the tables* (#178). Every table has row
  level security with no policy (`V13`), so a role that is neither the owner nor

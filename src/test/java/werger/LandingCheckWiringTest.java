@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -34,7 +35,7 @@ import werger.service.LandingCheck;
 import werger.service.PackEntryService;
 import werger.service.PackPublisher;
 
-/** The service as the application wires it, with only eDeng and the stored entry replaced. */
+/** The service as the application wires it, with only eDeng, the stored entry and the publishing runs replaced. */
 @SpringBootTest
 class LandingCheckWiringTest {
     private static final PackPublisher PUBLISHER = mock(PackPublisher.class);
@@ -48,6 +49,10 @@ class LandingCheckWiringTest {
 
     @MockitoBean
     private PackEntryRepo entries;
+
+    /** Replaced because the sweep at the start would call the mocked store from another thread. */
+    @MockitoBean
+    private Consumer<String> packPublishing;
 
     @Autowired
     private PackEntryService service;
@@ -77,6 +82,28 @@ class LandingCheckWiringTest {
         // The mock checks nothing, so the answer is that eDeng could not be checked.
         assertThat(result).isEqualTo(Result.err(new EntryError.PackUnchecked()));
         verify(PUBLISHER).recordLanded("kmr");
+    }
+
+    @Test
+    void a_withdrawal_asks_the_publisher_what_a_hand_edited_file_holds() {
+        User user = new User(
+                UUID.randomUUID(),
+                "subject",
+                Role.CONTRIBUTOR,
+                UserStatus.ACTIVE,
+                ZoneId.of("UTC"),
+                Optional.empty(),
+                Optional.empty(),
+                false);
+        PackEntry entry = new PackEntry.Sound(
+                UUID.randomUUID(), "zza", user.id(), Instant.now(), Optional.empty(), "a", SoundClass.VOWEL, "av");
+        when(entries.find(any())).thenReturn(Optional.of(new EntryView(entry, PackEntryStatus.APPROVED)));
+        when(entries.reviewState(entry.id()))
+                .thenReturn(Optional.of(new ReviewState(PackEntryStatus.APPROVED, Optional.empty(), 1, false)));
+        when(PUBLISHER.recordLanded("zza")).thenReturn(true);
+        when(PUBLISHER.heldByHand(entry)).thenReturn(Optional.of(true));
+
+        assertThat(service.withdraw(user, entry.id())).isEqualTo(Result.err(new EntryError.HeldByHand()));
     }
 
     @Test

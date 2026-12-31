@@ -57,7 +57,9 @@ Prerequisites:
 
 Run the service. It needs the database settings and the Supabase project
 whose sign-in tokens it accepts; `docker compose up -d` starts a local
-Postgres that matches the database defaults:
+Postgres that matches the database defaults. That Postgres has no encryption
+and listens on port 5432, so set `DB_HOST=localhost`, `DB_PORT=5432` and
+`DB_SSL=off` for it:
 
 [cols="1,3"]
 |===
@@ -65,8 +67,14 @@ Postgres that matches the database defaults:
 
 |`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`
 |Postgres connection; `DB_PORT` defaults to 6543, Supavisor's transaction pooler
+|`DB_SSL_ROOT_CERT`
+|The file of the certificate authority that signs the database server's certificate; for Supabase, download it from the Database settings in the dashboard. The connection is encrypted, and the certificate and host name are checked, so `DB_HOST` must be one host name that the certificate states, not an IPv6 address or a list. The server does not start when this file is not set or cannot be read, unless `DB_SSL` is `off`
+|`DB_SSL`
+|Leave it unset. `off` turns encryption off, and is accepted only when `DB_HOST` is `localhost`, a `127.0.0.0/8` address or `::1`. With another host, or with any other value, the server does not start
 |`SUPABASE_URL`
 |The Supabase project URL, such as `https://abcd.supabase.co`; tokens are checked against its published keys. Any other URL is refused and the server does not start, because the page sends tokens there
+|`SUPABASE_CUSTOM_DOMAIN`
+|Optional. The project's https://supabase.com/docs/guides/platform/custom-domains[custom domain] as a bare lowercase host name, such as `auth.example.org`, with no `https://`, port, path or spaces around it. Supabase takes a subdomain only, not the root domain. The page then sends its sign-in requests and tokens there. Names at or below `supabase.co` or `localhost`, IP addresses and single labels are refused, and the server does not start. `SUPABASE_URL` stays required
 |`SUPABASE_PUBLISHABLE_KEY`
 |The project's publishable (anon) key, which the page uses to ask Supabase to sign someone in. The server does not start without it
 |`SUPABASE_SECRET_KEY`
@@ -82,7 +90,7 @@ Postgres that matches the database defaults:
 |`DENGJEN_VOICES_DIR`
 |The gRPC server's voice directory as that server sees it, for hearing volunteer entries in a base voice (`<model type>/<key>/<key>.onnx.json` below it). Unset, base voices are unavailable. Needs a dengjen release later than 5.1.0. The gRPC server also needs `DENGJEN_GRPC_VOICES_DIR` (that same directory), `DENGJEN_GRPC_VOICES_CATALOGUE_URL` and `DENGJEN_GRPC_VOICES_FILES_BASE_URL`, or it cannot list the installed voices, and `DENGJEN_GRPC_MAX_VOICES` on the gRPC server must be at least the number of installed voices plus one
 |`DENGJEN_GRPC_DEADLINE`
-|How long one engine call may take; defaults to `30s`
+|How long one engine call may take; defaults to `30s`. For base voices, the listing and the voice loads of one request share this time
 |`GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`
 |The Werger GitHub App: its App ID, its installation ID on the `ZirekHQ` organization, and the private key PEM as GitHub downloads it. Install the App on `ZirekHQ/eDeng`, where approved pack entries become pull requests, and on `ZirekHQ/dengjen`, for lexicon pull requests once the jobs endpoint runs that publisher. It needs read and write access to contents and pull requests. If any of the three is unset, the site runs and publishes nothing
 |===
@@ -94,10 +102,31 @@ publishes none. In Auth's URL configuration, add the page's address, such as
 `https://werger.example.org/` and `http://localhost:8080/`, to the allowed
 redirect URLs.
 
-The server writes `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` into the page it
-serves. Every answer the application handles carries a Content Security Policy:
-the page runs only the server's own scripts, styles and WebAssembly module, and
-sends requests only to the server and to `SUPABASE_URL`.
+The server writes the Supabase address and `SUPABASE_PUBLISHABLE_KEY` into the
+page it serves. The address is `SUPABASE_URL`, or
+`https://SUPABASE_CUSTOM_DOMAIN` when that is set. Every answer the application
+handles carries a Content Security Policy: the page runs only the server's own
+scripts, styles and WebAssembly module, and sends requests only to the server
+and to that address.
+
+With a custom domain, the server still checks tokens and fetches their keys at
+`SUPABASE_URL`, and deletes sign-in records there. Supabase
+https://supabase.com/docs/guides/ai-tools/byo-mcp[keeps the token issuer] on the
+project domain. To switch over:
+
+. Before you activate the domain in Supabase, add
+  `https://auth.example.org/auth/v1/callback` to the Google OAuth client's
+  redirect URIs, beside the `supabase.co` one.
+. Activate the domain in Supabase. The allowed redirect URLs in Auth's URL
+  configuration are the page's addresses, so they do not change.
+. Set `SUPABASE_CUSTOM_DOMAIN` and restart Werger. Leave `SUPABASE_URL` as it is.
+. Sign out, then sign in again: an older session keeps its old token and tests
+  nothing. A `401` after the new sign-in means the token names another issuer.
+  Then unset `SUPABASE_CUSTOM_DOMAIN`, restart Werger, remove the domain in
+  Supabase and report it.
+
+Unset the variable and restart Werger before you remove the domain from Supabase
+or let it expire, because the page sends tokens to whoever holds that name.
 
 ----
 ./gradlew bootRun

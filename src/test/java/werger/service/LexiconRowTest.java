@@ -66,6 +66,24 @@ class LexiconRowTest {
     }
 
     @Test
+    void aWrittenWordWithADirectionMarkIsRefusedForTheMark() {
+        assertThat(LexiconRow.parseWritten("a\u200Fv"))
+                .isEqualTo(Result.err(new LexiconRowError.DirectionMark(LexiconRowError.Column.WRITTEN)));
+    }
+
+    @Test
+    void aRespellingWithADirectionMarkIsRefusedForTheMark() {
+        assertThat(LexiconRow.parseSay("a\u202Ev"))
+                .isEqualTo(Result.err(new LexiconRowError.DirectionMark(LexiconRowError.Column.SAY)));
+    }
+
+    @Test
+    void phonemesCannotHoldADirectionMark() {
+        assertThat(LexiconRow.parseSay("/sɪl\u202Eav/"))
+                .isEqualTo(Result.err(new LexiconRowError.DirectionMark(LexiconRowError.Column.SAY)));
+    }
+
+    @Test
     void phonemesCannotHoldATabSlashOrLineBreak() {
         assertThat(LexiconRow.parseSay("/a\tb/c\nd/"))
                 .isEqualTo(Result.err(new LexiconRowError.ForbiddenCharacters("\t/\n")));

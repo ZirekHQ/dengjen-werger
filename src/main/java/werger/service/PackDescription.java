@@ -7,8 +7,10 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import werger.domain.Contributor;
 import werger.domain.Credit;
+import werger.domain.HandRule;
 import werger.domain.PackEntry;
 import werger.domain.PackRow;
+import werger.domain.SoundClass;
 
 /** The body of a pack's pull request. Everything a volunteer wrote stands in one code block. */
 final class PackDescription {
@@ -31,16 +33,47 @@ final class PackDescription {
      * maintainer to check against the hand-written manifest.
      */
     static String ofWords(
-            List<PackRow> rows, List<PackRow> leftOut, List<Contributor> people, Optional<String> borrowedVoice) {
+            HandList.Split split, List<HandRule> removals, List<Contributor> people, Optional<String> borrowedVoice) {
+        List<PackRow> rows = split.list().rows();
         String head = head(borrowedVoice);
         Room room = new Room(MAX_BLOCK - head.length());
         Section credits = room.fit("Credits:", credits(people));
         Section sources = room.fit("Sources:", people.stream().map(Contributor::sources));
         Section oneSpeaker = room.fit("One speaker only:", oneSpeaker(rows));
-        Section dropped = room.fit("Left out of the pack:", leftOut.stream().map(row -> line(row.entry())));
-        Section letters = room.fit("Letter rules to check against the hand-written rules:", letterRules(rows));
-        Section sounds = room.fit("Sounds to check against the hand-written rules:", sounds(rows));
-        return body(WORDS_INTRO, head, oneSpeaker, List.of(oneSpeaker, dropped, letters, sounds, credits, sources));
+        List<Section> repairs = repairs(room, split, removals);
+        List<Section> checks = checks(room, split.list().leftOut(), rows);
+        List<Section> sections = Stream.of(List.of(oneSpeaker), repairs, checks, List.of(credits, sources))
+                .flatMap(List::stream)
+                .toList();
+        return body(WORDS_INTRO, head, oneSpeaker, sections);
+    }
+
+    private static List<Section> checks(Room room, List<PackRow> leftOut, List<PackRow> rows) {
+        return List.of(
+                room.fit("Left out of the pack:", leftOut.stream().map(row -> line(row.entry()))),
+                room.fit("Letter rules to check against the hand-written rules:", letterRules(rows)),
+                room.fit("Sounds to check against the hand-written rules:", sounds(rows)));
+    }
+
+    private static List<Section> repairs(Room room, HandList.Split split, List<HandRule> removals) {
+        return List.of(
+                room.fit(
+                        "Conflicts with `words.tsv` (same word and condition, other sounds), left out until one of the"
+                                + " two changes:",
+                        split.conflicts().stream()),
+                room.fit(
+                        "Rules to remove from the hand-written rules, as no entry asks for them:",
+                        removals.stream().map(PackDescription::rule)),
+                room.fit("Already in `words.tsv`, so left out of `volunteers.tsv`:", split.same().stream()));
+    }
+
+    private static String rule(HandRule rule) {
+        return switch (rule) {
+            case HandRule.Letters(String letters, List<String> sounds) ->
+                "spelling " + Emails.masked(letters) + " -> " + Emails.masked(String.join("", sounds));
+            case HandRule.Phoneme(String symbol, SoundClass soundClass) ->
+                soundClass.name().toLowerCase(Locale.ROOT) + " " + Emails.masked(symbol);
+        };
     }
 
     private static Stream<String> letterRules(List<PackRow> rows) {

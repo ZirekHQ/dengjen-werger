@@ -42,6 +42,7 @@ jobs:
           DB_PORT: "5432"
           DB_USER: werger
           DB_NAME: werger
+          DB_SSL: "off"
 
       - uses: ZirekHQ/.github/actions/sonar-fork-reports@25b49a0da1e43de3a1e4c452c337c7de09e85eae # v1.6.0
         with:

@@ -1,5 +1,6 @@
 package werger.http;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -112,14 +113,25 @@ class VolunteerSpeechControllerTest {
     void theVoicesAreListedWithTheirSoundsAndTheSelection() throws Exception {
         mvc.perform(signedIn(get(VOICES), ""))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].key").value("fa-voice"))
-                .andExpect(jsonPath("$[0].language").value("fa_IR"))
-                .andExpect(jsonPath("$[0].soundSet[0]").value("a"))
-                .andExpect(jsonPath("$[0].soundSet[1]").value("c"))
-                .andExpect(jsonPath("$[0].soundSet[2]").value("ʃ"))
-                .andExpect(jsonPath("$[0].shared").value(0))
-                .andExpect(jsonPath("$[0].total").value(0))
-                .andExpect(jsonPath("$[0].selected").value(true));
+                .andExpect(jsonPath("$.voices[0].key").value("fa-voice"))
+                .andExpect(jsonPath("$.voices[0].language").value("fa_IR"))
+                .andExpect(jsonPath("$.voices[0].soundSet[0]").value("a"))
+                .andExpect(jsonPath("$.voices[0].soundSet[1]").value("c"))
+                .andExpect(jsonPath("$.voices[0].soundSet[2]").value("ʃ"))
+                .andExpect(jsonPath("$.voices[0].shared").value(0))
+                .andExpect(jsonPath("$.voices[0].total").value(0))
+                .andExpect(jsonPath("$.voices[0].selected").value(true))
+                .andExpect(jsonPath("$.unavailable").value(nullValue()));
+    }
+
+    @Test
+    void aStoredVoiceThatCannotBeLoadedIsNamed() throws Exception {
+        when(engine.voices()).thenReturn(Result.ok(List.of()));
+
+        mvc.perform(signedIn(get(VOICES), ""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.voices").isEmpty())
+                .andExpect(jsonPath("$.unavailable").value("fa-voice"));
     }
 
     @Test

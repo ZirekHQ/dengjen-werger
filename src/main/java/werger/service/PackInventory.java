@@ -1,12 +1,14 @@
 package werger.service;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import werger.domain.HandRule;
 import werger.domain.PackEntry;
 import werger.domain.SoundClass;
 
@@ -45,14 +47,37 @@ record PackInventory(List<String> vowels, List<String> consonants) {
         Set<String> all = Stream.concat(vowels.stream(), consonants.stream()).collect(Collectors.toSet());
         return spelling.letters().codePointCount(0, spelling.letters().length()) <= MAX_MATCH_CHARS
                 && !holdsAddress(spelling)
-                && soundCount(spelling.sounds(), all).stream().anyMatch(count -> count <= MAX_RULE_SOUNDS)
-                && soundCount(spelling.exampleSaid(), all).isPresent();
+                && split(spelling.sounds(), all)
+                        .filter(sounds -> sounds.size() <= MAX_RULE_SOUNDS)
+                        .isPresent()
+                && split(spelling.exampleSaid(), all).isPresent();
     }
 
     /** Whether {@code group}, one run of a reading without whitespace, is made of these sounds. */
     boolean splits(String group) {
-        return split(group, Stream.concat(vowels.stream(), consonants.stream()).collect(Collectors.toSet()))
-                .isPresent();
+        return symbols(group).isPresent();
+    }
+
+    /** The sounds {@code group} is made of, each with its stress mark. Empty when it is not made of these sounds. */
+    Optional<List<String>> symbols(String group) {
+        return split(group, Stream.concat(vowels.stream(), consonants.stream()).collect(Collectors.toSet()));
+    }
+
+    PackInventory mapped(UnaryOperator<String> change) {
+        return new PackInventory(
+                vowels.stream().map(change).toList(),
+                consonants.stream().map(change).toList());
+    }
+
+    PackInventory without(HandRule.Phoneme sound) {
+        return switch (sound.soundClass()) {
+            case VOWEL -> new PackInventory(others(vowels, sound.symbol()), consonants);
+            case CONSONANT -> new PackInventory(vowels, others(consonants, sound.symbol()));
+        };
+    }
+
+    private static List<String> others(List<String> symbols, String symbol) {
+        return symbols.stream().filter(other -> !other.equals(symbol)).toList();
     }
 
     static boolean holdsAddress(PackEntry entry) {
@@ -77,13 +102,13 @@ record PackInventory(List<String> vowels, List<String> consonants) {
     private record Text(String field, String value) {}
 
     /**
-     * How many sounds the joined {@code elements} split into, longest symbol first. Empty when an element is no sound or
-     * the joined text does not split.
+     * The sounds the joined {@code elements} split into, longest symbol first. Empty when an element is no sound or the
+     * joined text does not split.
      */
-    private OptionalInt soundCount(List<String> elements, Set<String> all) {
+    private Optional<List<String>> split(List<String> elements, Set<String> all) {
         return elements.stream().allMatch(element -> isSound(element, all))
                 ? split(String.join("", elements), all)
-                : OptionalInt.empty();
+                : Optional.empty();
     }
 
     private boolean isSound(String element, Set<String> all) {
@@ -94,18 +119,18 @@ record PackInventory(List<String> vowels, List<String> consonants) {
         return text.startsWith("ˈ") || text.startsWith("ˌ");
     }
 
-    private OptionalInt split(String text, Set<String> all) {
-        int count = 0;
+    private Optional<List<String>> split(String text, Set<String> all) {
+        List<String> symbols = new ArrayList<>();
         int at = 0;
         while (at < text.length()) {
             int next = after(text, at, all);
             if (next == at) {
-                return OptionalInt.empty();
+                return Optional.empty();
             }
+            symbols.add(text.substring(at, next));
             at = next;
-            count++;
         }
-        return OptionalInt.of(count);
+        return Optional.of(List.copyOf(symbols));
     }
 
     /** The end of the sound that starts at {@code at}, or {@code at} when none does. */

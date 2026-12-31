@@ -130,19 +130,26 @@ class EngineAuthTest {
                 Result.err(new SynthesisError.Unavailable("UNAUTHENTICATED: missing or invalid access token"));
         List<Object> failures = new ArrayList<>();
 
-        List<ILoggingEvent> log = linesLoggedBy(() -> {
-            failures.add(new DengjenGrpcSynthesizer(engine, "/voices/kmr.onnx.json", DEADLINE).speak("Silav"));
-            failures.add(new DengjenBaseVoices(engine, "/voices", DEADLINE).voices());
-        });
+        List<ILoggingEvent> log = linesLoggedBy(() -> failures.addAll(resultsOfBothAdapters(engine)));
 
         assertThat(failures).containsExactly(unavailable, unavailable);
+        assertTwoWarningsNameTheSetting(log);
+        assertThat(log)
+                .allSatisfy(line -> assertThat(line.getFormattedMessage()).doesNotContain("test-token"));
+        assertThat(failures.toString()).doesNotContain("test-token");
+    }
+
+    private static List<Object> resultsOfBothAdapters(ManagedChannel engine) {
+        return List.of(
+                new DengjenGrpcSynthesizer(engine, "/voices/kmr.onnx.json", DEADLINE).speak("Silav"),
+                new DengjenBaseVoices(engine, "/voices", DEADLINE).voices());
+    }
+
+    private static void assertTwoWarningsNameTheSetting(List<ILoggingEvent> log) {
         assertThat(log)
                 .filteredOn(line -> line.getLevel() == Level.WARN)
                 .hasSize(2)
                 .allSatisfy(line -> assertThat(line.getFormattedMessage()).contains("DENGJEN_GRPC_AUTH_TOKEN"));
-        assertThat(log)
-                .allSatisfy(line -> assertThat(line.getFormattedMessage()).doesNotContain("test-token"));
-        assertThat(failures.toString()).doesNotContain("test-token");
     }
 
     @Test

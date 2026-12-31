@@ -3,6 +3,11 @@ package werger.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static werger.service.EarlyStops.BROKEN;
+import static werger.service.EarlyStops.DOWN;
+import static werger.service.EarlyStops.attempt;
+import static werger.service.EarlyStops.seededHandList;
+import static werger.service.PackEntries.consonant;
 import static werger.service.PackEntries.sound;
 import static werger.service.PackEntries.spelling;
 import static werger.service.PackEntries.vowel;
@@ -18,6 +23,8 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.CannotCreateTransactionException;
@@ -25,6 +32,7 @@ import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Contributor;
 import werger.domain.Credit;
+import werger.domain.ListedHandRule;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
 import werger.domain.PackRow;
@@ -76,6 +84,19 @@ class PackPublisherTest {
         }
 
         Runnable beforeLock = () -> {};
+
+        java.util.Map<UUID, UUID> leftOut = java.util.Map.of();
+
+        @Override
+        public java.util.Map<UUID, UUID> leftOut(String language) {
+            return leftOut;
+        }
+
+        @Override
+        public void storeLeftOut(String language, java.util.Map<UUID, UUID> inFavor) {
+            events.add("left out");
+            leftOut = inFavor;
+        }
 
         @Override
         public List<PackRow> lockRows(String language) {
@@ -237,6 +258,48 @@ class PackPublisherTest {
         assertThat(entries.events).containsExactly("begin", "lock", "store", "commit");
     }
 
+    @Test
+    void a_spelling_left_out_of_the_manifest_is_stored_until_the_cause_is_gone() {
+        base();
+        PackEntry small = approved(spelling("q", "m"));
+        PackEntry capital = approved(aMinuteLater(spelling("Q", "m")));
+
+        publish();
+
+        assertThat(entries.leftOut).containsExactly(java.util.Map.entry(small.id(), capital.id()));
+        entries.events.clear();
+        publish();
+        assertThat(entries.events).doesNotContain("left out");
+
+        entries.rows.removeIf(row -> row.entry().id().equals(capital.id()));
+        publish();
+        assertThat(entries.leftOut).isEmpty();
+    }
+
+    @Test
+    void a_spelling_that_differs_from_the_kept_one_only_in_a_capital_letter_is_left_out() {
+        base();
+        PackEntry small = approved(spelling("q", List.of("m"), "qa", List.of("m")));
+        PackEntry capital = approved(aMinuteLater(spelling("Q", List.of("m"), "qa", List.of("m"))));
+
+        publish();
+
+        assertThat(entries.leftOut).containsExactly(java.util.Map.entry(small.id(), capital.id()));
+    }
+
+    private static PackEntry aMinuteLater(PackEntry.Spelling entry) {
+        return new PackEntry.Spelling(
+                entry.id(),
+                entry.language(),
+                entry.submitter(),
+                entry.submittedAt().plusSeconds(60),
+                entry.note(),
+                entry.letters(),
+                entry.sounds(),
+                entry.exampleWritten(),
+                entry.exampleSaid());
+    }
+
     /** The landed entries of {@link #base} stay in no file but the one the test gives. */
     private void baseWithoutFile() {
         base();
@@ -295,6 +358,56 @@ class PackPublisherTest {
             }
         };
         return new PackPublisher(entries, mock(HandRuleRepo.class), target, NoTransactions.template(), failing);
+    }
+
+    private enum Stop {
+        LOCK_TAKEN,
+        LOCK_FAILS,
+        FILE_UNREADABLE,
+        SETTLEMENT_FAILS
+    }
+
+    private void arrange(Stop stop) {
+        switch (stop) {
+            case LOCK_TAKEN -> lock.taken = true;
+            case LOCK_FAILS -> lock.failure = Optional.of(BROKEN);
+            case FILE_UNREADABLE -> target.readFailure = Optional.of(DOWN);
+            case SETTLEMENT_FAILS -> entries.beforeLock = EarlyStops::breakDown;
+        }
+    }
+
+    private static Object outcomeOf(Stop stop) {
+        return switch (stop) {
+            case LOCK_TAKEN -> Result.ok(new PackPublication.Busy());
+            case FILE_UNREADABLE -> Result.err(DOWN);
+            case LOCK_FAILS, SETTLEMENT_FAILS -> BROKEN;
+        };
+    }
+
+    private PackPublisher publisherWith(StubHandRules rules) {
+        return new PackPublisher(entries, rules, target, NoTransactions.template(), lock);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void a_run_that_stops_early_leaves_the_hand_list_alone(Stop stop) {
+        base();
+        StubHandRules rules = seededHandList();
+        List<ListedHandRule> before = rules.stored("zxx");
+        arrange(stop);
+
+        assertThat(attempt(publisherWith(rules))).isEqualTo(outcomeOf(stop));
+        assertThat(rules.stored("zxx")).isEqualTo(before);
+    }
+
+    @Test
+    void a_run_that_does_not_stop_early_clears_the_hand_list() {
+        base();
+        StubHandRules rules = seededHandList();
+
+        attempt(publisherWith(rules));
+
+        assertThat(rules.stored("zxx")).isEmpty();
     }
 
     @Test
@@ -582,7 +695,7 @@ class PackPublisherTest {
 
         publish();
 
-        assertThat(target.proposed.getFirst()).contains("min_engine = \"0.9.0\"", "inventory_version = 1\n");
+        assertThat(target.proposed.getFirst()).contains("min_engine = \"0.9.0\"", "inventory_version = 2\n");
     }
 
     @Test
@@ -591,11 +704,38 @@ class PackPublisherTest {
         target.content = Optional.of(packOf(a).replace("inventory_version = 1", "inventory_version = 7"));
         base();
         row(a, PackEntryStatus.LANDED, true);
-        approved(vowel("e"));
+        approved(spelling("e", "a"));
 
         publish();
 
         assertThat(target.proposed.getFirst()).contains("inventory_version = 7\n", "0.2.0-alpha.1");
+    }
+
+    @Test
+    void changed_sounds_raise_the_inventory_version_once_over_the_file_on_main() {
+        PackEntry a = vowel("a");
+        target.content = Optional.of(packOf(a).replace("inventory_version = 1", "inventory_version = 7"));
+        base();
+        row(a, PackEntryStatus.LANDED, true);
+        approved(vowel("e"));
+
+        publish();
+        approved(vowel("o"));
+        publish();
+
+        assertThat(target.proposed)
+                .hasSize(2)
+                .allSatisfy(file -> assertThat(file).contains("inventory_version = 8\n"));
+    }
+
+    @Test
+    void a_new_consonant_alone_raises_the_inventory_version() {
+        base();
+        approved(consonant("n"));
+
+        publish();
+
+        assertThat(target.proposed.getFirst()).contains("inventory_version = 2\n");
     }
 
     @Test

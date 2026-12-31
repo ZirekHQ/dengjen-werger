@@ -29,6 +29,8 @@ public class VolunteerSpeechController {
 
     record VoiceView(String key, String language, List<String> soundSet, int shared, int total, boolean selected) {}
 
+    record VoicesView(List<VoiceView> voices, String unavailable) {}
+
     record ChoiceRequest(String key) {}
 
     record SpeechRequest(List<String> phonemes, String voice) {}
@@ -36,11 +38,13 @@ public class VolunteerSpeechController {
     @GetMapping("/languages/{code}/base-voices")
     public ResponseEntity<Object> voices(User user, @PathVariable String code) {
         return service.choices(code)
-                .fold(
-                        VolunteerSpeechController::refused,
-                        choices -> ResponseEntity.ok(choices.stream()
-                                .map(VolunteerSpeechController::view)
-                                .toList()));
+                .fold(VolunteerSpeechController::refused, choices -> ResponseEntity.ok(listing(choices)));
+    }
+
+    private static VoicesView listing(BaseVoiceService.Choices choices) {
+        return new VoicesView(
+                choices.voices().stream().map(VolunteerSpeechController::view).toList(),
+                choices.unavailable().orElse(null));
     }
 
     @PutMapping("/languages/{code}/base-voice")

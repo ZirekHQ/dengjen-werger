@@ -41,7 +41,7 @@ export const HIDDEN_AT_START = [
   "voice-step", "voice-form", "voice-none", "accent-notice",
   "sound-content", "spelling-content", "audio-note", "check-note", "table-problem", "sound-none", "sound-cancel",
   "sound-problem", "spelling-cancel", "spelling-problem", "sound-changes", "spelling-changes", "said-filled",
-  "entry-speakers-only", "entry-next", "entry-under-review", "entry-consonant", "invite", "invite-manual",
+  "entry-speakers-only", "entry-next", "entry-under-review", "entry-consonant", "invite", "invite-manual", "notices",
 ];
 
 // A signed-in page asks for these; a test about the first visit or the entries replaces them.
@@ -246,7 +246,7 @@ const fakeFetch = (routes, calls, context) => async (url, init) => {
   let result = routeFor(routes, url);
   if (typeof result === "function") result = await result(init);
   if (result === "offline") throw pageTypeError(context, "fetch failed");
-  return reply(context, ...result);
+  return reply(context, ...listing(url, result));
 };
 
 // Keeps the feature's instance, so that a test can ask it what a later slice would.
@@ -278,6 +278,10 @@ const pageGlobals = (parts) => {
     navigator: { clipboard },
   };
 };
+
+// Lets a route give only the listed voices; the server answers them inside an object.
+const listing = (url, [status, body]) =>
+  url.endsWith("/base-voices") && Array.isArray(body) ? [status, { voices: body }] : [status, body];
 
 function browser(given, stored, { edeng = () => fakeEdeng, clipboard = { writeText: async () => {} } }) {
   const routes = { ...FIRST_VISIT, ...given };

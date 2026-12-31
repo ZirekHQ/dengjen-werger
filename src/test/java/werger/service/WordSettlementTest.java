@@ -88,6 +88,82 @@ class WordSettlementTest {
     }
 
     @Test
+    void a_landed_entry_whose_row_another_entry_took_is_no_longer_in_the_pack() {
+        PackEntry.Spelling old = word("k", "ka", "k", "a");
+        PackRow replaced = row(old, PackEntryStatus.SUPERSEDED, true);
+        PackRow waiting = replacing(replaced, row(word("kk", "ka", "k", "a"), PackEntryStatus.PENDING_REVIEW, false));
+        PackEntry.Spelling other = word("k", "ka", "k");
+        PackRow taking = row(other, PackEntryStatus.APPROVED, false);
+
+        List<PackRow> settled = run(List.of(replaced, waiting, taking), fileOf(other));
+
+        assertThat(landed(settled)).containsExactly(false, false, true);
+        assertThat(run(settled, fileOf(other))).isEqualTo(settled);
+    }
+
+    @Test
+    void a_confirmed_entry_takes_the_row_of_a_rejected_one_that_has_an_open_change() {
+        PackEntry.Spelling old = word("k", "ka", "k", "a");
+        PackRow rejected = new PackRow(
+                old,
+                new ReviewState(PackEntryStatus.SUPERSEDED, Optional.empty(), 2, true),
+                Optional.empty(),
+                Optional.empty(),
+                Optional.of(PackEntryStatus.REJECTED));
+        PackRow waiting = replacing(rejected, row(word("kk", "ka", "k"), PackEntryStatus.PENDING_REVIEW, false));
+        PackRow second = row(word("k", "ka", "k", "a"), PackEntryStatus.APPROVED, false);
+
+        List<PackRow> settled = run(List.of(rejected, waiting, second), fileOf(old));
+
+        assertThat(landed(settled)).containsExactly(false, false, true);
+    }
+
+    @Test
+    void confirmed_changes_of_two_entries_with_one_row_both_go_in_when_their_words_differ() {
+        PackEntry.Spelling shared = word("k", "ka", "k", "a");
+        PackRow first = row(shared, PackEntryStatus.SUPERSEDED, true);
+        PackRow second = row(word("a", "ka", "k", "a"), PackEntryStatus.SUPERSEDED, false);
+        PackRow ofFirst = replacing(first, row(word("k", "ke", "k", "e"), PackEntryStatus.APPROVED, false));
+        PackRow ofSecond = replacing(second, row(word("t", "ta", "t", "a"), PackEntryStatus.APPROVED, false));
+
+        List<PackRow> settled = run(List.of(first, second, ofFirst, ofSecond), fileOf(shared));
+
+        assertThat(WordList.of(settled, RULES).content()).contains("ke\t/ke/", "ta\t/ta/");
+    }
+
+    @Test
+    void a_landed_sound_stays_while_the_manifest_lists_it() {
+        PackRow listed = row(vowel("a"), PackEntryStatus.LANDED, true);
+        PackRow gone = row(vowel("o"), PackEntryStatus.LANDED, true);
+
+        List<PackRow> settled = run(List.of(listed, gone), fileOf());
+
+        assertThat(landed(settled)).containsExactly(true, false);
+    }
+
+    @Test
+    void a_confirmed_sound_that_a_maintainer_listed_by_hand_becomes_landed() {
+        PackRow added = row(vowel("e"), PackEntryStatus.APPROVED, false);
+        PackRow unconfirmed = row(vowel("a"), PackEntryStatus.PENDING_REVIEW, false);
+
+        List<PackRow> settled = run(List.of(added, unconfirmed), fileOf());
+
+        assertThat(landed(settled)).containsExactly(true, false);
+        assertThat(run(settled, fileOf())).isEqualTo(settled);
+    }
+
+    @Test
+    void a_landed_sound_stays_when_the_manifest_writes_its_symbol_decomposed() {
+        WordRules decomposed =
+                WordRules.of(MANIFEST.replace("\"e\"", "\"e\u0302\"")).orElseThrow();
+        PackRow sound = row(vowel("\u00ea"), PackEntryStatus.LANDED, true);
+
+        assertThat(PackSettlement.settled(List.of(sound), List.of(sound), WordFile.holding(fileOf(), decomposed))
+                        .changes())
+                .isEmpty();
+    }
+
+    @Test
     void a_change_of_the_letters_only_takes_over_from_the_landed_entry() {
         PackEntry.Spelling old = word("k", "ka", "k", "a");
 
@@ -191,7 +267,7 @@ class WordSettlementTest {
 
     @Test
     void a_landed_sound_is_no_longer_landed_and_stays_confirmed() {
-        List<PackRow> rows = List.of(row(vowel("a"), PackEntryStatus.LANDED, true));
+        List<PackRow> rows = List.of(row(vowel("o"), PackEntryStatus.LANDED, true));
 
         List<PackRow> settled = run(rows, fileOf(word("k", "ka", "k", "a")));
 

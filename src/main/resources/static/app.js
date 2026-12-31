@@ -14,8 +14,54 @@ const SIGNED_IN = [
   "language", "sounds", "spelling", "review-entries", "listen", "suggest", "review", "account", "who", "sign-out",
 ];
 
+// Failed saves and loads stay readable after a later message replaces them in the live region.
+const kept = new Map();
+
+const drawn = new Map();
+
+function addLine(key) {
+  const line = document.createElement("li");
+  line.setAttribute("dir", "auto");
+  $("notices").append(line);
+  drawn.set(key, line);
+  return line;
+}
+
+// A line stays the same element while its message holds, so that nothing is inserted twice.
+function drawLine(key, text) {
+  const line = drawn.get(key) ?? addLine(key);
+  if (line.textContent !== text) {
+    line.textContent = text;
+  }
+}
+
+function showKept() {
+  const shown = $("status").textContent;
+  const wanted = new Map([...kept].filter(([, text]) => !shown.includes(text)));
+  for (const [key, line] of drawn) {
+    if (!wanted.has(key)) {
+      line.remove();
+      drawn.delete(key);
+    }
+  }
+  wanted.forEach((text, key) => drawLine(key, text));
+  $("notices").hidden = !wanted.size;
+}
+
+function keep(key, text) {
+  kept.set(key, text);
+  showKept();
+}
+
+function settle(key) {
+  if (kept.delete(key)) {
+    showKept();
+  }
+}
+
 function say(message) {
   $("status").textContent = message;
+  showKept();
 }
 
 function saved() {
@@ -64,7 +110,8 @@ async function takeSessionFromUrl() {
   }
   history.replaceState(null, "", location.pathname);
   if (failure) {
-    say(`Sign-in failed: ${failure}`);
+    // Anyone can write the address, so none of its text is shown.
+    say("Sign-in failed. Sign in again.");
     return;
   }
   try {
@@ -255,17 +302,25 @@ function nextStep(error) {
 }
 
 // A signed-out volunteer has already been told why.
-function sayFailure(what, error, advice = nextStep(error)) {
-  if (!(error instanceof SignedOut)) {
-    say(`${what}: ${reason(error)}.${advice}`);
+const failureText = (what, error, advice = nextStep(error)) =>
+  (error instanceof SignedOut ? undefined : `${what}: ${reason(error)}.${advice}`);
+
+function sayFailure(what, error, advice) {
+  const text = failureText(what, error, advice);
+  if (text) {
+    say(text);
   }
 }
 
+// Every problem but that of an audio names a list, which stays on record until it loads.
 function sayProblem(what, { message, error }, advice) {
-  if (message) {
-    say(message);
-  } else {
-    sayFailure(what, error, advice);
+  const text = message ?? failureText(what, error, advice);
+  if (!text) {
+    return;
+  }
+  say(text);
+  if (what !== "No audio") {
+    keep(what, text);
   }
 }
 
@@ -297,6 +352,8 @@ function showSignIn() {
   $("sign-in").hidden = false;
   askToDelete(false);
   volunteer.reset();
+  kept.clear();
+  showKept();
   stopAudio();
   if (losesFocus) {
     $("email").focus();
@@ -437,13 +494,19 @@ async function fetchSentences() {
   return { loaded: await response.json() };
 }
 
+// The page's own words in the sentence's place are English.
+function showInPlaceOfSentence(message) {
+  $("sentence").removeAttribute("lang");
+  $("sentence").textContent = message;
+}
+
 function showNoSentences() {
   sentences = [];
   for (const id of ["play", "right", "wrong"]) {
     $(id).disabled = true;
   }
   $("sentence-count").textContent = "";
-  $("sentence").textContent = "The test sentences could not be loaded.";
+  showInPlaceOfSentence("The test sentences could not be loaded.");
   $("retry").hidden = false;
 }
 
@@ -455,6 +518,7 @@ async function loadSentences() {
   }
   if ("loaded" in answer) {
     $("retry").hidden = true;
+    settle("Sentences not loaded");
     sentences = answer.loaded;
     current = 0;
     showSentence();
@@ -490,7 +554,12 @@ function showSentence() {
   for (const id of ["play", "right", "wrong"]) {
     $(id).disabled = done;
   }
-  $("sentence").textContent = done ? "You have heard every test sentence. Thank you." : sentence.text;
+  if (done) {
+    showInPlaceOfSentence("You have heard every test sentence. Thank you.");
+  } else {
+    $("sentence").setAttribute("lang", "ku");
+    $("sentence").textContent = sentence.text;
+  }
   $("sentence-count").textContent = done ? "" : `Sentence ${current + 1} of ${sentences.length}`;
 }
 
@@ -595,7 +664,8 @@ async function send(path, body, accepted, method = "POST") {
   }
   const why = explain(refusal, response.status);
   return response.status < 500
-    ? { rejected: why, status: response.status, code: refusal.error } : { unclear: why, code: refusal.error };
+    ? { rejected: why, status: response.status, code: refusal.error, field: refusal.field }
+    : { unclear: why, code: refusal.error };
 }
 
 const typedSuggestion = () => ({
@@ -760,6 +830,11 @@ function showSuggestion(suggestion) {
   fix = suggestion;
   $("fix-written").textContent = fix.written;
   $("fix-say").textContent = fix.sayKind === "phonemes" ? `/${fix.say}/ (IPA)` : fix.say;
+  if (fix.sayKind === "phonemes") {
+    $("fix-say").removeAttribute("lang");
+  } else {
+    $("fix-say").setAttribute("lang", "ku");
+  }
   $("fix-note").textContent = fix.note ?? "None";
   $("hear-fix").hidden = fix.sayKind === "phonemes";
   $("comment").value = "";
@@ -794,33 +869,57 @@ $("next").addEventListener("click", () => {
   return nextSuggestion(() => asked !== mine);
 });
 
-// The functions below take an empty word while the reviewed suggestion is still open. Otherwise they name it and
-// give no retry advice, because the buttons now act on another suggestion.
-const yourReview = (word) => (word ? `your review of ${word}` : "your review");
+const reviewNotSaved = (word) => `Your review of ${word} was not saved`;
+const reviewUnclear = (word) => `It is not clear if your review of ${word} was saved`;
 
-function sayDecision({ done, decided, rejected }, word) {
+function sayDecision({ done, decided, rejected }, word, open) {
   if (done) {
-    say(`Thank you, ${yourReview(word)} is saved.`);
+    const review = open ? "your review" : `your review of ${word}`;
+    say(`Thank you, ${review} is saved.`);
   } else if (decided) {
-    const subject = word ? `The suggestion for ${word}` : "This suggestion";
+    const subject = open ? "This suggestion" : `The suggestion for ${word}`;
     say(`${subject} is already decided. If you tried before, your review may be the one that was saved.`);
   } else {
-    say(word ? `Your review of ${word} was not saved: ${rejected}.` : `Not saved: ${rejected}.`);
+    say(`${reviewNotSaved(word)}: ${rejected}.`);
   }
 }
 
-function sayNoDecision({ unclear, error }, word) {
-  const unsure = `It is not clear if ${yourReview(word)} was saved`;
-  const retry = word ? "" : " You can try again.";
+// Gives no retry advice once the reviewed suggestion is closed, because the buttons now act on another one.
+function sayNoDecision({ unclear, error }, word, open) {
+  const retry = open ? " You can try again." : "";
   if (unclear) {
-    say(`${unsure}: ${unclear}.${retry}`);
-  } else if (error instanceof NotSent) {
-    const notSaved = word ? `Your review of ${word} was not saved` : "Not saved";
-    sayFailure(notSaved, error, word && error instanceof NotRenewed ? "" : undefined);
+    say(`${reviewUnclear(word)}: ${unclear}.${retry}`);
   } else {
-    sayFailure(unsure, error, retry);
+    sayUnsaved(error, reviewNotSaved(word), reviewUnclear(word), retry, !open);
   }
 }
+
+// The status holds this text too, so the page does not show the same review twice.
+function unsavedReview(word, { rejected, unclear, error }) {
+  if (rejected) {
+    return `${reviewNotSaved(word)}: ${rejected}.`;
+  }
+  if (unclear) {
+    return `${reviewUnclear(word)}: ${unclear}.`;
+  }
+  return failureText((error instanceof NotSent ? reviewNotSaved : reviewUnclear)(word), error, "");
+}
+
+// The next suggestion's message replaces the live one, so a review that may be lost is also kept by its word.
+function recordReview({ id, written }, answer) {
+  const key = `review ${id}`;
+  if (answer.done || answer.decided) {
+    settle(key);
+    return;
+  }
+  const text = unsavedReview(written, answer);
+  if (text) {
+    keep(key, text);
+  }
+}
+
+// The shown suggestions whose review has ended. A late failed answer to a second press must not undo it.
+const ended = new WeakSet();
 
 async function decide(verdict) {
   suggestionsLeft += 1;
@@ -828,16 +927,19 @@ async function decide(verdict) {
   const review = { verdict, comment: $("comment").value || null };
   const signedOut = signOutCheck();
   const answer = await send(`/pronunciation-fixes/${asked.id}/review`, review, 204).catch(unanswered);
-  if (signedOut()) {
+  if (signedOut() || (ended.has(asked) && !answer.done)) {
     return;
+  }
+  if (answer.done || answer.decided) {
+    ended.add(asked);
   }
   const open = fix.id === asked.id && !$("fix").hidden;
-  const word = open ? "" : asked.written;
+  recordReview(asked, answer);
   if (!(answer.done || answer.decided || answer.rejected)) {
-    sayNoDecision(answer, word);
+    sayNoDecision(answer, asked.written, open);
     return;
   }
-  sayDecision(answer, word);
+  sayDecision(answer, asked.written, open);
   if (open) {
     $("fix").hidden = true;
     $("next").focus();
@@ -958,7 +1060,7 @@ const volunteer = createVolunteer({
   storage: localStorage,
   account: () => account,
   clipboard: navigator.clipboard,
-  failures: {unanswered, problem, problemBody, explain, reason, sayProblem, sayUnsaved, unsent },
+  failures: {unanswered, problem, problemBody, explain, reason, sayProblem, sayUnsaved, settle, unsent },
 });
 
 async function openSession() {

@@ -54,3 +54,4 @@ jobs:
           DB_PORT: "5432"
           DB_USER: werger
           DB_NAME: werger
+          DB_SSL: "off"

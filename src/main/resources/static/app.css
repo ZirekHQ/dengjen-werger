@@ -20,6 +20,8 @@ fieldset { margin-top: 0.75rem; }
 #delete-confirm { margin: 0; border: 0; padding: 0; min-width: 0; }
 #delete-question { margin-top: 0; }
 #status:empty { display: none; }
-#status { display: block; padding: 0.5rem; border: 2px solid currentColor; }
+#status { display: block; }
+#status, #notices { padding: 0.5rem; border: 2px solid currentColor; }
+#notices { list-style-position: inside; }
 .skip { position: absolute; left: -999px; }
 .skip:focus { left: 1rem; top: 1rem; }

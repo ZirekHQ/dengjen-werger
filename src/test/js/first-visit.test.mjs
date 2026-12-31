@@ -225,6 +225,79 @@ test("says what a list without a selected voice means", async () => {
   assert.equal(p.element("voice-none").textContent, "No voice is chosen for this language yet. Choose one below.");
 });
 
+const unavailable = (...voices) => [200, { voices, unavailable: "gone" }];
+const GONE = "The chosen voice gone cannot be loaded now. The choice is kept. Choosing another voice replaces it.";
+
+for (const [name, voices] of [["a list without it", [voice("first", false)]], ["an empty list", []]]) {
+  test(`names the stored voice that cannot be loaded, with ${name}`, async () => {
+    const p = await chosen({ [VOICES]: unavailable(...voices) });
+    assert.equal(p.element("voice-none").textContent, GONE);
+    assert.equal(p.element("voice-none").hidden, false);
+    assert.equal(p.element("audio-note").textContent,
+      "Listening is not available: the chosen voice cannot be loaded now. Your entries can still be saved.");
+  });
+}
+
+for (const [name, answer] of [
+  ["the server stores", [204, ""]],
+  ["holds for this visit only", [403, { error: "not-a-speaker", detail: "only a speaker may do this" }]],
+]) {
+  test(`stops naming the unloadable voice after a choice that ${name}`, async () => {
+    const p = await chosen({ [VOICES]: unavailable(voice("first", false)), [CHOICE]: answer });
+    radio(p, 0).checked = true;
+    await p.send("voice-form");
+    assert.equal(p.element("voice-none").hidden, true);
+    assert.equal(p.element("audio-note").hidden, true);
+  });
+}
+
+/** A page whose choice of the first voice waits for `release` while the list `again` is loaded for the language. */
+async function choiceDuringReload(again) {
+  const slow = held();
+  const p = await chosen({ [VOICES]: unavailable(voice("first", false)), [CHOICE]: slow.route,
+    "/languages/kmr/base-voices": [200, []], "/languages/kmr/entries": [200, []] });
+  radio(p, 0).checked = true;
+  const pending = p.send("voice-form");
+  await tick();
+  await switchLanguage(p, "kmr");
+  p.routes[VOICES] = again;
+  const switched = switchLanguage(p, "zza");
+  await tick();
+  const release = async () => {
+    slow.release([204, ""]);
+    await pending;
+  };
+  return { p, switched, release };
+}
+
+for (const [name, again] of [
+  ["", unavailable()],
+  [" and selects another", [200, [voice("second", true)]]],
+]) {
+  test(`names the voice just stored when the list loaded again does not have it${name}`, async () => {
+    const { p, switched, release } = await choiceDuringReload(again);
+    await switched;
+    await release();
+    assert.equal(p.element("voice-none").textContent, GONE.replace("gone", "first"));
+    assert.equal(p.element("voice-none").hidden, false);
+  });
+}
+
+test("does not call the voice just stored unloadable while the list still loads", async () => {
+  const list = held();
+  const { p, switched, release } = await choiceDuringReload(list.route);
+  await release();
+  assert.equal(p.element("voice-none").hidden, true);
+  p.element("spelling-sounds").value = "q";
+  await p.element("spelling-listen").listeners.click();
+  assert.match(p.status(), /^No audio: /);
+  assert.doesNotMatch(p.status(), /cannot be loaded/);
+  list.release([200, { voices: [voice("first", true)] }]);
+  await switched;
+  assert.equal(p.element("voice-none").hidden, true);
+  assert.equal(p.element("audio-note").hidden, true);
+});
+
 test("says why the voices are missing", async () => {
   const p = await chosen({ [VOICES]: [503, { detail: "the engine is off" }] });
   assert.equal(p.status(), "Voices not loaded: the engine is off. Reload the page to try again.");
@@ -473,6 +546,20 @@ for (const [name, answer, message] of [
     assert.equal(p.status(), `Voice first for Zazaki: ${message}`);
   });
 }
+
+test("isolates a right-to-left language name in the message of a refused voice choice", async () => {
+  const slow = held();
+  const languages = [200, [LANGUAGES[1][0], { code: "zza", name: "کوردی", speaker: true }]];
+  const p = await chosen({ "/languages": languages, [CHOICE]: slow.route, "/languages/kmr/base-voices": [200, []] });
+  radio(p, 0).checked = true;
+  const pending = p.send("voice-form");
+  await tick();
+  await switchLanguage(p, "kmr");
+  slow.release([422, { detail: "unknown voice" }]);
+  await pending;
+  assert.equal(p.status(),
+    "Voice first for \u2068کوردی\u2069: Not saved: unknown voice. Choose that language to try again.");
+});
 
 const OTHERS = { "/languages/kmr/base-voices": [200, []], "/languages/kmr/entries": [200, []] };
 const THREE = [200, [voice("first", true), voice("second", false), voice("third", false)]];

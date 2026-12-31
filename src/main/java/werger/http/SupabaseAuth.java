@@ -31,6 +31,10 @@ public class SupabaseAuth {
     // Strict, because the value goes into the policy header and must not hold ";" or whitespace.
     private static final Pattern PROJECT_URL = Pattern.compile("https://[a-z0-9-]+\\.supabase\\.co");
 
+    private static final Pattern HOST_LABEL = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?");
+
+    private static final int MAX_HOST_NAME_LENGTH = 253;
+
     /** Paths served without a token. */
     static final String[] PUBLIC_PATHS = {
         "/healthz",
@@ -66,13 +70,17 @@ public class SupabaseAuth {
      *
      * @param http the security builder Spring passes in
      * @param projectUrl the Supabase project URL
+     * @param customDomain the project's custom domain, or blank
      * @return the filter chain
      * @throws Exception if the builder rejects the configuration
      */
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, @Value("${werger.auth.supabase-url}") String projectUrl)
+    SecurityFilterChain securityFilterChain(
+            HttpSecurity http,
+            @Value("${werger.auth.supabase-url}") String projectUrl,
+            @Value("${werger.auth.supabase-custom-domain}") String customDomain)
             throws Exception {
-        String policy = contentSecurityPolicy(checkedProjectUrl(projectUrl));
+        String policy = contentSecurityPolicy(pageUrl(projectUrl, customDomain));
         return http.authorizeHttpRequests(requests -> requests.requestMatchers(PUBLIC_PATHS)
                         .permitAll()
                         .anyRequest()
@@ -136,6 +144,46 @@ public class SupabaseAuth {
                     "werger.auth.supabase-url must look like https://abcd.supabase.co, got: " + projectUrl);
         }
         return trimmed;
+    }
+
+    /**
+     * The address the page sends its Supabase requests to: the custom domain if one is set, else the project URL.
+     *
+     * @param projectUrl the configured Supabase project URL, checked in both cases
+     * @param customDomain the project's custom domain as a bare host name, or blank for none
+     * @return the {@code https} address
+     * @throws IllegalArgumentException if either value is refused
+     */
+    static String pageUrl(String projectUrl, String customDomain) {
+        String project = checkedProjectUrl(projectUrl);
+        return customDomain.isBlank() ? project : "https://" + checkedCustomDomain(customDomain);
+    }
+
+    private static String checkedCustomDomain(String host) {
+        if (!isCustomDomain(host)) {
+            throw new IllegalArgumentException(
+                    "werger.auth.supabase-custom-domain (SUPABASE_CUSTOM_DOMAIN) must be a lowercase host name such as"
+                            + " auth.example.org, outside supabase.co and localhost, or blank");
+        }
+        return host;
+    }
+
+    private static boolean isCustomDomain(String host) {
+        return host.length() <= MAX_HOST_NAME_LENGTH
+                && isDottedName(List.of(host.split("\\.", -1)))
+                && !isAtOrBelow(host, "supabase.co")
+                && !isAtOrBelow(host, "localhost");
+    }
+
+    // No digit may start the last label, so no spelling of an IPv4 address passes.
+    private static boolean isDottedName(List<String> labels) {
+        return labels.size() > 1
+                && labels.stream().allMatch(label -> HOST_LABEL.matcher(label).matches())
+                && !Character.isDigit(labels.getLast().charAt(0));
+    }
+
+    private static boolean isAtOrBelow(String host, String domain) {
+        return host.equals(domain) || host.endsWith("." + domain);
     }
 
     private static String contentSecurityPolicy(String supabaseUrl) {

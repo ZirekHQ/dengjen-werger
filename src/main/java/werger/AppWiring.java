@@ -1,8 +1,6 @@
 package werger;
 
 import com.zaxxer.hikari.HikariDataSource;
-import io.grpc.ManagedChannel;
-import io.grpc.ManagedChannelBuilder;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Optional;
@@ -26,20 +24,15 @@ import werger.adapters.db.PronunciationFixRepo;
 import werger.adapters.db.SignInRemovalRepo;
 import werger.adapters.db.UserRepo;
 import werger.adapters.db.WorkItemRepo;
-import werger.adapters.dengjen.DengjenBaseVoices;
-import werger.adapters.dengjen.DengjenGrpcSynthesizer;
-import werger.adapters.dengjen.EngineAuth;
 import werger.adapters.supabase.SupabaseAdmin;
 import werger.http.SupabaseAuth;
 import werger.ports.SignInRecords;
-import werger.ports.SpeechSynthesizer;
 import werger.service.AccountDeletionService;
 import werger.service.AccountGuard;
-import werger.service.BaseVoiceService;
+import werger.service.HandCheck;
 import werger.service.HandRuleService;
 import werger.service.InviteService;
 import werger.service.LandingCheck;
-import werger.service.ListeningService;
 import werger.service.PackEntryService;
 import werger.service.PronunciationFixService;
 import werger.service.SignInRemoval;
@@ -47,7 +40,7 @@ import werger.service.SignInService;
 
 /**
  * Picks concrete adapters for the services the HTTP layer calls; {@link PublishingWiring} picks those that publish
- * packs.
+ * packs, and {@link SpeechWiring} those that speak.
  */
 @Configuration
 public class AppWiring {
@@ -269,6 +262,7 @@ public class AppWiring {
      * @param clock the wall clock
      * @param packPublishing hears the language of each change to an entry that can alter its pack
      * @param landingCheck records what eDeng merged before a withdrawal
+     * @param handCheck looks for an entry in the files of eDeng that a maintainer edited
      * @return the service
      */
     @Bean
@@ -277,8 +271,9 @@ public class AppWiring {
             AccountGuard accounts,
             Clock clock,
             Consumer<String> packPublishing,
-            LandingCheck landingCheck) {
-        return new PackEntryService(entries, accounts, clock, packPublishing, landingCheck);
+            LandingCheck landingCheck,
+            HandCheck handCheck) {
+        return new PackEntryService(entries, accounts, clock, packPublishing, landingCheck, handCheck);
     }
 
     /**
@@ -310,71 +305,5 @@ public class AppWiring {
             Clock clock,
             @Value("${werger.site.base-url}") String baseUrl) {
         return new InviteService(invites, entries, accounts, clock, baseUrl);
-    }
-
-    /**
-     * The connection to the {@code dengjen-tts-grpc} server, which listens on loopback only, so it runs beside Werger.
-     * Nothing connects until the first call.
-     *
-     * @param target the server's {@code host:port}
-     * @param authToken the server's access token; blank when the server asks for none
-     * @return the channel, shut down by Spring on exit
-     */
-    @Bean(destroyMethod = "shutdownNow")
-    ManagedChannel dengjenChannel(
-            @Value("${werger.speech.grpc-target}") String target,
-            @Value("${werger.speech.auth-token}") String authToken) {
-        return ManagedChannelBuilder.forTarget(target)
-                .usePlaintext()
-                .intercept(new EngineAuth(authToken))
-                .build();
-    }
-
-    /**
-     * The voice volunteers are correcting.
-     *
-     * @param channel the connection to the engine
-     * @param voiceConfig the voice config path as the engine sees it; blank leaves speech unavailable
-     * @param deadline how long one call may take
-     * @return the synthesizer
-     */
-    @Bean
-    SpeechSynthesizer speechSynthesizer(
-            ManagedChannel channel,
-            @Value("${werger.speech.voice-config}") String voiceConfig,
-            @Value("${werger.speech.deadline}") Duration deadline) {
-        return new DengjenGrpcSynthesizer(channel, voiceConfig, deadline);
-    }
-
-    /**
-     * The installed voices that stand in for a language without one.
-     *
-     * @param channel the connection to the engine
-     * @param voicesDir the engine's voice directory; blank leaves base voices unavailable
-     * @param deadline how long one call may take
-     * @return the voices
-     */
-    @Bean
-    DengjenBaseVoices dengjenBaseVoices(
-            ManagedChannel channel,
-            @Value("${werger.speech.voices-dir}") String voicesDir,
-            @Value("${werger.speech.deadline}") Duration deadline) {
-        return new DengjenBaseVoices(channel, voicesDir, deadline);
-    }
-
-    @Bean
-    BaseVoiceService baseVoiceService(PackEntryRepo entries, PackEntryService packEntries, DengjenBaseVoices voices) {
-        return new BaseVoiceService(entries, packEntries, voices, voices);
-    }
-
-    /**
-     * The test sentences and their audio.
-     *
-     * @param synthesizer the engine
-     * @return the service
-     */
-    @Bean
-    ListeningService listeningService(SpeechSynthesizer synthesizer) {
-        return new ListeningService(synthesizer);
     }
 }

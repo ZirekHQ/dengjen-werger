@@ -68,3 +68,10 @@ test("asks for a voice before it can offer sounds", async () => {
   await p.press("sound-pick");
   assert.equal(p.status(), "Choose a base voice first, or type the symbol yourself.");
 });
+
+test("says that the chosen voice cannot be loaded when it can offer no sounds", async () => {
+  const p = await zazaki({ "/languages/zza/base-voices": [200, { voices: [], unavailable: "gone" }] },
+    { edeng: edengWith() });
+  await p.press("sound-pick");
+  assert.equal(p.status(), "The chosen voice cannot be loaded now. Type the symbol yourself.");
+});

@@ -105,7 +105,8 @@ for (const [name, answer, why] of [["cannot be reached", "offline", DOWN],
       const p = await reviewing();
       p.routes[REVIEW] = answer;
       await p.press(button);
-      assert.equal(p.status(), `It is not clear if your review was saved: ${why}. You can try again.`);
+      assert.equal(p.status(), `It is not clear if your review of av was saved: ${why}. You can try again.`);
+      assert.equal(p.element("notices").textContent, "", "the status says it already");
       assert.equal(p.element("fix").hidden, false);
       assert.equal(p.sent(REVIEW), 1);
     });
@@ -163,9 +164,42 @@ test("thanks the volunteer and closes the suggestion after a saved review", asyn
   assert.equal(p.element("fix").hidden, true);
 });
 
+/** Presses Approve twice, then answers both reviews in turn. */
+async function approvedTwice(first, second) {
+  const p = await reviewing();
+  const [one, two] = [held(), held()];
+  p.routes[REVIEW] = one.route;
+  const presses = [p.press("approve")];
+  await tick();
+  p.routes[REVIEW] = two.route;
+  presses.push(p.press("approve"));
+  await tick();
+  one.release(first);
+  await presses[0];
+  two.release(second);
+  await presses[1];
+  return p;
+}
+
+for (const [name, late] of [
+  ["a network failure", "offline"], ["a 502", [502, {}]], ["a refusal", [403, { detail: "no" }]],
+  ["an already-decided answer", DECIDED],
+]) {
+  test(`keeps a review saved when ${name} answers a second press`, async () => {
+    const p = await approvedTwice([204, ""], late);
+    assert.equal(p.status(), "Thank you, your review is saved.");
+    assert.equal(p.element("notices").textContent, "");
+  });
+}
+
+test("says that a review is saved after a second press was told that it is decided", async () => {
+  const p = await approvedTwice(DECIDED, [204, ""]);
+  assert.equal(p.status(), "Thank you, your review of av is saved.");
+});
+
 for (const [name, act, message] of [
   ["suggestion", (p) => p.submit(), "Not sent"],
-  ["review", (p) => p.press("approve"), "Not saved"],
+  ["review", (p) => p.press("approve"), "Your review of av was not saved"],
 ]) {
   test(`says that the ${name} did not leave the page when renewal fails`, async () => {
     const p = await reviewing();
@@ -175,6 +209,7 @@ for (const [name, act, message] of [
     await act(p);
     assert.equal(p.status(),
       `${message}: your session could not be renewed, because the server could not be reached. Try again.`);
+    assert.equal(p.element("notices").textContent, "", "the status says it already");
     assert.equal(p.ownRequests().length, before);
   });
 }
@@ -194,7 +229,8 @@ test("keeps the server's reason for another 409", async () => {
   const p = await reviewing();
   p.routes[REVIEW] = [409, { error: "something-else", detail: "the review window closed" }];
   await p.press("approve");
-  assert.equal(p.status(), "Not saved: the review window closed.");
+  assert.equal(p.status(), "Your review of av was not saved: the review window closed.");
+  assert.equal(p.element("notices").textContent, "", "the status says it already");
 });
 
 const unclear = "It is not clear if your review of av was saved:";

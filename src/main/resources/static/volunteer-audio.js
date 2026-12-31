@@ -22,11 +22,21 @@ const ENGINE_DOWN = "Listening is not available: the voice engine does not answe
 const NO_VOICES = "Listening is not available: no voice is installed. Your entries can still be saved.";
 const NOT_CHOSEN = "Listening is not available until you choose a base voice above.";
 
+const UNLOADABLE =
+  "Listening is not available: the chosen voice cannot be loaded now. Your entries can still be saved.";
+
+function noteWithoutVoice({ unavailable, voices }) {
+  if (unavailable) {
+    return UNLOADABLE;
+  }
+  return voices.length ? NOT_CHOSEN : NO_VOICES;
+}
+
 /** Says once, near the tables, why no audio can be had. A missing module has its own notice. */
 function note({ $, state }, engineDown) {
   let text = "";
   if (state.code && state.voicesLoaded && !currentVoice(state)) {
-    text = state.voices.length ? NOT_CHOSEN : NO_VOICES;
+    text = noteWithoutVoice(state);
   } else if (engineDown) {
     text = ENGINE_DOWN;
   }
@@ -41,6 +51,9 @@ function whyNot(ctx, module) {
   }
   if (currentVoice(ctx.state)) {
     return undefined;
+  }
+  if (ctx.state.unavailable) {
+    return "No audio: the chosen voice cannot be loaded now.";
   }
   return `No audio: ${ctx.state.voices.length ? "choose a base voice first." : "no voice is installed."}`;
 }

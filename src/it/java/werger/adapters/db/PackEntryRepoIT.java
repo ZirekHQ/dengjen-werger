@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -112,6 +113,64 @@ class PackEntryRepoIT {
         assertThat(repo.withdraw(landed.id())).isFalse();
         assertThat(repo.list(language)).containsExactly(new EntryView(landed, PackEntryStatus.LANDED));
         assertThat(repo.supersede(landed.id())).isTrue();
+    }
+
+    @Test
+    void aLeftOutEntryNamesTheOtherOnlyWhileThatIsStillTrue() {
+        PackEntry.Spelling out = spelling("a");
+        PackEntry.Spelling holder = spelling("b");
+        repo.insertIfFree(out);
+        repo.insertIfFree(holder);
+        repo.storeLeftOut(language, Map.of(out.id(), holder.id()));
+        assertThat(repo.leftOut(language)).containsExactly(Map.entry(out.id(), holder.id()));
+        Optional<EntryView.Holder> named = Optional.of(new EntryView.Holder("b", "av"));
+
+        assertThat(holderOf(out, "status = 'approved'", holder, "status = 'approved'"))
+                .isEqualTo(named);
+        String oneSpeaker = "status = 'one_speaker', one_speaker = true, overridden_by = submitter_id";
+        assertThat(holderOf(out, oneSpeaker, holder, "status = 'landed', landed = true"))
+                .isEqualTo(named);
+        assertThat(holderOf(out, "status = 'approved'", holder, oneSpeaker)).isEqualTo(named);
+        String openChange = "status = 'superseded', superseded_from = 'approved', landed = true";
+        assertThat(holderOf(out, "status = 'approved'", holder, openChange)).isEqualTo(named);
+        for (String gone : List.of(
+                "status = 'pending_review'",
+                "status = 'rejected'",
+                "status = 'superseded'",
+                "status = 'superseded', superseded_from = 'approved'",
+                "status = 'superseded', superseded_from = 'rejected', landed = true")) {
+            assertThat(holderOf(out, "status = 'approved'", holder, gone))
+                    .as(gone)
+                    .isEmpty();
+        }
+        for (String unconfirmed :
+                List.of("status = 'pending_review'", "status = 'rejected'", "status = 'approved', landed = true")) {
+            assertThat(holderOf(out, unconfirmed, holder, "status = 'approved'"))
+                    .as(unconfirmed)
+                    .isEmpty();
+        }
+
+        repo.storeLeftOut(language, Map.of());
+        assertThat(repo.leftOut(language)).isEmpty();
+    }
+
+    private Optional<EntryView.Holder> holderOf(PackEntry out, String outState, PackEntry holder, String holderState) {
+        setState(holder, holderState);
+        setState(out, outState);
+        return repo.list(language).stream()
+                .filter(view -> view.entry().id().equals(out.id()))
+                .findFirst()
+                .orElseThrow()
+                .holder();
+    }
+
+    private void setState(PackEntry entry, String state) {
+        db.jdbc().update("""
+                update pack_entries
+                set status = 'approved', superseded_from = null, landed = false, one_speaker = false, overridden_by = null
+                where id = ?
+                """, entry.id());
+        db.jdbc().update("update pack_entries set " + state + " where id = ?", entry.id());
     }
 
     @Test

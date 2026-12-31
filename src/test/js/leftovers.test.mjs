@@ -84,6 +84,14 @@ test("says how to fill a kept reading again after the sounds changed", async () 
   assert.match(p.element("spelling-problem").textContent, new RegExp(REFILL));
 });
 
+test("gives no advice about the kept reading while the sounds hold a direction mark", async () => {
+  const p = await zazaki({}, { entries: [SOUND, VOWEL, SPELLING] });
+  await named(p, "spelling", "Change s").listeners.click();
+  await type(p, "spelling", { "spelling-sounds": "s\u200F" });
+  assert.equal(p.element("spelling-problem").textContent,
+    "The sounds must not hold an invisible character that changes text direction.");
+});
+
 test("says that the reading is filled in only with the module", async () => {
   assert.equal((await zazaki({})).element("said-filled").hidden, false);
   const without = await zazaki({}, { edeng: () => { throw new Error("gone"); } });

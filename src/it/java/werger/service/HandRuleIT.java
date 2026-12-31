@@ -1,6 +1,7 @@
 package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.URI;
 import java.time.Clock;
@@ -9,7 +10,9 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -22,6 +25,8 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import werger.adapters.db.AdvisoryPackLock;
 import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.ItFixture;
@@ -45,26 +50,37 @@ import werger.ports.SourceError;
 class HandRuleIT {
     private static final String MANIFEST = "# by hand\n[inventory]\nvowels = [\"a\", \"e\"]\nconsonants = [\"m\"]\n";
     private static final String WORDS = WordFile.HEADER + "om\t/m/\t\n";
+    private static final SourceError DOWN = new SourceError.Transient("down");
 
     private static final class HandWritten implements PackTarget {
         String manifest = MANIFEST;
         Optional<String> words = Optional.of(WordFile.HEADER);
         final AtomicReference<String> proposed = new AtomicReference<>();
+        final AtomicReference<String> described = new AtomicReference<>("");
+        Optional<String> unreadable = Optional.empty();
 
         @Override
         public Result<SourceError, Snapshot> current(String language) {
+            if (unreadable.equals(Optional.of("language.toml"))) {
+                return Result.err(DOWN);
+            }
             return Result.ok(new Snapshot(Optional.of(manifest), "main-sha", "drafts/x/language.toml"));
         }
 
         @Override
         public Result<SourceError, Snapshot> beside(Snapshot pack, String name) {
-            return Result.ok(new Snapshot(words, pack.revision(), "drafts/x/" + name));
+            if (unreadable.equals(Optional.of(name))) {
+                return Result.err(DOWN);
+            }
+            Optional<String> content = name.equals(WordFile.NAME) ? words : Optional.empty();
+            return Result.ok(new Snapshot(content, pack.revision(), "drafts/x/" + name));
         }
 
         @Override
         public Result<SourceError, URI> propose(
                 String language, Snapshot base, String file, String description, BooleanSupplier held) {
             proposed.set(file);
+            described.set(description);
             return Result.ok(URI.create("https://github.com/ZirekHQ/eDeng/pull/3"));
         }
 
@@ -253,16 +269,78 @@ class HandRuleIT {
         assertThat(waiting()).containsExactly(new HandRule.Phoneme("m", SoundClass.VOWEL));
     }
 
+    private static final String MANIFEST_WITH_SH = MANIFEST.replace("[\"m\"]", "[\"m\", \"ʃ\"]");
+
+    private void rejectTwiceAndChangeTheWordFile(PackEntry entry) {
+        reject(entry);
+        reject(entry);
+        approved(saved(spelling("y", "a", "ab")));
+        publish();
+    }
+
     @Test
-    void a_sound_that_reaches_the_inventory_leaves_the_list() {
+    void a_sound_found_in_the_inventory_is_listed_for_removal_when_its_entry_goes() {
+        PackEntry sh = approved(saved(sound("ʃ", SoundClass.CONSONANT, "shev")));
+        publishUpToDate();
+        target.manifest = MANIFEST_WITH_SH;
+        publishUpToDate();
+        assertThat(waiting()).isEmpty();
+        assertThat(handRules.waitingFor(language)).isEmpty();
+
+        rejectTwiceAndChangeTheWordFile(sh);
+
+        assertThat(target.described.get()).contains("\nconsonant ʃ");
+    }
+
+    @Test
+    void a_sound_the_inventory_held_before_werger_asked_is_never_listed() {
+        target.manifest = MANIFEST_WITH_SH;
+        PackEntry sh = approved(saved(sound("ʃ", SoundClass.CONSONANT, "shev")));
+        publishUpToDate();
+
+        rejectTwiceAndChangeTheWordFile(sh);
+
+        assertThat(target.described.get()).isNotEmpty().doesNotContain("consonant ʃ");
+    }
+
+    @Test
+    void a_found_sound_that_leaves_the_inventory_waits_again() {
+        approved(saved(sound("ʃ", SoundClass.CONSONANT, "shev")));
+        publishUpToDate();
+        target.manifest = MANIFEST_WITH_SH;
+        publishUpToDate();
+        target.manifest = MANIFEST;
+
+        publishUpToDate();
+
+        assertThat(waiting()).containsExactly(SH);
+    }
+
+    @Test
+    void a_found_rule_does_not_wait_again_for_another_rule_with_the_same_key() {
+        rules.add(language, SH);
+        rules.add(language, X_IS_M);
+        rules.stored(language).forEach(listed -> rules.markFound(listed.id()));
+        HandRule vowel = new HandRule.Phoneme("ʃ", SoundClass.VOWEL);
+        HandRule otherSound = new HandRule.Letters("x", List.of("a"));
+
+        rules.add(language, vowel);
+        rules.add(language, otherSound);
+
+        assertThat(waiting()).containsExactlyInAnyOrder(vowel, otherSound);
+    }
+
+    @Test
+    void a_confirmed_sound_that_reaches_the_inventory_stays_stored_and_does_not_wait() {
         approved(saved(sound("ʃ", SoundClass.CONSONANT, "shev")));
         publishUpToDate();
         confirmAll();
-        target.manifest = MANIFEST.replace("[\"m\"]", "[\"m\", \"ʃ\"]");
+        target.manifest = MANIFEST_WITH_SH;
 
         publishUpToDate();
 
-        assertThat(rules.stored(language)).isEmpty();
+        assertThat(waiting()).isEmpty();
+        assertThat(rules.stored(language)).extracting(ListedHandRule::rule).containsExactly(SH);
     }
 
     @Test
@@ -484,10 +562,109 @@ class HandRuleIT {
         assertThat(waiting()).containsExactly(SH);
     }
 
-    private <T> T onAnotherThread(Supplier<T> work) throws InterruptedException, ExecutionException, TimeoutException {
-        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            return executor.submit(work::get).get(10, TimeUnit.SECONDS);
+    private enum Stop {
+        MANIFEST_UNREADABLE,
+        WORD_FILE_UNREADABLE,
+        HAND_WORDS_UNREADABLE,
+        FOREIGN_MANIFEST,
+        FOREIGN_WORD_FILE
+    }
+
+    private void arrange(Stop stop) {
+        switch (stop) {
+            case MANIFEST_UNREADABLE -> target.unreadable = Optional.of("language.toml");
+            case WORD_FILE_UNREADABLE -> target.unreadable = Optional.of(WordFile.NAME);
+            case HAND_WORDS_UNREADABLE -> target.unreadable = Optional.of(HandList.NAME);
+            case FOREIGN_MANIFEST -> target.words = Optional.empty();
+            case FOREIGN_WORD_FILE -> target.words = Optional.of("written by a person\n");
         }
+    }
+
+    private static Result<SourceError, PackPublication> outcomeOf(Stop stop) {
+        return switch (stop) {
+            case MANIFEST_UNREADABLE, WORD_FILE_UNREADABLE, HAND_WORDS_UNREADABLE -> Result.err(DOWN);
+            case FOREIGN_MANIFEST -> Result.ok(new PackPublication.Foreign("drafts/x/language.toml"));
+            case FOREIGN_WORD_FILE -> Result.ok(new PackPublication.Foreign("drafts/x/" + WordFile.NAME));
+        };
+    }
+
+    /** One confirmed and one waiting rule that no entry needs, so a run that reaches the list changes it. */
+    private List<String> seedHandList() {
+        rules.add(language, SH);
+        confirmAll();
+        rules.add(language, X_IS_M);
+        return storedRows();
+    }
+
+    private List<String> storedRows() {
+        return fixture.jdbc()
+                .queryForList(
+                        "select r::text from pack_hand_rules r where language_code = ? order by id",
+                        String.class,
+                        language);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void a_run_that_stops_early_leaves_the_list_alone(Stop stop) {
+        List<String> before = seedHandList();
+        arrange(stop);
+
+        assertThat(publisher.publish(language)).isEqualTo(outcomeOf(stop));
+
+        assertThat(storedRows()).isEqualTo(before);
+    }
+
+    @Test
+    void a_run_that_does_not_stop_early_changes_the_list() {
+        List<String> before = seedHandList();
+
+        publish();
+
+        assertThat(storedRows()).isNotEqualTo(before);
+    }
+
+    @Test
+    void a_run_that_finds_another_at_work_leaves_the_list_alone() {
+        List<String> before = seedHandList();
+        var other = new AdvisoryPackLock(fixture.pool(), Duration.ofSeconds(1));
+        var impatient = publisherWith(rules, Duration.ofMillis(200));
+
+        var result = other.holding(language, _ -> impatient.publish(language));
+
+        assertThat(result).contains(Result.ok(new PackPublication.Busy()));
+        assertThat(storedRows()).isEqualTo(before);
+    }
+
+    private PackPublisher publisherWith(HandRuleRepo repo, Duration wait) {
+        return new PackPublisher(
+                entries, repo, target, fixture.transactions(), new AdvisoryPackLock(fixture.pool(), wait));
+    }
+
+    /** Fails after the run has changed the list, and before it commits. */
+    private HandRuleRepo failingAfterTheUpdate(List<String> before) {
+        return new HandRuleRepo(fixture.jdbc()) {
+            @Override
+            public Set<HandRule> waiting(String code) {
+                assertThat(storedRows()).isNotEqualTo(before);
+                throw new IllegalStateException("broken");
+            }
+        };
+    }
+
+    @Test
+    void a_run_that_fails_while_it_updates_the_list_leaves_it_alone() {
+        List<String> before = seedHandList();
+        var broken = publisherWith(failingAfterTheUpdate(before), Duration.ofSeconds(10));
+
+        assertThatThrownBy(() -> broken.publish(language)).hasMessage("broken");
+
+        assertThat(storedRows()).isEqualTo(before);
+    }
+
+    private <T> T onAnotherThread(Supplier<T> work) throws InterruptedException, ExecutionException, TimeoutException {
+        // Closing an executor would wait without a limit for work that the caller's open transaction blocks.
+        return CompletableFuture.supplyAsync(work, Thread::startVirtualThread).get(10, TimeUnit.SECONDS);
     }
 
     @Test

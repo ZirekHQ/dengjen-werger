@@ -1,7 +1,9 @@
 package werger.service;
 
+import java.math.BigInteger;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import werger.domain.PackEntry;
@@ -45,6 +47,23 @@ record ExistingPack(String text, PackFile.Header header) {
     private boolean isOwn(String code, List<PackEntry> known) {
         return PackFile.render(code, known.stream().filter(this::holds).toList(), header)
                 .equals(text);
+    }
+
+    /** This pack with its inventory version raised by one, where the sounds of {@code entries} are not its own. */
+    ExistingPack versionedFor(List<PackEntry> entries) {
+        PackInventory next = PackInventory.of(entries);
+        boolean same = WordRules.of(text)
+                .map(WordRules::inventory)
+                .filter(now -> Set.copyOf(now.vowels()).equals(Set.copyOf(next.vowels())))
+                .filter(now -> Set.copyOf(now.consonants()).equals(Set.copyOf(next.consonants())))
+                .isPresent();
+        return same ? this : raised();
+    }
+
+    private ExistingPack raised() {
+        String version =
+                new BigInteger(header.inventoryVersion()).add(BigInteger.ONE).toString();
+        return new ExistingPack(text, new PackFile.Header(header.minEngine(), version, header.source()));
     }
 
     boolean holds(PackEntry entry) {

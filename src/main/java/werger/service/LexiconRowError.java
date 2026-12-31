@@ -23,6 +23,9 @@ public sealed interface LexiconRowError {
     /** A column holds an email address. */
     record EmailAddress(Column column) implements LexiconRowError {}
 
+    /** A column holds an invisible character that changes text direction. */
+    record DirectionMark(Column column) implements LexiconRowError {}
+
     /** Not a fault of the input: the account was deleted after the request signed in. */
     record AccountDeleted() implements LexiconRowError {}
 

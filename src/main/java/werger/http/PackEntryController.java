@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -31,6 +32,7 @@ import werger.domain.SoundClass;
 import werger.domain.User;
 import werger.http.PronunciationFixController.Problem;
 import werger.ports.Result;
+import werger.service.DirectionMarks;
 import werger.service.EntryError;
 import werger.service.HandRuleService;
 import werger.service.PackEntryService;
@@ -39,6 +41,9 @@ import werger.service.PackEntryService;
 @RestController
 public class PackEntryController {
     static final String INVALID_ENTRY_DETAIL = "fill in every field of a sound or a spelling, within its length limit";
+
+    private static final String SOUND = "sound";
+    private static final String SPELLING = "spelling";
 
     private final PackEntryService service;
     private final PackEntryRepo entries;
@@ -58,13 +63,34 @@ public class PackEntryController {
             String exampleWritten,
             List<String> exampleSaid,
             String note) {
+        /** The first field that enters the pack and holds a direction mark. */
+        Optional<String> markedField() {
+            return packFields()
+                    .filter(field -> DirectionMarks.in(field.text()))
+                    .map(Field::name)
+                    .findFirst();
+        }
+
+        private Stream<Field> packFields() {
+            return switch (Objects.requireNonNullElse(kind, "")) {
+                case SOUND -> Stream.of(Field.of("symbol", symbol), Field.of("exampleWord", exampleWord));
+                case SPELLING ->
+                    Stream.of(
+                            Field.of("letters", letters),
+                            Field.of("sounds", sounds),
+                            Field.of("exampleWritten", exampleWritten),
+                            Field.of("exampleSaid", exampleSaid));
+                default -> Stream.empty();
+            };
+        }
+
         Optional<PackEntry> draft(String language) {
             if (note != null && !(TypedText.storable(note) && TypedText.fits(note, TypedText.MAX_LONG_TEXT))) {
                 return Optional.empty();
             }
             return switch (Objects.requireNonNullElse(kind, "")) {
-                case "sound" -> sound(language);
-                case "spelling" -> spelling(language);
+                case SOUND -> sound(language);
+                case SPELLING -> spelling(language);
                 default -> Optional.empty();
             };
         }
@@ -112,6 +138,19 @@ public class PackEntryController {
         }
     }
 
+    private record Field(String name, String text) {
+        static Field of(String name, String text) {
+            return new Field(name, Objects.requireNonNullElse(text, ""));
+        }
+
+        static Field of(String name, List<String> texts) {
+            return new Field(name, String.join("", Objects.requireNonNullElse(texts, List.<String>of())));
+        }
+    }
+
+    /** A refusal that one field of the typed form caused. */
+    public record FieldProblem(String error, String detail, String field) {}
+
     /**
      * An entry as the page shows it, without its submitter. The fields of the other kind are null. {@code oneSpeaker}
      * says that a maintainer alone confirmed it, and {@code mine} that the caller submitted it.
@@ -130,7 +169,8 @@ public class PackEntryController {
             String exampleWritten,
             List<String> exampleSaid,
             boolean waitingForMaintainer,
-            boolean mine) {
+            boolean mine,
+            EntryView.Holder leftOutFor) {
         /** {@code waiting} holds the rules of the entry's language that no maintainer has confirmed. */
         static EntryResponse of(EntryView view, Set<HandRule> waiting, User viewer) {
             PackEntry entry = view.entry();
@@ -142,7 +182,7 @@ public class PackEntryController {
                 case PackEntry.Sound s ->
                     new EntryResponse(
                             s.id(),
-                            "sound",
+                            SOUND,
                             state,
                             view.oneSpeaker(),
                             note,
@@ -154,11 +194,12 @@ public class PackEntryController {
                             null,
                             null,
                             waits,
-                            mine);
+                            mine,
+                            null);
                 case PackEntry.Spelling s ->
                     new EntryResponse(
                             s.id(),
-                            "spelling",
+                            SPELLING,
                             state,
                             view.oneSpeaker(),
                             note,
@@ -170,7 +211,8 @@ public class PackEntryController {
                             s.exampleWritten(),
                             s.exampleSaid(),
                             waits,
-                            mine);
+                            mine,
+                            view.holder().orElse(null));
             };
         }
     }
@@ -321,9 +363,11 @@ public class PackEntryController {
      */
     @PostMapping("/languages/{code}/entries")
     public ResponseEntity<Object> save(User user, @PathVariable String code, @RequestBody EntryForm form) {
-        return form.draft(code)
-                .map(draft -> created(user, service.save(user, draft)))
-                .orElseGet(PackEntryController::invalidEntry);
+        return form.markedField()
+                .map(PackEntryController::directionMark)
+                .orElseGet(() -> form.draft(code)
+                        .map(draft -> created(user, service.save(user, draft)))
+                        .orElseGet(PackEntryController::invalidEntry));
     }
 
     /**
@@ -338,9 +382,11 @@ public class PackEntryController {
     @PutMapping("/languages/{code}/entries/{id}")
     public ResponseEntity<Object> replace(
             User user, @PathVariable String code, @PathVariable UUID id, @RequestBody EntryForm form) {
-        return form.draft(code)
-                .map(draft -> created(user, service.replace(user, id, draft)))
-                .orElseGet(PackEntryController::invalidEntry);
+        return form.markedField()
+                .map(PackEntryController::directionMark)
+                .orElseGet(() -> form.draft(code)
+                        .map(draft -> created(user, service.replace(user, id, draft)))
+                        .orElseGet(PackEntryController::invalidEntry));
     }
 
     /**
@@ -434,7 +480,7 @@ public class PackEntryController {
                         "conflict",
                         "another entry holds this, or the entry has landed, changed or been reviewed");
             case EntryError.EmailAddress(String field) ->
-                unprocessable("email-address", field + " must not hold an email address");
+                fieldProblem("email-address", field + " must not hold an email address", field);
             case EntryError.KeyTaken(UUID holder) ->
                 problem(
                         HttpStatus.CONFLICT,
@@ -454,6 +500,11 @@ public class PackEntryController {
                         HttpStatus.SERVICE_UNAVAILABLE,
                         "pack-unchecked",
                         "eDeng could not be fully checked for a merge, so the entry was not withdrawn; try again");
+            case EntryError.HeldByHand _ ->
+                problem(
+                        HttpStatus.CONFLICT,
+                        "held-by-hand",
+                        "a maintainer edited a file of eDeng that still holds this entry, so it was not withdrawn");
             case EntryError.NotYours _ ->
                 problem(HttpStatus.FORBIDDEN, "not-yours", "only the submitter or a maintainer may do this");
             case EntryError.NotASpeaker _ ->
@@ -467,6 +518,24 @@ public class PackEntryController {
 
     static ResponseEntity<Object> invalidEntry() {
         return unprocessable("invalid-entry", INVALID_ENTRY_DETAIL);
+    }
+
+    private static ResponseEntity<Object> directionMark(String field) {
+        String detail = "the " + label(field) + " must not hold an invisible character that changes text direction";
+        return fieldProblem("direction-mark", detail, field);
+    }
+
+    private static String label(String field) {
+        return switch (field) {
+            case "exampleWord" -> "example word";
+            case "exampleWritten" -> "example word as written";
+            case "exampleSaid" -> "sound of the example word";
+            default -> field;
+        };
+    }
+
+    private static ResponseEntity<Object> fieldProblem(String error, String detail, String field) {
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT).body(new FieldProblem(error, detail, field));
     }
 
     static ResponseEntity<Object> unprocessable(String error, String detail) {
