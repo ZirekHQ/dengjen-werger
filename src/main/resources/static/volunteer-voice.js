@@ -132,18 +132,28 @@ export async function recountVoices(ctx) {
     const response = await api(`/languages/${code}/base-voices`);
     const fresh = response.ok ? await response.json() : undefined;
     if (fresh && !stale()) {
-      recount(ctx, fresh);
+      recount(ctx, fresh.voices);
     }
   } catch (error) {
     failures.unanswered(error);
   }
 }
 
+const isListed = (voices, key) => voices.some((voice) => voice.key === key);
+
 // Never shows the notice: while the voices load, the list is empty.
 function hideNoticeIfChosen($, voices, key) {
-  if (voices.some((voice) => voice.key === key)) {
+  if (isListed(voices, key)) {
     $("voice-none").hidden = true;
   }
+}
+
+function noticeText({ unavailable }, voices) {
+  if (unavailable) {
+    return `The chosen voice ${unavailable} cannot be loaded now. `
+      + "The choice is kept. Choosing another voice replaces it.";
+  }
+  return voices.length ? NOT_CHOSEN : NO_VOICE;
 }
 
 function showVoices(ctx, voices, chosen) {
@@ -152,13 +162,14 @@ function showVoices(ctx, voices, chosen) {
   state.radios = items.map(({ radio }) => radio);
   state.counted = new Map(items.map(({ key, text }) => [key, text]));
   $("voice-list").replaceChildren(...items.map(({ line }) => line));
-  $("voice-none").textContent = voices.length ? NOT_CHOSEN : NO_VOICE;
+  $("voice-none").textContent = noticeText(state, voices);
   $("voice-none").hidden = false;
   hideNoticeIfChosen($, voices, chosen);
   $("voice-form").hidden = $("accent-notice").hidden = !voices.length;
 }
 
 export function clearVoices(ctx) {
+  ctx.state.unavailable = undefined;
   showVoices(ctx, []);
   ctx.$("voice-none").hidden = true;
 }
@@ -182,11 +193,14 @@ export async function reloadVoices(ctx) {
   }
 }
 
-function voicesArrived(ctx, voices, list) {
+function voicesArrived(ctx, { voices, unavailable }, list) {
   const { state } = ctx;
   state.voices = voices;
   state.voicesLoaded = true;
-  state.selected = state.stored?.list === list ? state.stored.key : voices.find((voice) => voice.selected)?.key;
+  const stored = state.stored?.list === list ? state.stored.key : undefined;
+  state.selected = stored ?? voices.find((voice) => voice.selected)?.key;
+  const kept = stored ?? unavailable;
+  state.unavailable = isListed(voices, kept) ? undefined : kept;
   showVoices(ctx, voices, chosenKey(state));
   ctx.voiceChanged();
 }
@@ -204,6 +218,10 @@ function chosen({ $, state, say, sayNotSaved, voiceChanged }, key, answer) {
     return;
   }
   state.selected = key;
+  if (answer.done) {
+    state.unavailable = isListed(state.voices, key) ? undefined : key;
+    $("voice-none").textContent = noticeText(state, state.voices);
+  }
   hideNoticeIfChosen($, state.voices, key);
   voiceChanged();
 }

@@ -64,7 +64,10 @@ function offer(picker, module) {
   const { ctx } = picker;
   const voice = currentVoice(ctx.state);
   if (!module.nearest || !voice) {
-    ctx.say(module.nearest ? "Choose a base voice first, or type the symbol yourself." : `No sounds: ${NO_MODULE}`);
+    const noVoice = ctx.state.unavailable
+      ? "The chosen voice cannot be loaded now. Type the symbol yourself."
+      : "Choose a base voice first, or type the symbol yourself.";
+    ctx.say(module.nearest ? noVoice : `No sounds: ${NO_MODULE}`);
     return;
   }
   const consonant = ctx.$("sound-class").value === "CONSONANT";

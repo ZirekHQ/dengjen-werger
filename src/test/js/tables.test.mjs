@@ -106,6 +106,13 @@ test("says why Listen does nothing when no voice is installed", async () => {
   assert.equal(p.status(), "No audio: no voice is installed.");
 });
 
+test("says why Listen does nothing when the chosen voice cannot be loaded", async () => {
+  const p = await zazaki({ "/languages/zza/base-voices": [200, { voices: [], unavailable: "gone" }] },
+    { entries: [SH] });
+  await named(p, "sound", "Listen to ʃ").listeners.click();
+  assert.equal(p.status(), "No audio: the chosen voice cannot be loaded now.");
+});
+
 test("keeps the focus on the same button through a redraw", async () => {
   const p = await zazaki({}, { entries: [soundEntry("1", "s", { mine: true })] });
   named(p, "sound", "Withdraw s").focus();

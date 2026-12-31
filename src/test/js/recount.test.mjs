@@ -9,7 +9,7 @@ async function recounted(signedOut) {
   await recountVoices({
     state: { code: "zza", voices: [voice], counted: new Map([["v", text]]) },
     counts: { voiceLoads: 0, recounts: 0 },
-    api: async () => ({ ok: true, json: async () => [{ ...voice, shared: 2 }] }),
+    api: async () => ({ ok: true, json: async () => ({ voices: [{ ...voice, shared: 2 }] }) }),
     failures: { unanswered: assert.fail },
     signOutCheck: () => () => signedOut,
   });

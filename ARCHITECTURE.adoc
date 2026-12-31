@@ -372,11 +372,13 @@ the default branch.
  both use it, a purged or suspended account cannot join, and the sender cannot
  be purged or suspended during an accept. The site sends no email.
 * *A language without a voice is heard in a base voice* (#168). `GET
- /languages/{code}/base-voices` lists the installed voices that name a sound
- set, ordered by how many of the language's sounds each shares, then by key; the
- stored voice is marked selected, or the first voice when none is stored. A
- stored voice that is not listed leaves no voice selected, so that sending the
- selection back cannot replace it. The language's sounds are
+ /languages/{code}/base-voices` answers `voices`, the installed voices that name
+ a sound set, ordered by how many of the language's sounds each shares, then by
+ key; the stored voice is marked selected, or the first voice when none is
+ stored. A stored voice that is not listed leaves no voice selected, so that
+ sending the selection back cannot replace it; the answer then names its key in
+ `unavailable`, which is otherwise null, and the page says that this voice
+ cannot be loaded now and that the choice is kept. The language's sounds are
  those of its live sound and spelling entries. `PUT
  /languages/{code}/base-voice` stores the choice under the rules for adding an
  entry, and a change of the stored voice asks for a publish run, so that an
