@@ -327,7 +327,9 @@ class DengjenBaseVoicesTest {
             var failing = async(() -> voices.voice("fa-voice"));
             await(held[0]);
 
-            assertThat(async(() -> voices.voice("ar-voice"))).succeedsWithin(Duration.ofSeconds(3));
+            assertThat(async(() -> voices.voice("ar-voice")))
+                    .succeedsWithin(Duration.ofSeconds(3))
+                    .isEqualTo(Result.ok(Optional.of(new BaseVoice("ar-voice", "ar_JO", SOUNDS))));
             held[1].countDown();
             assertThat(failing).succeedsWithin(Duration.ofSeconds(5));
         } finally {
@@ -448,7 +450,9 @@ class DengjenBaseVoicesTest {
 
         var other = async(() -> voices.voice("ar-voice"));
 
-        assertThat(other).succeedsWithin(Duration.ofSeconds(3));
+        assertThat(other)
+                .succeedsWithin(Duration.ofSeconds(3))
+                .isEqualTo(Result.ok(Optional.of(new BaseVoice("ar-voice", "ar_JO", SOUNDS))));
         assertThat(slow).isNotDone();
         held[1].countDown();
         assertThat(slow).succeedsWithin(Duration.ofSeconds(5));

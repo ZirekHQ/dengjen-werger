@@ -119,8 +119,8 @@ public class BaseVoiceService {
     private Choices choices(String language, List<BaseVoice> voices) {
         List<Ranked> ranked = ranked(sounds(entries.list(language)), voices);
         Optional<String> stored = entries.baseVoice(language);
-        Optional<String> selected =
-                stored.or(() -> ranked.stream().findFirst().map(first -> first.voice().key()));
+        Optional<String> selected = stored.or(
+                () -> ranked.stream().findFirst().map(first -> first.voice().key()));
         List<Choice> listed = ranked.stream()
                 .map(r -> new Choice(r, selected.equals(Optional.of(r.voice().key()))))
                 .toList();

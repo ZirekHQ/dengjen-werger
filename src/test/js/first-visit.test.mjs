@@ -251,7 +251,8 @@ for (const [name, answer] of [
   });
 }
 
-test("names the voice just stored when the list loaded again does not have it", async () => {
+/** A page whose choice of the first voice waits for `release` while the list `again` is loaded for the language. */
+async function choiceDuringReload(again) {
   const slow = held();
   const p = await chosen({ [VOICES]: unavailable(voice("first", false)), [CHOICE]: slow.route,
     "/languages/kmr/base-voices": [200, []], "/languages/kmr/entries": [200, []] });
@@ -259,11 +260,42 @@ test("names the voice just stored when the list loaded again does not have it", 
   const pending = p.send("voice-form");
   await tick();
   await switchLanguage(p, "kmr");
-  p.routes[VOICES] = unavailable();
-  await switchLanguage(p, "zza");
-  slow.release([204, ""]);
-  await pending;
-  assert.equal(p.element("voice-none").textContent, GONE.replace("gone", "first"));
+  p.routes[VOICES] = again;
+  const switched = switchLanguage(p, "zza");
+  await tick();
+  const release = async () => {
+    slow.release([204, ""]);
+    await pending;
+  };
+  return { p, switched, release };
+}
+
+for (const [name, again] of [
+  ["", unavailable()],
+  [" and selects another", [200, [voice("second", true)]]],
+]) {
+  test(`names the voice just stored when the list loaded again does not have it${name}`, async () => {
+    const { p, switched, release } = await choiceDuringReload(again);
+    await switched;
+    await release();
+    assert.equal(p.element("voice-none").textContent, GONE.replace("gone", "first"));
+    assert.equal(p.element("voice-none").hidden, false);
+  });
+}
+
+test("does not call the voice just stored unloadable while the list still loads", async () => {
+  const list = held();
+  const { p, switched, release } = await choiceDuringReload(list.route);
+  await release();
+  assert.equal(p.element("voice-none").hidden, true);
+  p.element("spelling-sounds").value = "q";
+  await p.element("spelling-listen").listeners.click();
+  assert.match(p.status(), /^No audio: /);
+  assert.doesNotMatch(p.status(), /cannot be loaded/);
+  list.release([200, { voices: [voice("first", true)] }]);
+  await switched;
+  assert.equal(p.element("voice-none").hidden, true);
+  assert.equal(p.element("audio-note").hidden, true);
 });
 
 test("says why the voices are missing", async () => {

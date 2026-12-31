@@ -218,9 +218,10 @@ function chosen({ $, state, say, sayNotSaved, voiceChanged }, key, answer) {
     return;
   }
   state.selected = key;
-  if (answer.done) {
+  if (answer.done && state.voicesLoaded) {
     state.unavailable = isListed(state.voices, key) ? undefined : key;
     $("voice-none").textContent = noticeText(state, state.voices);
+    $("voice-none").hidden = !state.unavailable;
   }
   hideNoticeIfChosen($, state.voices, key);
   voiceChanged();
