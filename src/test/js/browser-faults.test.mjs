@@ -102,6 +102,17 @@ for (const [entry, expected, hidden] of [[S, ["a", "s", "a"], false], [A, ["a"],
   });
 }
 
+const CONSONANT_NOTES = ["table-consonants", "pick-consonants", "entry-consonant"];
+
+for (const [set, hidden] of [[["s"], true], [["a", "s"], false], [["ɐ", "s"], false]]) {
+  test(`${hidden ? "does not claim" : "says"} that a voice with ${set} plays consonants between two a`, async () => {
+    const p = await hearing(set, [S], { [NEXT_ENTRY]: [200, { id: S.id }] });
+    await p.press("entry-next");
+    await settle();
+    assert.deepEqual(CONSONANT_NOTES.map((id) => p.element(id).hidden), CONSONANT_NOTES.map(() => hidden));
+  });
+}
+
 test("says near the candidates and the Sounds table why a consonant is played between vowels", () => {
   const said = 'Consonants are played between two "a" sounds, because a consonant alone is too short to hear.';
   const sounds = PAGE_FILE.slice(PAGE_FILE.indexOf('id="sounds"'), PAGE_FILE.indexOf('id="spelling"'));

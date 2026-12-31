@@ -71,9 +71,17 @@ async function send(ctx, audio, phonemes) {
   return played && !stale();
 }
 
+const frameVowel = (soundSet, mapTo) => mapping([["a"]], soundSet, mapTo).phonemes;
+
+/** False only when the chosen voice is known to have nothing near `a`, so a consonant is played alone. */
+function framed({ state }, module) {
+  const voice = currentVoice(state);
+  return !voice || !module?.map_to || frameVowel(voice.soundSet, module.map_to).length > 0;
+}
+
 // The vowel on both sides is for the ear only, so what the voice replaces or lacks of it is not told.
 function between({ phonemes, ...told }, soundSet, mapTo) {
-  const vowel = mapping([["a"]], soundSet, mapTo).phonemes;
+  const vowel = frameVowel(soundSet, mapTo);
   return { ...told, phonemes: phonemes.length ? [...vowel, ...phonemes, ...vowel] : phonemes };
 }
 
@@ -121,6 +129,7 @@ export function createAudio(ctx) {
     speak: (words, consonant) => speak(ctx, audio, words, consonant),
     note: () => note(ctx, audio.engineDown),
     hearing: (words, module) => hearing(ctx, words, module),
+    framed: (module) => framed(ctx, module),
     silent: (module) => Boolean(whyNot(ctx, module)),
     reset: () => {
       audio.engineDown = false;

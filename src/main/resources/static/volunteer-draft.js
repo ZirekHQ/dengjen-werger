@@ -71,6 +71,9 @@ export function draw(view) {
   }
   showMessages(ctx, book);
   audio.note();
+  for (const id of ["table-consonants", "pick-consonants"]) {
+    ctx.$(id).hidden = !audio.framed(book.module);
+  }
   drawReview(view);
 }
 

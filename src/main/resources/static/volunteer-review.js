@@ -81,7 +81,7 @@ function drawEntry(view, entry) {
   title.setAttribute("dir", "auto");
   ctx.$("entry-facts").replaceChildren(...factsOf(view, shown));
   ctx.$("entry-problems").textContent = sentences(notesOf(shown, book.report));
-  ctx.$("entry-consonant").hidden = !shown.consonant;
+  ctx.$("entry-consonant").hidden = !(shown.consonant && audio.framed(book.module));
   ctx.$("entry-listen").setAttribute("aria-disabled", String(Boolean(whyMute(shown)) || audio.silent(book.module)));
   const busy = String(view.deciding.has(entry.id));
   Object.keys(VERDICTS).forEach((id) => ctx.$(id).setAttribute("aria-disabled", busy));
