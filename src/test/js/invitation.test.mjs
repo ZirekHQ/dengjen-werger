@@ -112,16 +112,25 @@ test("drops the invitation and the language when the account is deleted", async 
   assert.equal(p.storage.getItem(`werger.language.${A}`), null);
 });
 
-test("ignores an acceptance that arrives after sign-out", async () => {
-  const slow = held();
-  const p = page(routes({ [ACCEPT]: slow.route }));
-  p.context.location.search = `?invite=${TOKEN}`;
-  const running = p.run();
-  await tick();
-  p.press("sign-out");
-  slow.release([200, { language: "zza" }]);
-  await running;
-  assert.equal(p.status(), "Signed out.");
-  assert.equal(p.storage.getItem(`werger.language.${A}`), null);
-  assert.equal(p.element("voice-step").hidden, true);
-});
+for (const [how, leave] of [
+  ["a sign-out", (p) => p.press("sign-out")],
+  ["a refused sign-in", (p) => {
+    p.routes["/pronunciation-fixes"] = [401, { detail: "expired" }];
+    return p.submit();
+  }],
+]) {
+  test(`ignores an acceptance that arrives after ${how}`, async () => {
+    const slow = held();
+    const p = page(routes({ [ACCEPT]: slow.route }));
+    p.context.location.search = `?invite=${TOKEN}`;
+    const running = p.run();
+    await tick();
+    await leave(p);
+    const said = p.status();
+    slow.release([200, { language: "zza" }]);
+    await running;
+    assert.equal(p.status(), said);
+    assert.equal(p.storage.getItem(`werger.language.${A}`), null);
+    assert.equal(p.element("voice-step").hidden, true);
+  });
+}

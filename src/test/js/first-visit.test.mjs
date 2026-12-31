@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { A, DOWN, ME, NO_SENTENCES, held, load, newer, tick } from "./page.mjs";
+import { A, DOWN, ME, NO_SENTENCES, held, load, newer, page, tick } from "./page.mjs";
 
 const KEY = `werger.language.${A}`;
 const TERMS = "/volunteer/terms";
@@ -331,17 +331,47 @@ for (const [name, path, start, late] of [
   }
 }
 
-for (const [name, path] of [["terms", TERMS], ["languages", "/languages"]]) {
-  test(`ignores the ${name} that arrive after sign-out`, async () => {
-    const slow = held();
-    const p = await visit();
-    p.routes[path] = slow.route;
-    const running = p.run();
-    await tick();
-    p.press("sign-out");
-    p.store(newer());
-    slow.release(path === TERMS ? ACCEPTED : LANGUAGES);
-    await running;
-    assert.deepEqual(shown(p), []);
-  });
+/** Brings the sign-in form back without the sign-out button. */
+const refusedSignIn = (p) => {
+  p.routes["/pronunciation-fixes"] = [401, { detail: "expired" }];
+  return p.submit();
+};
+
+for (const [name, path, late] of [["terms", TERMS, ACCEPTED], ["languages", "/languages", LANGUAGES]]) {
+  for (const [how, leave] of [
+    ["a sign-out", (p) => {
+      p.press("sign-out");
+      p.store(newer());
+    }],
+    ["a refused sign-in", refusedSignIn],
+  ]) {
+    test(`ignores the ${name} that arrive after ${how}`, async () => {
+      const slow = held();
+      const p = await visit();
+      p.routes[path] = slow.route;
+      const running = p.run();
+      await tick();
+      await leave(p);
+      slow.release(late);
+      await running;
+      assert.deepEqual(shown(p), []);
+    });
+  }
 }
+
+test("says nothing about a module that fails to load after a refused sign-in", async () => {
+  let fail;
+  const edeng = () => new Promise((resolve, reject) => {
+    fail = reject;
+  });
+  const p = page({ "/me": ME, "/listening/sentences": NO_SENTENCES, [TERMS]: ACCEPTED,
+    "/languages": LANGUAGES }, undefined, { edeng });
+  const running = p.run();
+  await tick();
+  await refusedSignIn(p);
+  const said = p.status();
+  fail(new Error("download failed"));
+  await running;
+  assert.equal(p.element("module-missing").hidden, true);
+  assert.equal(p.status(), said);
+});
