@@ -1,5 +1,5 @@
 // Checks a draft pack with eDeng and says which row each problem belongs to.
-import { normal, unreadExample } from "./volunteer-text.js";
+import { LIVE, normal, unreadExample } from "./volunteer-text.js";
 
 const MAX_ROUNDS = 10;
 const OMITTED = {
@@ -161,6 +161,14 @@ function holds(pack, form) {
   }
   const quoted = (text) => JSON.stringify(text);
   return pack.includes(`match = ${quoted(normal(form.letters))}\nsounds = ${quoted(form.sounds.map(normal).join(""))}`);
+}
+
+/** Whether a form names a sound that no live sound entry, apart from the `removed` rows, gives to a pack. */
+export function lacksSounds({ sounds = [] }, entries, removed) {
+  const out = new Set(removed.map((row) => row.id));
+  const known = new Set(entries.filter((entry) => entry.kind === "sound" && LIVE.has(entry.status) && !out.has(entry.id))
+    .map((entry) => normal(entry.symbol)));
+  return !sounds.every((sound) => known.has(normal(sound)));
 }
 
 function whyOmitted(row, rows) {

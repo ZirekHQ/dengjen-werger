@@ -706,6 +706,7 @@ function ruleLine(rule) {
   const button = document.createElement("button");
   const text = ruleText(rule);
   line.textContent = `${text} `;
+  line.setAttribute("dir", "auto");
   button.type = "button";
   button.textContent = "Added by hand";
   button.setAttribute("aria-label", `Added by hand: ${text}`);

@@ -169,6 +169,13 @@ function notesRow({ ctx }, view) {
   return line;
 }
 
+// A note is in whatever language its writer chose, so it takes a direction and no language.
+function noteCell(ctx, note) {
+  const holder = cell(ctx, "td", note);
+  holder.setAttribute("dir", "auto");
+  return holder;
+}
+
 function rowsOf(table, entry) {
   const { ctx, book, audio } = table;
   const view = viewOf(entry, book, audio);
@@ -176,7 +183,7 @@ function rowsOf(table, entry) {
   const line = ctx.create("tr");
   const head = cell(ctx, "th", view.letters, book.code);
   head.setAttribute("scope", "row");
-  const like = entry.note ? cell(ctx, "td", entry.note) : cell(ctx, "td", view.example, book.code);
+  const like = entry.note ? noteCell(ctx, entry.note) : cell(ctx, "td", view.example, book.code);
   line.append(head, like, cell(ctx, "td", view.text), listenCell(table, view), statusCell(table, view));
   return view.notes.length ? [line, notesRow(table, view)] : [line];
 }

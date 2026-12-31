@@ -15,6 +15,10 @@ const ADVICE = {
   conflict: (name) => `Either someone else decided or changed ${name} first, or you confirmed it alone `
     + "and another speaker has to review it. Show the next entry.",
   "not-found": () => "It was changed or withdrawn. Show the next entry.",
+  "email-address": () => "Change the comment and try again.",
+  "invalid-review": () => "Change the comment and try again.",
+  "key-taken": () => "Ask a maintainer to sort out the two entries.",
+  "terms-missing": () => "Use Change your terms above, accept them, and try again.",
 };
 
 const CONFIRM_ADVICE = {
@@ -48,6 +52,13 @@ function fact({ ctx }, name, value, lang) {
   return [term, description];
 }
 
+// A note is in whatever language its writer chose, so it takes a direction and no language.
+function noteFact(view, note) {
+  const [term, description] = fact(view, "Note", note);
+  description.setAttribute("dir", "auto");
+  return [term, description];
+}
+
 function factsOf(view, shown) {
   const { entry, example, text } = shown;
   const code = view.book.code;
@@ -57,7 +68,7 @@ function factsOf(view, shown) {
     fact(view, sound ? "Sound" : "Sounds", sound ? entry.symbol : entry.sounds.join(" ")),
     fact(view, "Example word", example, code),
     ...(sound ? [] : [fact(view, "Reading", text)]),
-    ...(entry.note ? [fact(view, "Note", entry.note)] : []),
+    ...(entry.note ? [noteFact(view, entry.note)] : []),
   ].flat();
 }
 
@@ -128,6 +139,16 @@ export function showEntry(view, entry, from) {
   ctx.focusIfNotMoved(from, ctx.$("entry-title"));
 }
 
+// An entry that the volunteer opened from the table stays open, with any comment typed on it.
+function sayNoneWaiting(view) {
+  if (underReview(view)) {
+    view.ctx.say("No other entry is waiting for your review. The entry shown stays open.");
+    return;
+  }
+  close(view);
+  view.ctx.say("No entry is waiting for your review.");
+}
+
 async function showNext(view) {
   const { ctx, book } = view;
   const from = ctx.$("entry-next");
@@ -138,8 +159,7 @@ async function showNext(view) {
     return;
   }
   if (!answer.value) {
-    close(view);
-    ctx.say("No entry is waiting for your review.");
+    sayNoneWaiting(view);
     return;
   }
   await showListed(view, answer.value.id, from, stale);
@@ -156,7 +176,7 @@ async function showListed(view, id, from, stale) {
   }
   if (listed()) {
     showEntry(view, listed(), from);
-  } else {
+  } else if (view.book.loaded) {
     view.ctx.say("That entry has just changed. Show the next entry.");
   }
 }
@@ -165,7 +185,7 @@ function sayVerdict({ ctx }, answer, verdict, name) {
   if (answer.done) {
     ctx.say(`${DONE[verdict]}: ${name}.`);
   } else {
-    ctx.sayNotSaved(answer, ADVICE[answer.code]?.(name) ?? "Change the comment and try again.");
+    ctx.sayNotSaved(answer, ADVICE[answer.code]?.(name) ?? "");
   }
 }
 
@@ -206,12 +226,19 @@ async function settleVerdict(view, id, answer) {
     close(view);
   }
   drawReview(view);
+  if (await recheckSpeaker(view, answer) && (over || answer.unclear)) {
+    await view.reload();
+  }
+}
+
+// False when a sign-out or another language came while the speakers were read again.
+async function recheckSpeaker({ ctx, book }, answer) {
+  const signedOut = ctx.signOutCheck();
+  const code = book.code;
   if (answer.code === "not-a-speaker") {
     await ctx.refreshSpeaker();
   }
-  if (over || answer.unclear) {
-    await view.reload();
-  }
+  return !signedOut() && book.code === code;
 }
 
 function listen(view) {

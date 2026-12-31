@@ -63,7 +63,7 @@ function busyGuard($) {
 function sayNotSaved({ say, failures }, { rejected, unclear, error }, advice) {
   const unsure = "It is not clear if it was saved";
   if (rejected) {
-    say(`Not saved: ${rejected}. ${advice}`);
+    say(`Not saved: ${rejected}. ${advice}`.trim());
   } else if (unclear) {
     say(`${unsure}: ${unclear}. You can try again.`);
   } else {
@@ -173,11 +173,27 @@ async function reloadLanguages({ $, state, create, load }) {
   const answer = await load("/languages", "Languages not loaded");
   if (answer) {
     state.languages = orderedLanguages(answer.value);
-    $("language-choice").replaceChildren(...state.languages.map((language) => languageOption(create, language)));
-    $("language-choice").value = state.code ?? state.languages[0]?.code ?? "";
+    listLanguages({ $, state, create });
     offerInvite({ $, state });
   }
   return Boolean(answer);
+}
+
+// Keeps the language that the volunteer is choosing in the list.
+function listLanguages({ $, state, create }) {
+  const chosen = $("language-choice").value;
+  $("language-choice").replaceChildren(...state.languages.map((language) => languageOption(create, language)));
+  const listed = state.languages.some((language) => language.code === chosen);
+  $("language-choice").value = listed ? chosen : state.code ?? state.languages[0]?.code ?? "";
+}
+
+// A reload that follows a save must not hide what was just said.
+async function refreshSpeaker(ctx) {
+  const news = ctx.$("status").textContent;
+  const signedOut = ctx.signOutCheck();
+  if (!await reloadLanguages(ctx) && !signedOut()) {
+    sayBefore(ctx, news);
+  }
 }
 
 async function languageAdded(ctx, { code, name }) {
@@ -304,7 +320,7 @@ function contextOf(deps) {
     busy: busyGuard(deps.$),
     soundModule: soundModuleOf(deps),
     speaker: () => speaks(ctx.state),
-    refreshSpeaker: () => reloadLanguages(ctx),
+    refreshSpeaker: () => refreshSpeaker(ctx),
     load: (path, what, isStale) => load(ctx, path, what, isStale),
     sayNotSaved: (answer, advice) => sayNotSaved(ctx, answer, advice),
   };

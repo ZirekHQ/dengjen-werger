@@ -70,7 +70,23 @@ function offer(picker, module) {
   const consonant = ctx.$("sound-class").value === "CONSONANT";
   Object.assign(picker, { found: search(picker, module, voice), from: 0, consonant });
   showPage(picker);
-  ctx.say(picker.found.length ? "" : "This voice has no such sound. Type the symbol yourself.");
+  ctx.say(listed(picker.found.length));
+}
+
+// The buttons and the list stand in this order: "Pick the sound by ear", the list, "None of these".
+function listed(found) {
+  const count = Math.min(found, PAGE);
+  const sounds = count === 1 ? "1 sound" : `${count} sounds`;
+  return found
+    ? `${sounds} listed below the button "Pick the sound by ear".`
+    : "This voice has no such sound. Type the symbol yourself.";
+}
+
+function listedMore({ found, from }) {
+  const last = Math.min(from + PAGE, found.length);
+  const count = last - from;
+  const sounds = count === 1 ? "1 more sound" : `${count} more sounds`;
+  return `${sounds}, ${from + 1} to ${last} of ${found.length}, listed above the button "None of these".`;
 }
 
 function next(picker) {
@@ -80,7 +96,7 @@ function next(picker) {
   }
   picker.from += PAGE;
   showPage(picker);
-  picker.ctx.say("");
+  picker.ctx.say(listedMore(picker));
 }
 
 export function createPicker(ctx, audio, chose) {

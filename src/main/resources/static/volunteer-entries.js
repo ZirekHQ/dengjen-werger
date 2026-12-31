@@ -1,6 +1,6 @@
 // The entries of the chosen language: loading them, checking the draft pack, and drawing what came out.
 import { createAudio } from "./volunteer-audio.js";
-import { checkRows, createRenderer, readExample } from "./volunteer-check.js";
+import { checkRows, createRenderer, lacksSounds, readExample } from "./volunteer-check.js";
 import {
   KINDS, clearForm, complete, fillForm, sendForm, typedForm, unchanged, withdrawEntry,
 } from "./volunteer-forms.js";
@@ -16,11 +16,12 @@ import {
 import { NO_MODULE, recountVoices } from "./volunteer-voice.js";
 
 const emptyReport = () =>
-  ({ pack: undefined, problems: new Map(), table: [], unavailable: false, changed: new Map() });
+  ({ pack: undefined, problems: new Map(), table: [], unavailable: false, removed: [], changed: new Map() });
 const draftId = ({ kind, editing }) => editing ?? `draft-${kind}`;
 
 const freshBook = () => ({
-  code: undefined, entries: [], report: emptyReport(), module: undefined, draft: undefined, asking: undefined,
+  code: undefined, entries: [], loaded: false, report: emptyReport(), module: undefined, draft: undefined,
+  asking: undefined,
   editing: {}, saidTyped: false, offer: undefined, sounds: undefined,
   buttons: { sound: new Map(), spelling: new Map() },
   withdrawing: new Set(), announced: {}, reviewed: undefined, confirming: undefined,
@@ -170,6 +171,7 @@ function showJudged(view, { report, reading, instead }) {
   draw(view);
 }
 
+// Without the entries, a check would blame a form for sounds that the volunteer has.
 async function check(view) {
   const mine = ++view.checks;
   const signedOut = view.ctx.signOutCheck();
@@ -179,7 +181,7 @@ async function check(view) {
     return;
   }
   view.book.module = module;
-  if (module.check) {
+  if (module.check && view.book.loaded) {
     await checkPack(view, toolsOf(view, view.book.code, module, isStale), isStale);
   } else {
     draw(view);
@@ -191,18 +193,24 @@ async function checked(view, sending) {
   const signedOut = view.ctx.signOutCheck();
   const code = view.book.code;
   const module = await view.ctx.soundModule();
-  if (!module.check) {
+  if (!module.check || !view.book.loaded) {
     return {};
   }
   const tools = toolsOf(view, code, module, () => signedOut() || view.book.code !== code);
   const { report, reading } = await judge(view, sending, tools);
   const problems = complete(sending.form) ? report.problems.get(draftId(sending)) : undefined;
-  return { problems, said: reading?.said };
+  const atSounds = Boolean(problems) && lacksSounds(sending.form, view.book.entries, report.removed);
+  return { problems, said: reading?.said, atSounds };
 }
 
 async function refuse(view, kind, problems) {
+  const signedOut = view.ctx.signOutCheck();
+  const code = view.book.code;
   view.book.draft = kind;
   await check(view);
+  if (signedOut() || view.book.code !== code) {
+    return;
+  }
   // Recorded as said, so that a check still due does not replace "Not sent:" with the same problem.
   view.book.announced[kind] = shownText(view.ctx, kind);
   view.ctx.say(`Not sent: ${sentences(problems)}`);
@@ -217,19 +225,33 @@ function recountIfSoundsChanged({ ctx, book }) {
   book.sounds = sounds;
 }
 
+// The rows stay as last listed, without notes that may no longer hold.
+function unload(view) {
+  view.book.loaded = false;
+  view.book.report = emptyReport();
+  draw(view);
+}
+
 async function reload(view) {
   const { ctx, book } = view;
   const mine = ++view.loads;
   const stale = () => mine !== view.loads;
   const answer = await ctx.load(`/languages/${book.code}/entries`, "Entries not loaded", stale);
   if (answer) {
-    book.entries = answer.value;
-    recountIfSoundsChanged(view);
-    draw(view);
-    await check(view);
-    if (book.draft && !stale()) {
-      announce(view, book.draft, ctx.$("status").textContent);
-    }
+    await take(view, answer.value, stale);
+  } else if (!stale()) {
+    unload(view);
+  }
+}
+
+async function take(view, entries, stale) {
+  const { ctx, book } = view;
+  Object.assign(book, { entries, loaded: true });
+  recountIfSoundsChanged(view);
+  draw(view);
+  await check(view);
+  if (book.draft && !stale()) {
+    announce(view, book.draft, ctx.$("status").textContent);
   }
 }
 
@@ -269,14 +291,14 @@ function open(view, code) {
   return code ? reload(view) : undefined;
 }
 
-async function edited(view, kind) {
+async function edited(view, kind, lead) {
   const mine = ++view.edits;
   view.book.draft = kind;
   const signedOut = view.ctx.signOutCheck();
   await view.ctx.delay();
   if (mine === view.edits && !signedOut()) {
     await check(view);
-    announce(view, kind);
+    announce(view, kind, lead);
   }
 }
 
@@ -292,6 +314,13 @@ function announce({ ctx, book }, kind, lead = "") {
   book.announced[kind] = text;
 }
 
+function fillSaid({ ctx, book }, entry) {
+  book.offer = undefined;
+  book.saidTyped = true;
+  ctx.$("spelling-said").value = entry.exampleSaid.join(" ");
+  ctx.$("spelling-approximate").textContent = "";
+}
+
 async function change(view, entry) {
   const { ctx, book } = view;
   const kind = entry.kind;
@@ -299,9 +328,7 @@ async function change(view, entry) {
   book.draft = kind;
   fillForm(ctx.$, kind, entry);
   if (kind === "spelling") {
-    book.offer = undefined;
-    book.saidTyped = true;
-    ctx.$("spelling-said").value = entry.exampleSaid.join(" ");
+    fillSaid(view, entry);
   }
   ctx.$(`${kind}-cancel`).hidden = false;
   ctx.$(kind === "sound" ? "sound-symbol" : "spelling-letters").focus();
@@ -418,12 +445,16 @@ function wireForm(view, kind) {
 }
 
 /** Why no pack can read a word, or nothing when one can. */
-function whyNoReading({ module, report }) {
+function whyNoReading({ module, report, loaded }) {
   if (module && !module.phonemize) {
     return `No reading: ${NO_MODULE}`;
   }
-  if (report.pack) {
-    return undefined;
+  return report.pack ? undefined : whyNoPack(report, loaded);
+}
+
+function whyNoPack(report, loaded) {
+  if (!loaded) {
+    return "No reading: your entries are not loaded. Reload the page to try again.";
   }
   if (report.unavailable) {
     return "No reading: the check of your entries is not available right now. Try again later.";
@@ -524,8 +555,10 @@ function viewOf(ctx) {
   view.actions = actionsOf(view);
   view.sender = senderOf(view);
   view.picker = createPicker(ctx, view.audio, (symbol) => {
+    const chosen = `Chosen: ${symbol}.`;
     ctx.$("sound-symbol").value = symbol;
-    return edited(view, "sound");
+    ctx.say(chosen);
+    return edited(view, "sound", chosen);
   });
   return view;
 }
