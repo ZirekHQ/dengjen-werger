@@ -930,7 +930,6 @@ $("delete-yes").addEventListener("click", async () => {
   }
 });
 
-// A failed download of the module leaves the rest of the page working.
 async function loadModule() {
   const edeng = await import("./vendor/edeng_wasm.js");
   await edeng.default();

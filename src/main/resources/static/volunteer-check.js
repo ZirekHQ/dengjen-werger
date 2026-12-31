@@ -44,7 +44,7 @@ const spelled = (rows) => rows.filter(({ form }) => form.kind === "spelling");
 
 const unmarked = (char) => char.normalize("NFD").match(/^[a-z]/)?.[0] ?? char;
 
-// Close to eDeng's folding, not equal to it: lowercase, composed, and a letter that no spelling has loses its mark.
+// Close to eDeng's folding, not equal to it: lowercase, composed, and a Latin letter that no spelling has loses its mark.
 const folded = (word, alphabet) => [...[...word].map((char) => char.toLowerCase()).join("").normalize("NFC")]
   .map((char) => (alphabet.has(char) ? char : unmarked(char))).join("");
 

@@ -98,7 +98,7 @@ async function post(ctx, book, request, signedOut) {
 
 const FILL_SAID = 'fill in "How the example word sounds", because the page cannot read the example word now';
 
-// An empty reading is never sent. The focus goes to the field that the check blames.
+// An empty reading is never sent. After a refusal the focus goes to the sounds if they are at fault, else to the example.
 async function refuseUnread(ctx, book, { problems, atSounds }) {
   const blamed = atSounds ? "spelling-sounds" : "spelling-example";
   ctx.$(problems ? blamed : "spelling-said").focus();
