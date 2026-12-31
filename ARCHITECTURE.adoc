@@ -65,7 +65,8 @@ src/main/java/werger/
 │              SupabaseAuth checks sign-in tokens, SignedInUser asks SignInService for the user.
 │              PageController writes the Supabase address and publishable key into the page;
 │              SupabaseAuth sends a Content Security Policy under which the page's requests go only to
-│              this server and to the Supabase project address
+│              this server and to the Supabase project address, and which lets the page compile the
+│              server's WebAssembly module
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
 ├── PublishingWiring                 — the part of the composition root that publishes packs to eDeng
 └── WergerApplication                — Spring Boot entrypoint
@@ -370,6 +371,19 @@ because the file names none.
  forced: the role that runs the migrations owns the tables, and `DB_USER` must be that role (`werger` in Compose, assumed to be
  `postgres` on Supabase). A new table needs `ENABLE ROW LEVEL SECURITY` in its
  own migration, and an integration test names one that lacks it.
+* *The volunteer's part of the page is its own module* (#170).
+ `static/volunteer.js` and its `volunteer-*.js` files take the document, the API
+ calls and the storage as arguments from `app.js`. A first visit asks for the
+ terms, then the language, then the base voice, and each voice can be heard before
+ it is chosen. A voice the server refuses to store, because the volunteer does not
+ speak the language yet, is used for that visit only. The browser keeps the last
+ language per account. An `?invite=` token waits in browser storage through the
+ sign-in; the page accepts it afterwards, and drops it at sign-out or after a
+ definite answer. A sign-in link opened in another browser does not carry it.
+* *The page maps sounds with eDeng's released wasm module* (#170).
+ `static/vendor/` holds the release files unchanged, and `SOURCE.txt` there names
+ the release, its licence and the checksums that a test compares. The page holds
+ no text-to-phoneme rule. A failed download of the module leaves saving working.
 * *Deleting an account keeps a hash of the sign-in subject.* `DELETE /me`
  deletes the caller's own account through `AccountDeletionService`; the page
  asks for a confirmation first. A suspended person can send this request and no

@@ -96,8 +96,8 @@ redirect URLs.
 
 The server writes `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` into the page it
 serves. Every answer the application handles carries a Content Security Policy:
-the page runs only the server's own scripts and styles, and sends requests only
-to the server and to `SUPABASE_URL`.
+the page runs only the server's own scripts, styles and WebAssembly module, and
+sends requests only to the server and to `SUPABASE_URL`.
 
 ----
 ./gradlew bootRun
