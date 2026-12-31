@@ -3,8 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach } from "node:test";
 import vm from "node:vm";
+import * as volunteerModule from "../../main/resources/static/volunteer.js";
 
-const SOURCE = readFileSync(new URL("../../main/resources/static/app.js", import.meta.url), "utf8");
+// Node links volunteer.js itself; a vm context has no modules, so the import line goes and the loader is stubbed.
+const SOURCE = readFileSync(new URL("../../main/resources/static/app.js", import.meta.url), "utf8")
+  .replace(/^import \{[^}]*\} from "\.\/volunteer\.js";$/m, "")
+  .replace(/\bimport\((?=")/g, "importModule(");
 const STORE = "werger.session";
 
 export const SUPABASE = "https://s.supabase.co";
@@ -32,8 +36,19 @@ export const FIRST = suggestion("1", "av", "aw");
 
 export const HIDDEN_AT_START = [
   "sign-in", "fix", "listen", "retry", "words", "suggest", "review", "account", "delete-confirm", "who", "sign-out",
-  "hand-rules", "hand-rules-empty",
+  "hand-rules", "hand-rules-empty", "language", "sounds", "spelling", "review-entries", "language-current",
+  "module-missing", "terms-step", "terms-close", "terms-change", "language-step", "language-change",
+  "voice-step", "voice-form", "voice-none", "accent-notice",
 ];
+
+// A signed-in page asks for these; a test about the first visit replaces them.
+const FIRST_VISIT = { "/volunteer/terms": [204, ""], "/languages": [200, []] };
+
+// Stands in for eDeng's module: every sound is one the voice has.
+const fakeEdeng = {
+  default: async () => {},
+  map_to: (phonemes) => JSON.stringify({ phonemes: JSON.parse(phonemes), approximate: [] }),
+};
 
 // The page catches a failed fetch, so only a hook can fail the test that made an unstubbed request.
 const unstubbed = [];
@@ -74,6 +89,16 @@ function fakeElement(id, log, find, focus) {
       this.children.push(...added);
     },
     remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); },
+    replaceChildren(...added) {
+      this.children.length = 0;
+      this.append(...added);
+    },
+    removeAttribute(name) {
+      delete this.attributes[name];
+      delete this[name];
+    },
+    pause() { this.paused = true; },
+    load() {},
     focus() { focus.last = this; },
     contains(node) { return node === this || this.children.some((child) => child.contains(node)); },
     closest: () => find(`${id}-parent`),
@@ -155,32 +180,46 @@ function routeFor(routes, url) {
 const fakeFetch = (routes, calls, context) => async (url, init) => {
   calls.push([url, init]);
   let result = routeFor(routes, url);
-  if (typeof result === "function") result = await result();
+  if (typeof result === "function") result = await result(init);
   if (result === "offline") throw pageTypeError(context, "fetch failed");
   return reply(context, ...result);
 };
 
-const pageGlobals = (element, create, routes, storage, errors, focus) => ({
+// Keeps the feature's instance, so that a test can ask it what a later slice would.
+const recording = (made) => ({
+  ...volunteerModule,
+  createVolunteer: (deps) => {
+    made.volunteer = volunteerModule.createVolunteer(deps);
+    return made.volunteer;
+  },
+});
+
+const pageLocation = () => ({ hash: "", search: "", pathname: "/", origin: "http://x" });
+
+const pageUrl = (revoked) => ({ createObjectURL: () => "blob:x", revokeObjectURL: (url) => revoked.push(url) });
+
+const pageGlobals = ({ element, create, routes, storage, errors, focus, addresses, revoked, edeng, made }) => ({
+  ...recording(made),
+  importModule: async (path) => edeng(path),
   console: { error: (error) => errors.push(error) },
   document: fakeDocument(element, routes, create, focus),
   localStorage: storage,
-  location: { hash: "", pathname: "/", origin: "http://x" },
-  history: { replaceState() {} },
+  location: pageLocation(),
+  history: { replaceState: (state, title, address) => addresses.push(address) },
   URLSearchParams,
-  URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} },
+  URL: pageUrl(revoked),
 });
 
-function browser(routes, stored) {
-  const log = [];
-  const errors = [];
-  const calls = [];
-  const focus = {};
+function browser(given, stored, { edeng = () => fakeEdeng }) {
+  const routes = { ...FIRST_VISIT, ...given };
+  const [log, errors, calls, addresses, revoked, focus, made] = [[], [], [], [], [], {}, {}];
   const element = fakeElements(log, focus);
   const create = (tag) => fakeElement(tag, log, element, focus);
   const storage = fakeStorage(stored);
-  const context = vm.createContext(pageGlobals(element, create, routes, storage, errors, focus));
+  const parts = { element, create, routes, storage, errors, focus, addresses, revoked, edeng, made };
+  const context = vm.createContext(pageGlobals(parts));
   context.fetch = fakeFetch(routes, calls, context);
-  return { routes, log, errors, calls, element, storage, context, focused: () => focus.last };
+  return { routes, log, errors, calls, element, storage, context, addresses, revoked, made, focused: () => focus.last };
 }
 
 const savedSession = (storage) => ({
@@ -199,6 +238,11 @@ const controls = (element) => ({
   press: (id) => element(id).listeners.click(),
   submit: () => submitSuggestion(element("suggest-form")),
   wasReset: () => element("suggest-form").wasReset ?? false,
+  send: (form) => element(form).listeners.submit({ preventDefault() {} }),
+  change: (id, value) => {
+    element(id).value = value;
+    return element(id).listeners.change?.();
+  },
 });
 
 const requests = (calls) => ({
@@ -210,9 +254,10 @@ const requests = (calls) => ({
  * A route is "offline", a function returning a route, or [status, body]. A string body is parsed as JSON by the page,
  * and the body "cut" breaks off while the page reads it.
  */
-export function page(routes, stored = session()) {
-  const { storage, ...parts } = browser(routes, stored);
+export function page(routes, stored = session(), options = {}) {
+  const { storage, ...parts } = browser(routes, stored, options);
   return {
+    storage,
     ...parts,
     run: () => vm.runInContext(`(async () => {${SOURCE}\n})()`, parts.context),
     ...savedSession(storage),
@@ -221,8 +266,8 @@ export function page(routes, stored = session()) {
   };
 }
 
-export async function load(routes, stored, hash) {
-  const p = page(routes, stored);
+export async function load(routes, stored, hash, options) {
+  const p = page(routes, stored, options);
   if (hash) p.context.location.hash = hash;
   await p.run();
   return p;

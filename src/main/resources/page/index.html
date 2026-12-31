@@ -12,7 +12,7 @@
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header>
-    <h1>Help the Kurmanji voice say words right</h1>
+    <h1>Help voices say words right in your language</h1>
     <p id="who" hidden></p>
     <button type="button" id="sign-out" hidden>Sign out</button>
   </header>
@@ -29,6 +29,79 @@
         <button type="submit">Email me a sign-in link</button>
       </form>
       <p><button type="button" id="google">Sign in with Google</button></p>
+    </section>
+
+    <section id="language" aria-labelledby="language-heading" hidden>
+      <h2 id="language-heading">Your language</h2>
+      <p id="language-current" hidden></p>
+      <p id="module-missing" hidden>Checks and audio are not available: the sound module did not load. Your entries
+        can still be saved. Reload the page to try again.</p>
+      <p>
+        <button type="button" id="terms-change" hidden>Change your terms</button>
+        <button type="button" id="language-change" hidden>Change language</button>
+      </p>
+
+      <fieldset id="terms-step" aria-describedby="terms-cc0" hidden>
+        <legend id="terms-legend">Your terms</legend>
+        <p id="terms-cc0">CC0-1.0 puts your sounds, spellings and examples in the public domain. Anyone may use them
+          for any purpose, without asking you and without naming you, and you cannot take this back.</p>
+        <form id="terms-form">
+          <label for="sources">Your sources: where your sounds and spellings come from</label>
+          <textarea id="sources" rows="3" required></textarea>
+          <label for="credit">Credit</label>
+          <select id="credit">
+            <option value="named">My name</option>
+            <option value="alias">An alias</option>
+            <option value="none">No credit</option>
+          </select>
+          <div id="credit-name">
+            <label for="credit-text">Name or alias to show</label>
+            <input id="credit-text" autocomplete="name">
+          </div>
+          <button type="submit" id="terms-save">Accept CC0-1.0 and save</button>
+          <button type="button" id="terms-close" hidden>Close without saving</button>
+        </form>
+      </fieldset>
+
+      <fieldset id="language-step" hidden>
+        <legend id="language-legend">Choose a language</legend>
+        <form id="language-form">
+          <label for="language-choice">Language</label>
+          <select id="language-choice"></select>
+          <button type="submit">Use this language</button>
+        </form>
+        <form id="add-language-form">
+          <p>Not in the list? Add your language.</p>
+          <label for="new-code">Three-letter ISO 639-3 code</label>
+          <input id="new-code" required pattern="[a-z]{3}" maxlength="3" autocomplete="off">
+          <label for="new-name">Name of the language</label>
+          <input id="new-name" required autocomplete="off">
+          <button type="submit" id="language-add">Add language</button>
+        </form>
+      </fieldset>
+
+      <fieldset id="voice-step" hidden>
+        <legend id="voice-legend">Choose a base voice</legend>
+        <p id="voice-none" hidden></p>
+        <form id="voice-form" hidden>
+          <ul id="voice-list"></ul>
+          <button type="submit" id="voice-use">Use this voice</button>
+        </form>
+      </fieldset>
+      <p id="accent-notice" hidden>The voice you borrow was made for another language, so it speaks yours with a
+        foreign accent.</p>
+    </section>
+
+    <section id="sounds" aria-labelledby="sounds-heading" hidden>
+      <h2 id="sounds-heading">Sounds of your language</h2>
+    </section>
+
+    <section id="spelling" aria-labelledby="spelling-heading" hidden>
+      <h2 id="spelling-heading">How sounds are written</h2>
+    </section>
+
+    <section id="review-entries" aria-labelledby="review-entries-heading" hidden>
+      <h2 id="review-entries-heading">Review other speakers' entries</h2>
     </section>
 
     <section id="listen" aria-labelledby="listen-heading" hidden>

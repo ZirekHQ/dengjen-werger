@@ -38,6 +38,9 @@ public class SupabaseAuth {
         "/index.html",
         "/app.js",
         "/app.css",
+        "/volunteer.js",
+        "/volunteer-invite.js",
+        "/volunteer-voice.js",
         "/vendor/edeng_wasm.js",
         "/vendor/edeng_wasm_bg.wasm",
         "/vendor/SOURCE.txt"

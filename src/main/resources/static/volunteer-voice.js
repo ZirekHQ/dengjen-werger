@@ -1,0 +1,160 @@
+// The base voice: the list, the choice, and listening to a voice before choosing it.
+const LIVE = new Set(["pending_review", "approved", "one_speaker", "landed"]);
+const PREVIEW_SOUNDS = 5;
+const FALLBACK_SOUNDS = ["a", "m", "i"];
+const NO_VOICE = "No voice is installed, so there is no audio. You can still enter and save your sounds and spellings.";
+const NOT_CHOSEN = "No voice is chosen for this language yet. Choose one below.";
+export const NO_MODULE = "the sound module did not load. Reload the page to try again.";
+
+/** The first few sounds of the entries, without stress marks, or three common ones. */
+export function previewSounds(entries) {
+  const typed = entries
+    .filter((entry) => LIVE.has(entry.status))
+    .flatMap((entry) => (entry.kind === "sound" ? [entry.symbol] : entry.sounds));
+  const sounds = typed.map((sound) => sound.replace(/[ˈˌ]/g, "").trim()).filter((sound) => sound && sound !== "|");
+  const first = [...new Set(sounds)].slice(0, PREVIEW_SOUNDS);
+  return first.length ? first : FALLBACK_SOUNDS;
+}
+
+/** Maps each sound to the voice on its own, so that one unknown sound does not silence the others. */
+export function playable(sounds, soundSet, mapTo) {
+  const set = JSON.stringify(soundSet);
+  const phonemes = [];
+  const missing = [];
+  for (const sound of sounds) {
+    try {
+      phonemes.push(...JSON.parse(mapTo(JSON.stringify([sound]), set)).phonemes);
+    } catch (error) {
+      missing.push(String(error));
+    }
+  }
+  return { phonemes, missing };
+}
+
+const spaced = (phonemes) => phonemes.flatMap((phoneme, at) => (at ? [" ", phoneme] : [phoneme]));
+
+async function speak({ state, load, play, say }, voice, { map_to }, stale) {
+  const entries = await load(`/languages/${state.code}/entries`, "No audio", stale);
+  if (!entries) {
+    return;
+  }
+  const { phonemes, missing } = playable(previewSounds(entries.value), voice.soundSet, map_to);
+  if (!phonemes.length) {
+    say(`No audio: ${missing.join("; ")}. Try another voice.`);
+    return;
+  }
+  const body = JSON.stringify({ phonemes: spaced(phonemes), voice: voice.key });
+  if (await play(`/languages/${state.code}/speech`, { method: "POST", body }, stale) && missing.length) {
+    say(`Not played: ${missing.join("; ")}.`);
+  }
+}
+
+/** Plays a few of the language's sounds in a voice, and stores nothing. */
+async function listen(ctx, voice) {
+  const code = ctx.state.code;
+  const mine = ++ctx.counts.listens;
+  const signedOut = ctx.signOutCheck();
+  const stale = () => signedOut() || mine !== ctx.counts.listens || ctx.state.code !== code;
+  ctx.say("");
+  const module = await ctx.soundModule();
+  if (stale()) {
+    return;
+  }
+  if (!module.map_to) {
+    ctx.say(`No audio: ${NO_MODULE}`);
+    return;
+  }
+  await speak(ctx, voice, module, stale);
+}
+
+function listenButton(ctx, voice) {
+  const button = ctx.create("button");
+  Object.assign(button, { type: "button", textContent: "Listen" });
+  button.setAttribute("aria-label", `Listen to ${voice.key}`);
+  button.addEventListener("click", () => listen(ctx, voice));
+  return button;
+}
+
+function voiceItem(ctx, voice, at, checked) {
+  const line = ctx.create("li");
+  const label = ctx.create("label");
+  const radio = ctx.create("input");
+  const text = ctx.create("span");
+  Object.assign(radio, { type: "radio", name: "voice", id: `voice-${at}`, value: voice.key, checked });
+  text.textContent = `${voice.key}: ${voice.language} voice, shares ${voice.shared} of ${voice.total} sounds`;
+  label.append(radio, text);
+  line.append(label, listenButton(ctx, voice));
+  return { line, radio };
+}
+
+function showVoices(ctx, voices, chosen) {
+  const { $, state } = ctx;
+  const items = voices.map((voice, at) => voiceItem(ctx, voice, at, voice.key === chosen));
+  state.radios = items.map(({ radio }) => radio);
+  $("voice-list").replaceChildren(...items.map(({ line }) => line));
+  $("voice-none").textContent = voices.length ? NOT_CHOSEN : NO_VOICE;
+  $("voice-none").hidden = voices.some((voice) => voice.key === chosen);
+  $("voice-form").hidden = $("accent-notice").hidden = !voices.length;
+}
+
+export function clearVoices(ctx) {
+  showVoices(ctx, []);
+  ctx.$("voice-none").hidden = true;
+}
+
+// A choice the server did not store holds for this visit.
+const chosenKey = (state) => state.visit.get(state.code) ?? state.selected;
+
+export const currentVoice = (state) => state.voices.find((voice) => voice.key === chosenKey(state));
+
+export async function reloadVoices(ctx) {
+  const { state, counts, load } = ctx;
+  const mine = ++counts.voiceLoads;
+  state.voices = [];
+  state.selected = undefined;
+  clearVoices(ctx);
+  const stale = () => mine !== counts.voiceLoads;
+  const answer = await load(`/languages/${state.code}/base-voices`, "Voices not loaded", stale);
+  if (answer) {
+    state.voices = answer.value;
+    state.selected = answer.value.find((voice) => voice.selected)?.key;
+    showVoices(ctx, state.voices, chosenKey(state));
+  }
+}
+
+function chosen({ state, say, sayNotSaved }, key, answer) {
+  if (answer.done) {
+    state.visit.delete(state.code);
+    say(`Voice ${key} chosen.`);
+  } else if (answer.code === "not-a-speaker") {
+    state.visit.set(state.code, key);
+    say(`Voice ${key} is used for this visit only: ${answer.rejected}. `
+      + "To store it, ask a speaker of this language for an invitation link.");
+  } else {
+    sayNotSaved(answer, "Choose a voice and try again.");
+    return;
+  }
+  state.selected = key;
+}
+
+async function saveVoice(ctx) {
+  const { state, send, say, signOutCheck, failures } = ctx;
+  const code = state.code;
+  const key = state.radios.find((radio) => radio.checked)?.value;
+  if (!key) {
+    say("Choose a voice first.");
+    return;
+  }
+  const signedOut = signOutCheck();
+  const answer = await send(`/languages/${code}/base-voice`, { key }, 204, "PUT").catch(failures.unanswered);
+  if (!signedOut() && state.code === code) {
+    chosen(ctx, key, answer);
+  }
+}
+
+export function wireVoice(ctx) {
+  ctx.$("voice-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    return ctx.busy("voice-use", () => saveVoice(ctx));
+  });
+}

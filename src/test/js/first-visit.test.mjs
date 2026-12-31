@@ -1,0 +1,347 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { A, DOWN, ME, NO_SENTENCES, held, load, newer, tick } from "./page.mjs";
+
+const KEY = `werger.language.${A}`;
+const TERMS = "/volunteer/terms";
+const VOICES = "/languages/zza/base-voices";
+const CHOICE = "/languages/zza/base-voice";
+const SPEECH = "/languages/zza/speech";
+const ENTRIES = "/languages/zza/entries";
+const ACCEPTED = [200, { sources: "my family", credit: "none", creditText: null }];
+const LANGUAGES = [200, [
+  { code: "kmr", name: "Kurmanji", speaker: false },
+  { code: "zza", name: "Zazaki", speaker: true },
+]];
+const voice = (key, selected, soundSet = ["a", "m", "i"]) =>
+  ({ key, language: "tr", soundSet, shared: 2, total: 3, selected });
+const VOICE_LIST = [200, [voice("first", true), voice("second", false)]];
+
+const visit = (changes, options) =>
+  load({ "/me": ME, "/listening/sentences": NO_SENTENCES, [TERMS]: ACCEPTED, "/languages": LANGUAGES,
+    [VOICES]: VOICE_LIST, ...changes }, undefined, undefined, options);
+
+/** A page where the volunteer chose Zazaki. */
+async function chosen(changes, options) {
+  const p = await visit(changes, options);
+  p.element("language-choice").value = "zza";
+  await p.send("language-form");
+  return p;
+}
+
+const shown = (p) => ["terms-step", "language-step", "voice-step"].filter((id) => !p.element(id).hidden);
+const rows = (p) => p.element("voice-list").children;
+const radio = (p, at) => rows(p)[at].children[0].children[0];
+const rowText = (p, at) => rows(p)[at].children[0].children[1].textContent;
+const listen = (p, at) => rows(p)[at].children[1];
+const sentBody = (p, path, method) =>
+  JSON.parse(p.calls.filter(([url, init]) => url === path && init.method === method).at(-1)[1].body);
+const count = (p, path, method) => p.calls.filter(([url, init]) => url === path && init.method === method).length;
+
+test("asks a new volunteer for the terms first", async () => {
+  const p = await visit({ [TERMS]: [204, ""] });
+  assert.deepEqual(shown(p), ["terms-step"]);
+  assert.equal(p.element("language").hidden, false);
+  assert.deepEqual(p.log, []);
+});
+
+test("saves the terms and goes on to the language", async () => {
+  const p = await visit({ [TERMS]: (init) => (init.method === "PUT" ? [204, ""] : [204, ""]) });
+  p.element("sources").value = "  my family ";
+  p.element("credit").value = "alias";
+  p.element("credit-text").value = "Zîn";
+  await p.send("terms-form");
+  assert.deepEqual(sentBody(p, TERMS, "PUT"), { sources: "  my family ", credit: "alias", creditText: "Zîn" });
+  assert.deepEqual(shown(p), ["language-step"]);
+  assert.equal(p.status(), "Terms saved.");
+});
+
+test("asks for a name only when the credit uses one", async () => {
+  const p = await visit({ [TERMS]: [204, ""] });
+  for (const [credit, hidden] of [["named", false], ["none", true], ["alias", false]]) {
+    p.change("credit", credit);
+    assert.equal(p.element("credit-name").hidden, hidden, credit);
+    assert.equal(p.element("credit-text").required, !hidden, credit);
+  }
+});
+
+test("sends no name when the volunteer wants no credit", async () => {
+  const p = await visit({ [TERMS]: [204, ""] });
+  p.element("sources").value = "x";
+  p.element("credit").value = "none";
+  p.element("credit-text").value = "left over";
+  await p.send("terms-form");
+  assert.equal(sentBody(p, TERMS, "PUT").creditText, null);
+});
+
+for (const [name, answer, message] of [
+  ["refuses them", [422, { detail: "name your sources" }],
+    "Not saved: name your sources. Change the terms and save them again."],
+  ["answers 500", [500, { detail: "database is down" }],
+    "It is not clear if it was saved: database is down. You can try again."],
+  ["cannot be reached", "offline", `It is not clear if it was saved: ${DOWN}. You can try again.`],
+]) {
+  test(`stays on the terms when the server ${name}`, async () => {
+    const p = await visit({ [TERMS]: [204, ""] });
+    p.routes[TERMS] = answer;
+    await p.send("terms-form");
+    assert.equal(p.status(), message);
+    assert.deepEqual(shown(p), ["terms-step"]);
+  });
+}
+
+test("shows the accepted terms again on request", async () => {
+  const p = await visit({ [TERMS]: [200, { sources: "my family", credit: "named", creditText: "Zîn" }] });
+  assert.deepEqual(shown(p), ["language-step"]);
+  p.press("terms-change");
+  assert.deepEqual(shown(p), ["terms-step"]);
+  assert.equal(p.element("sources").value, "my family");
+  assert.equal(p.element("credit").value, "named");
+  assert.equal(p.element("credit-text").value, "Zîn");
+  assert.equal(p.element("credit-name").hidden, false);
+  p.press("terms-close");
+  assert.deepEqual(shown(p), ["language-step"]);
+});
+
+test("lists the languages the volunteer speaks first", async () => {
+  const p = await visit();
+  const options = p.element("language-choice").children;
+  assert.deepEqual(options.map((option) => option.value), ["zza", "kmr"]);
+  assert.equal(options[0].textContent, "Zazaki (zza), you speak it");
+  assert.equal(options[1].textContent, "Kurmanji (kmr)");
+});
+
+test("remembers the chosen language for this account", async () => {
+  const p = await chosen();
+  assert.equal(p.storage.getItem(KEY), "zza");
+  assert.deepEqual(shown(p), ["voice-step"]);
+  assert.equal(p.element("language-current").textContent, "Your language: Zazaki (zza)");
+  p.press("language-change");
+  assert.deepEqual(shown(p), ["language-step"]);
+});
+
+test("goes to the remembered language without asking", async () => {
+  const p = await visit({}, {});
+  p.storage.setItem(KEY, "zza");
+  await p.run();
+  assert.deepEqual(shown(p), ["voice-step"]);
+});
+
+test("ignores a remembered language that the list lacks", async () => {
+  const p = await visit();
+  p.storage.setItem(KEY, "xxx");
+  await p.run();
+  assert.deepEqual(shown(p), ["language-step"]);
+});
+
+test("adds a language and chooses it", async () => {
+  const p = await visit({ "/languages": (init) => (init.method === "POST" ? [201, {}] : LANGUAGES) });
+  p.element("new-code").value = "zza";
+  p.element("new-name").value = "Zazaki";
+  await p.send("add-language-form");
+  assert.deepEqual(sentBody(p, "/languages", "POST"), { code: "zza", name: "Zazaki" });
+  assert.equal(p.storage.getItem(KEY), "zza");
+  assert.deepEqual(shown(p), ["voice-step"]);
+  assert.equal(p.status(), "Added Zazaki.");
+});
+
+test("names what to do when the code is already in use", async () => {
+  const p = await visit({ "/languages": (init) => (init.method === "POST"
+    ? [409, { error: "language-exists", detail: "this code is already in use" }] : LANGUAGES) });
+  await p.send("add-language-form");
+  assert.equal(p.status(), "Not saved: this code is already in use. Choose it in the list, or use another code.");
+});
+
+test("lists each voice with its language and shared sounds and marks the selected one", async () => {
+  const p = await chosen();
+  assert.equal(rowText(p, 0), "first: tr voice, shares 2 of 3 sounds");
+  assert.equal(radio(p, 0).checked, true);
+  assert.equal(radio(p, 1).checked, false);
+  assert.equal(listen(p, 1).attributes["aria-label"], "Listen to second");
+  assert.equal(p.element("accent-notice").hidden, false);
+  assert.equal(p.element("voice-form").hidden, false);
+});
+
+test("says what an empty voice list means", async () => {
+  const p = await chosen({ [VOICES]: [200, []] });
+  assert.equal(p.element("voice-none").textContent,
+    "No voice is installed, so there is no audio. You can still enter and save your sounds and spellings.");
+  assert.equal(p.element("voice-none").hidden, false);
+  assert.equal(p.element("voice-form").hidden, true);
+  assert.equal(p.element("accent-notice").hidden, true);
+});
+
+test("says what a list without a selected voice means", async () => {
+  const p = await chosen({ [VOICES]: [200, [voice("first", false)]] });
+  assert.equal(p.element("voice-none").textContent, "No voice is chosen for this language yet. Choose one below.");
+});
+
+test("says why the voices are missing", async () => {
+  const p = await chosen({ [VOICES]: [503, { detail: "the engine is off" }] });
+  assert.equal(p.status(), "Voices not loaded: the engine is off. Reload the page to try again.");
+});
+
+test("stores the voice the volunteer picks", async () => {
+  const p = await chosen({ [CHOICE]: [204, ""] });
+  radio(p, 0).checked = false;
+  radio(p, 1).checked = true;
+  await p.send("voice-form");
+  assert.deepEqual(sentBody(p, CHOICE, "PUT"), { key: "second" });
+  assert.equal(p.status(), "Voice second chosen.");
+  assert.equal(p.made.volunteer.voice().key, "second");
+});
+
+test("uses the choice for this visit when the volunteer is no speaker yet", async () => {
+  const p = await chosen({ [CHOICE]: [403, { error: "not-a-speaker", detail: "only a speaker may do this" }] });
+  radio(p, 0).checked = false;
+  radio(p, 1).checked = true;
+  await p.send("voice-form");
+  assert.equal(p.status(), "Voice second is used for this visit only: only a speaker may do this. "
+    + "To store it, ask a speaker of this language for an invitation link.");
+  assert.equal(p.made.volunteer.voice().key, "second");
+  p.press("language-change");
+  await p.send("language-form");
+  assert.equal(radio(p, 1).checked, true);
+});
+
+const TWO_SOUNDS = [200, [
+  { kind: "sound", status: "approved", symbol: "x" },
+  { kind: "spelling", status: "pending_review", sounds: ["ˈy", "x"] },
+  { kind: "sound", status: "rejected", symbol: "z" },
+]];
+
+test("plays the language's own sounds in the listened voice and stores nothing", async () => {
+  const p = await chosen({ [ENTRIES]: TWO_SOUNDS, [SPEECH]: [200, ""] });
+  await listen(p, 1).listeners.click();
+  assert.deepEqual(sentBody(p, SPEECH, "POST"), { phonemes: ["x", " ", "y"], voice: "second" });
+  assert.equal(count(p, CHOICE, "PUT"), 0);
+  assert.equal(p.element("player").src, "blob:x");
+});
+
+test("plays a, m and i when the language has no sounds", async () => {
+  const p = await chosen({ [ENTRIES]: [200, []], [SPEECH]: [200, ""] });
+  await listen(p, 0).listeners.click();
+  assert.deepEqual(sentBody(p, SPEECH, "POST").phonemes, ["a", " ", "m", " ", "i"]);
+});
+
+test("names a sound that has no nearest sound", async () => {
+  const edeng = () => ({
+    default: async () => {},
+    map_to: (phonemes) => {
+      if (phonemes === '["x"]') throw "no features for x";
+      return JSON.stringify({ phonemes: JSON.parse(phonemes), approximate: [] });
+    },
+  });
+  const p = await chosen({ [ENTRIES]: TWO_SOUNDS, [SPEECH]: [200, ""] }, { edeng });
+  await listen(p, 0).listeners.click();
+  assert.deepEqual(sentBody(p, SPEECH, "POST").phonemes, ["y"]);
+  assert.equal(p.status(), "Not played: no features for x.");
+});
+
+test("says so when the sound module does not load, and still saves", async () => {
+  const edeng = () => { throw new Error("download failed"); };
+  const p = await chosen({ [CHOICE]: [204, ""], [ENTRIES]: [200, []] }, { edeng });
+  assert.equal(p.element("module-missing").hidden, false);
+  await listen(p, 0).listeners.click();
+  assert.equal(p.status(), "No audio: the sound module did not load. Reload the page to try again.");
+  await p.send("voice-form");
+  assert.equal(p.status(), "Voice first chosen.");
+});
+
+test("loads eDeng's module from the vendor folder", async () => {
+  const paths = [];
+  const edeng = (path) => {
+    paths.push(path);
+    return { default: async () => {} };
+  };
+  await visit({}, { edeng });
+  assert.deepEqual(paths, ["./vendor/edeng_wasm.js"]);
+});
+
+test("tells a later slice the language, and that it is gone at sign-out", async () => {
+  const p = await visit();
+  const seen = [];
+  p.made.volunteer.onLanguageChange((code) => seen.push(code));
+  await p.send("language-form");
+  assert.equal(p.made.volunteer.language(), "zza");
+  p.press("sign-out");
+  assert.deepEqual(seen, ["zza", undefined]);
+  assert.equal(p.made.volunteer.language(), undefined);
+  assert.equal(p.made.volunteer.voice(), undefined);
+});
+
+test("leaves nothing of the volunteer on the page after sign-out", async () => {
+  const p = await chosen({ [TERMS]: [200, { sources: "my family", credit: "named", creditText: "Zîn" }] });
+  p.press("sign-out");
+  assert.deepEqual(shown(p), []);
+  assert.equal(p.element("sources").value, "");
+  assert.equal(p.element("credit-text").value, "");
+  assert.equal(p.element("voice-list").children.length, 0);
+  assert.equal(p.element("language-choice").children.length, 0);
+  for (const id of ["language", "sounds", "spelling", "review-entries", "language-current", "accent-notice"]) {
+    assert.equal(p.element(id).hidden, true, id);
+  }
+});
+
+test("drops voices that arrive for a language the volunteer left", async () => {
+  const slow = held();
+  const p = await visit({ [VOICES]: slow.route, "/languages/kmr/base-voices": [200, []] });
+  const first = p.send("language-form");
+  await tick();
+  p.element("language-choice").value = "kmr";
+  await p.send("language-form");
+  slow.release(VOICE_LIST);
+  await first;
+  assert.equal(p.element("voice-list").children.length, 0);
+});
+
+// Each request of the first visit, started and left unanswered until the sign-in form is back.
+for (const [name, path, start, late] of [
+  ["the terms", TERMS, (p) => p.send("terms-form"), [204, ""]],
+  ["an added language", "/languages", (p) => p.send("add-language-form"), [201, {}]],
+  ["the voices", VOICES, (p) => p.send("language-form"), VOICE_LIST],
+  ["a voice choice", CHOICE, (p) => p.send("voice-form"), [204, ""]],
+  ["the sounds to play", ENTRIES, (p) => listen(p, 0).listeners.click(), [200, []]],
+  ["the speech", SPEECH, (p) => listen(p, 0).listeners.click(), [200, ""]],
+]) {
+  for (const [how, leave] of [
+    ["a sign-out", (p) => p.press("sign-out")],
+    ["a refused sign-in", (p) => {
+      p.routes["/pronunciation-fixes"] = [401, { detail: "expired" }];
+      return p.submit();
+    }],
+  ]) {
+    test(`ignores a late answer for ${name} after ${how}`, async () => {
+      const p = await visit({ [ENTRIES]: [200, []] });
+      if (!["the voices", "the terms", "an added language"].includes(name)) await p.send("language-form");
+      const slow = held();
+      p.routes[path] = slow.route;
+      const pending = start(p);
+      await tick();
+      await leave(p);
+      const said = p.status();
+      slow.release(late);
+      await pending;
+      await tick();
+      assert.equal(p.status(), said);
+      assert.deepEqual(shown(p), []);
+      assert.equal(p.element("voice-list").children.length, 0);
+      assert.equal(p.element("player").src, undefined);
+    });
+  }
+}
+
+for (const [name, path] of [["terms", TERMS], ["languages", "/languages"]]) {
+  test(`ignores the ${name} that arrive after sign-out`, async () => {
+    const slow = held();
+    const p = await visit();
+    p.routes[path] = slow.route;
+    const running = p.run();
+    await tick();
+    p.press("sign-out");
+    p.store(newer());
+    slow.release(path === TERMS ? ACCEPTED : LANGUAGES);
+    await running;
+    assert.deepEqual(shown(p), []);
+  });
+}

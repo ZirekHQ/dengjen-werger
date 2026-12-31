@@ -1,0 +1,319 @@
+// The volunteer's page. It reads no browser global: app.js passes in everything it touches.
+import { acceptInvite, forgetInvite } from "./volunteer-invite.js";
+import { NO_MODULE, clearVoices, currentVoice, reloadVoices, wireVoice } from "./volunteer-voice.js";
+
+export { hasInvite, takeInvite } from "./volunteer-invite.js";
+
+const languageKey = (account) => `werger.language.${account}`;
+const STEPS = ["terms", "language", "voice"];
+const RELOAD = " Reload the page to try again.";
+
+export const orderedLanguages = (languages) =>
+  [...languages].sort((a, b) => Number(b.speaker) - Number(a.speaker) || a.name.localeCompare(b.name));
+
+async function fetchJson({ api, failures }, path, what) {
+  const response = await api(path);
+  if (response.status === 204) {
+    return { value: null };
+  }
+  if (!response.ok) {
+    return { message: `${what}: ${await failures.problem(response)}.${RELOAD}` };
+  }
+  return { value: await response.json() };
+}
+
+/** One GET whose late, failed or stale answer gives nothing. */
+async function load(ctx, path, what, isStale = () => false) {
+  const signedOut = ctx.signOutCheck();
+  const answer = await fetchJson(ctx, path, what).catch(ctx.failures.unanswered);
+  if (signedOut() || isStale()) {
+    return undefined;
+  }
+  if ("value" in answer) {
+    return answer;
+  }
+  ctx.failures.sayProblem(what, answer, RELOAD);
+  return undefined;
+}
+
+// aria-disabled rather than disabled, which would drop the focus.
+function busyGuard($) {
+  const busy = new Set();
+  return async (id, work) => {
+    if (busy.has(id)) {
+      return;
+    }
+    busy.add(id);
+    $(id).setAttribute("aria-disabled", "true");
+    try {
+      await work();
+    } finally {
+      busy.delete(id);
+      $(id).setAttribute("aria-disabled", "false");
+    }
+  };
+}
+
+function sayNotSaved({ say, failures }, { rejected, unclear, error }, advice) {
+  const unsure = "It is not clear if it was saved";
+  if (rejected) {
+    say(`Not saved: ${rejected}. ${advice}`);
+  } else if (unclear) {
+    say(`${unsure}: ${unclear}. You can try again.`);
+  } else {
+    failures.sayUnsaved(error, "Not saved", unsure, " You can try again.");
+  }
+}
+
+/** Shows one step of the first visit at a time, and the buttons that lead back to the others. */
+function showStep({ $, state }, step) {
+  for (const name of STEPS) {
+    $(`${name}-step`).hidden = name !== step;
+  }
+  $("terms-change").hidden = !state.accepted || step === "terms";
+  $("language-change").hidden = !state.accepted || step === "language";
+  $("terms-close").hidden = !state.accepted;
+  $("language-current").hidden = !state.code;
+}
+
+// For a step the volunteer asked for; a step shown on load takes no focus.
+function goTo(ctx, step, from) {
+  showStep(ctx, step);
+  ctx.focusIfNotMoved(from, ctx.$(`${step}-legend`));
+}
+
+const stepAfterTerms = (state) => (state.code ? "voice" : "language");
+
+function askCreditName($) {
+  const wanted = $("credit").value !== "none";
+  $("credit-name").hidden = !wanted;
+  $("credit-text").required = wanted;
+}
+
+function fillTerms($, { sources, credit, creditText }) {
+  $("sources").value = sources;
+  $("credit").value = credit;
+  $("credit-text").value = creditText ?? "";
+  askCreditName($);
+}
+
+function typedTerms($) {
+  const credit = $("credit").value;
+  return { sources: $("sources").value, credit, creditText: credit === "none" ? null : $("credit-text").value };
+}
+
+async function saveTerms(ctx) {
+  const signedOut = ctx.signOutCheck();
+  const answer = await ctx.send("/volunteer/terms", typedTerms(ctx.$), 204, "PUT").catch(ctx.failures.unanswered);
+  if (signedOut()) {
+    return;
+  }
+  if (!answer.done) {
+    ctx.sayNotSaved(answer, "Change the terms and save them again.");
+    return;
+  }
+  ctx.state.accepted = true;
+  ctx.say("Terms saved.");
+  goTo(ctx, stepAfterTerms(ctx.state), ctx.$("terms-step"));
+}
+
+function wireTerms(ctx) {
+  const { $, state } = ctx;
+  $("credit").addEventListener("change", () => askCreditName($));
+  $("terms-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    return ctx.busy("terms-save", () => saveTerms(ctx));
+  });
+  $("terms-change").addEventListener("click", () => goTo(ctx, "terms", $("terms-change")));
+  $("terms-close").addEventListener("click", () => goTo(ctx, stepAfterTerms(state), $("terms-step")));
+}
+
+const nameOf = (state, code) => state.languages.find((language) => language.code === code)?.name ?? code;
+
+const tellListeners = ({ listeners, state }) => listeners.forEach((listener) => listener(state.code));
+
+function rememberLanguage(ctx, code) {
+  const { $, state, storage, account } = ctx;
+  state.code = code;
+  $("language-current").textContent = `Your language: ${nameOf(state, code)} (${code})`;
+  $("language-choice").value = code;
+  storage.setItem(languageKey(account()), code);
+  tellListeners(ctx);
+}
+
+// `from` is the control the volunteer used, which the next step hides; a restored language has none.
+async function chooseLanguage(ctx, code, from) {
+  rememberLanguage(ctx, code);
+  if (from) {
+    goTo(ctx, "voice", from);
+  }
+  await reloadVoices(ctx);
+}
+
+function languageOption(create, { code, name, speaker }) {
+  const option = create("option");
+  option.value = code;
+  option.textContent = `${name} (${code})${speaker ? ", you speak it" : ""}`;
+  return option;
+}
+
+async function reloadLanguages({ $, state, create, load }) {
+  const answer = await load("/languages", "Languages not loaded");
+  if (answer) {
+    state.languages = orderedLanguages(answer.value);
+    $("language-choice").replaceChildren(...state.languages.map((language) => languageOption(create, language)));
+    $("language-choice").value = state.code ?? state.languages[0]?.code ?? "";
+  }
+  return Boolean(answer);
+}
+
+async function languageAdded(ctx, { code, name }) {
+  if (await reloadLanguages(ctx)) {
+    ctx.say(`Added ${name}.`);
+    ctx.$("new-code").value = ctx.$("new-name").value = "";
+    await chooseLanguage(ctx, code, ctx.$("add-language-form"));
+  }
+}
+
+async function addLanguage(ctx) {
+  const language = { code: ctx.$("new-code").value.trim(), name: ctx.$("new-name").value.trim() };
+  const signedOut = ctx.signOutCheck();
+  const answer = await ctx.send("/languages", language, 201).catch(ctx.failures.unanswered);
+  if (signedOut()) {
+    return;
+  }
+  if (answer.done) {
+    await languageAdded(ctx, language);
+    return;
+  }
+  const taken = answer.code === "language-exists";
+  ctx.sayNotSaved(answer, taken ? "Choose it in the list, or use another code." : "Change the fields and try again.");
+}
+
+function useLanguage(ctx) {
+  const code = ctx.$("language-choice").value || ctx.state.languages[0]?.code;
+  return code ? chooseLanguage(ctx, code, ctx.$("language-step")) : ctx.say("Add a language first.");
+}
+
+function wireLanguage(ctx) {
+  const { $ } = ctx;
+  $("language-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    return useLanguage(ctx);
+  });
+  $("add-language-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    return ctx.busy("language-add", () => addLanguage(ctx));
+  });
+  $("language-change").addEventListener("click", () => goTo(ctx, "language", $("language-change")));
+}
+
+async function restore(ctx, invited) {
+  const { state, storage, account, say } = ctx;
+  const code = invited ?? storage.getItem(languageKey(account()));
+  const listed = state.languages.some((language) => language.code === code);
+  const voices = listed ? chooseLanguage(ctx, code) : undefined;
+  if (invited) {
+    say(`Invitation accepted: you are now a speaker of ${nameOf(state, invited)}.`);
+  }
+  showStep(ctx, state.accepted ? stepAfterTerms(state) : "terms");
+  await voices;
+}
+
+async function firstVisit(ctx) {
+  const invited = await acceptInvite(ctx);
+  if (invited) {
+    ctx.storage.setItem(languageKey(ctx.account()), invited);
+  }
+  const terms = await ctx.load("/volunteer/terms", "Terms not loaded");
+  if (!terms || !await reloadLanguages(ctx)) {
+    return;
+  }
+  ctx.state.accepted = terms.value !== null;
+  if (ctx.state.accepted) {
+    fillTerms(ctx.$, terms.value);
+  }
+  await restore(ctx, invited);
+}
+
+/** Loads eDeng's module once; a failed download leaves the rest of the page working. */
+function soundModuleOf({ loadModule, failures }) {
+  let loading;
+  return () => {
+    loading ??= loadModule().catch((error) => {
+      failures.unanswered(error);
+      return {};
+    });
+    return loading;
+  };
+}
+
+async function checkModule(ctx) {
+  const signedOut = ctx.signOutCheck();
+  const module = await ctx.soundModule();
+  if (!module.map_to && !signedOut()) {
+    ctx.$("module-missing").hidden = false;
+    ctx.say(`Checks and audio are not available: ${NO_MODULE}`);
+  }
+}
+
+const freshState = () => ({
+  accepted: false, languages: [], voices: [], radios: [], visit: new Map(), code: undefined, selected: undefined,
+});
+
+function contextOf(deps) {
+  const ctx = {
+    ...deps,
+    state: freshState(),
+    counts: { listens: 0, voiceLoads: 0 },
+    listeners: [],
+    busy: busyGuard(deps.$),
+    soundModule: soundModuleOf(deps),
+    load: (path, what, isStale) => load(ctx, path, what, isStale),
+    sayNotSaved: (answer, advice) => sayNotSaved(ctx, answer, advice),
+  };
+  return ctx;
+}
+
+// Empties everything the signed-out volunteer typed or was shown.
+function reset(ctx) {
+  const { $ } = ctx;
+  Object.assign(ctx.state, freshState());
+  showStep(ctx, undefined);
+  clearVoices(ctx);
+  fillTerms($, { sources: "", credit: "named" });
+  $("language-choice").replaceChildren();
+  $("new-code").value = $("new-name").value = "";
+  $("module-missing").hidden = true;
+  tellListeners(ctx);
+}
+
+function forgetAccount({ storage, account }) {
+  forgetInvite(storage);
+  storage.removeItem(languageKey(account()));
+}
+
+/**
+ * The volunteer's part of the signed-in page.
+ *
+ * `deps`: `$`, `create`, `api`, `send`, `say`, `play`, `signOutCheck`, `focusIfNotMoved`, `storage`, `account`,
+ * `loadModule` and `failures` (`unanswered`, `problem`, `problemBody`, `explain`, `reason`, `sayProblem`,
+ * `sayUnsaved`).
+ */
+export function createVolunteer(deps) {
+  const ctx = contextOf(deps);
+  wireTerms(ctx);
+  wireLanguage(ctx);
+  wireVoice(ctx);
+  askCreditName(ctx.$);
+  return {
+    open: () => Promise.all([checkModule(ctx), firstVisit(ctx)]),
+    reset: () => reset(ctx),
+    forgetInvite: () => forgetInvite(ctx.storage),
+    forgetAccount: () => forgetAccount(ctx),
+    language: () => ctx.state.code,
+    voice: () => currentVoice(ctx.state),
+    soundModule: ctx.soundModule,
+    onLanguageChange: (listener) => ctx.listeners.push(listener),
+  };
+}

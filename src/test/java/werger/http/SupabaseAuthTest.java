@@ -84,7 +84,14 @@ class SupabaseAuthTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/vendor/edeng_wasm.js", "/vendor/SOURCE.txt"})
+    @ValueSource(
+            strings = {
+                "/volunteer.js",
+                "/volunteer-invite.js",
+                "/volunteer-voice.js",
+                "/vendor/edeng_wasm.js",
+                "/vendor/SOURCE.txt"
+            })
     void theVolunteerPagesFilesNeedNoToken(String path) throws Exception {
         mvc.perform(get(path)).andExpect(status().isOk());
     }

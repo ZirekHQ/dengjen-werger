@@ -1,4 +1,6 @@
 // Signs in through Supabase Auth's REST endpoints directly, so the page loads no third-party script.
+import { createVolunteer, hasInvite, takeInvite } from "./volunteer.js";
+
 const STORE = "werger.session";
 const $ = (id) => document.getElementById(id);
 // The server writes both into the page. Its Content Security Policy allows requests to this server and to the
@@ -8,7 +10,9 @@ const config = { supabaseUrl: setting("supabase-url"), publishableKey: setting("
 let fix;
 let sentences = [];
 let current = 0;
-const SIGNED_IN = ["listen", "suggest", "review", "account", "who", "sign-out"];
+const SIGNED_IN = [
+  "language", "sounds", "spelling", "review-entries", "listen", "suggest", "review", "account", "who", "sign-out",
+];
 
 function say(message) {
   $("status").textContent = message;
@@ -287,6 +291,7 @@ function showSignIn() {
   }
   $("sign-in").hidden = false;
   askToDelete(false);
+  volunteer.reset();
   if (losesFocus) {
     $("email").focus();
   }
@@ -358,7 +363,7 @@ async function showAccount(me) {
     $(id).hidden = false;
   }
   $("sign-in").hidden = true;
-  const loads = [loadSentences()];
+  const loads = [volunteer.open(), loadSentences()];
   if (me.role === "maintainer") {
     $("hand-rules").hidden = false;
     loads.push(loadHandRules());
@@ -451,7 +456,7 @@ $("retry").addEventListener("click", async () => {
 // A browser gives the focus to body when the focused control is hidden.
 function focusIfNotMoved(from, to) {
   const focused = document.activeElement;
-  if (!focused || focused === document.body || focused === from) {
+  if (!focused || focused === document.body || from.contains(focused)) {
     to.setAttribute("tabindex", "-1");
     to.focus();
   }
@@ -551,14 +556,15 @@ $("sign-out").addEventListener("click", () => {
     return;
   }
   localStorage.removeItem(STORE);
+  volunteer.forgetInvite();
   showSignIn();
   say("Signed out.");
   $("email").focus();
 });
 
 // A 4xx answer is a definite rejection. After a server error the change may or may not be saved.
-async function post(path, body, accepted) {
-  const response = await api(path, { method: "POST", body: JSON.stringify(body) });
+async function send(path, body, accepted, method = "POST") {
+  const response = await api(path, { method, body: JSON.stringify(body) });
   if (response.status === accepted) {
     return { done: true };
   }
@@ -567,7 +573,7 @@ async function post(path, body, accepted) {
     return { decided: true };
   }
   const why = explain(refusal, response.status);
-  return response.status < 500 ? { rejected: why, status: response.status } : { unclear: why };
+  return response.status < 500 ? { rejected: why, status: response.status, code: refusal.error } : { unclear: why };
 }
 
 const typedSuggestion = () => ({
@@ -580,7 +586,7 @@ const typedSuggestion = () => ({
 async function sendSuggestion(form) {
   const suggestion = typedSuggestion();
   const signedOut = signOutCheck();
-  const answer = await post("/pronunciation-fixes", suggestion, 201).catch(unanswered);
+  const answer = await send("/pronunciation-fixes", suggestion, 201).catch(unanswered);
   if (signedOut()) {
     return;
   }
@@ -645,7 +651,7 @@ function dropRule(item, button) {
 }
 
 async function confirmRule(id, text, item, button) {
-  const answer = await post(`/hand-rules/${id}/confirm`, undefined, 204).catch(unanswered);
+  const answer = await send(`/hand-rules/${id}/confirm`, undefined, 204).catch(unanswered);
   // Signing out hides the section, and a late answer must not change the page.
   if ($("hand-rules").hidden) {
     return;
@@ -798,7 +804,7 @@ async function decide(verdict) {
   const asked = fix;
   const review = { verdict, comment: $("comment").value || null };
   const signedOut = signOutCheck();
-  const answer = await post(`/pronunciation-fixes/${asked.id}/review`, review, 204).catch(unanswered);
+  const answer = await send(`/pronunciation-fixes/${asked.id}/review`, review, 204).catch(unanswered);
   if (signedOut()) {
     return;
   }
@@ -869,6 +875,7 @@ async function deleteAccount() {
     if (saved()?.account === account) {
       localStorage.removeItem(STORE);
     }
+    volunteer.forgetAccount();
     showSignIn();
     say(answer.waiting
       ? "Your account is deleted. Your sign-in record is not removed yet. Werger keeps trying."
@@ -899,7 +906,30 @@ $("delete-yes").addEventListener("click", async () => {
   }
 });
 
+// A failed download of the module leaves the rest of the page working.
+async function loadModule() {
+  const edeng = await import("./vendor/edeng_wasm.js");
+  await edeng.default();
+  return edeng;
+}
+
+const volunteer = createVolunteer({
+  $,
+  create: (tag) => document.createElement(tag),
+  api,
+  send,
+  say,
+  play,
+  signOutCheck,
+  focusIfNotMoved,
+  loadModule,
+  storage: localStorage,
+  account: () => account,
+  failures: { unanswered, problem, problemBody, explain, reason, sayProblem, sayUnsaved },
+});
+
 async function openSession() {
+  takeInvite({ location, history, storage: localStorage, say });
   await takeSessionFromUrl();
   const session = saved();
   if (session) {
@@ -907,6 +937,9 @@ async function openSession() {
     await showSignedIn();
   } else {
     showSignIn();
+    if (hasInvite(localStorage) && !$("status").textContent) {
+      say("Sign in to accept your invitation.");
+    }
   }
 }
 
