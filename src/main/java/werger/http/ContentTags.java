@@ -13,7 +13,7 @@ import org.springframework.core.io.Resource;
 final class ContentTags {
     private final Map<String, String> tags = new ConcurrentHashMap<>();
 
-    /** The tag of the content of {@code resource}, which is read once. */
+    /** The tag of the content of {@code resource}; the content is read once per description. */
     String of(Resource resource) {
         return tags.computeIfAbsent(resource.getDescription(), described -> weakDigest(resource));
     }

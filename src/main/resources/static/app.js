@@ -106,6 +106,7 @@ async function auth(path, body) {
 class NotSent extends Error {}
 class NotRenewed extends NotSent {}
 class AccountChanged extends NotSent {}
+const unsent = (error) => error instanceof NotSent;
 
 // All tabs share one saved session, so a sign-in in another tab can replace the account this tab shows.
 let account;
@@ -955,7 +956,7 @@ const volunteer = createVolunteer({
   storage: localStorage,
   account: () => account,
   clipboard: navigator.clipboard,
-  failures: {unanswered, problem, problemBody, explain, reason, sayProblem, sayUnsaved },
+  failures: {unanswered, problem, problemBody, explain, reason, sayProblem, sayUnsaved, unsent },
 });
 
 async function openSession() {

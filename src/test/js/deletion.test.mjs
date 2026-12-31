@@ -11,7 +11,7 @@ const NOT_SENT = "This request to delete your account was not sent, because you 
   + "Sign in again to delete the account. "
   + "If Werger then refuses the sign-in because the account is deleted, an earlier request deleted it.";
 
-const deletions =(p) => p.calls.filter(([url, init]) => url === "/me" && init?.method === "DELETE").length;
+const deletions = (p) => p.calls.filter(([url, init]) => url === "/me" && init?.method === "DELETE").length;
 
 /** Presses "delete-yes"; another tab saves the given session while the request is out. */
 async function deleteAccount(answer, savedMeanwhile) {

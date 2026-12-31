@@ -452,7 +452,7 @@ const choose = (p, at) => [0, 1, 2].forEach((each) => {
 const checked = (p) => rows(p).map((row, at) => radio(p, at).checked);
 
 /** Saves the second voice, goes to Kurmanji and back, and only then lets the save end. */
-async function savedAfterReturn(meanwhile = () => {}) {
+async function savedAfterReturn(meanwhile = () => {}, answer = [204, ""]) {
   const slow = held();
   const p = await chosen({ [CHOICE]: slow.route, [VOICES]: THREE, ...OTHERS });
   choose(p, 1);
@@ -461,10 +461,65 @@ async function savedAfterReturn(meanwhile = () => {}) {
   await switchLanguage(p, "kmr");
   await switchLanguage(p, "zza");
   meanwhile(p);
-  slow.release([204, ""]);
+  slow.release(answer);
   await pending;
   return p;
 }
+
+test("moves the radio to a voice that is refused for this visit after the volunteer came back", async () => {
+  const p = await savedAfterReturn(undefined, [403, { error: "not-a-speaker", detail: "no" }]);
+  assert.deepEqual(checked(p), [false, true, false]);
+  assert.match(p.status(), /^Voice second is used for this visit only: no\./);
+});
+
+test("keeps the saved voice checked when the list asked for before the save arrives after it", async () => {
+  const [save, list] = [held(), held()];
+  const p = await chosen({ [CHOICE]: save.route, [VOICES]: THREE, ...OTHERS });
+  choose(p, 1);
+  const pending = p.send("voice-form");
+  await tick();
+  await switchLanguage(p, "kmr");
+  p.routes[VOICES] = list.route;
+  const back = switchLanguage(p, "zza");
+  await tick();
+  save.release([204, ""]);
+  await pending;
+  list.release(THREE);
+  await back;
+  await tick();
+  assert.deepEqual(checked(p), [false, true, false]);
+});
+
+/** Clicks the two Listen buttons in the given order while the module loads, then lets it load. */
+async function listenedWhileLoading(order) {
+  const slow = slowModule();
+  const p = page({ "/me": ME, "/listening/sentences": NO_SENTENCES, [TERMS]: ACCEPTED, "/languages": LANGUAGES,
+    [VOICES]: VOICE_LIST, [ENTRIES]: [200, []], [SPEECH]: [200, ""] }, undefined, { edeng: slow.edeng });
+  const running = p.run();
+  await tick();
+  p.element("language-choice").value = "zza";
+  await p.send("language-form");
+  p.element("spelling-sounds").value = "q";
+  const clicks = {
+    form: () => p.element("spelling-listen").listeners.click(),
+    voice: () => listen(p, 1).listeners.click(),
+  };
+  const pending = order.map((name) => clicks[name]());
+  await tick();
+  slow.resolve({ default: async () => {},
+    map_to: (sounds) => JSON.stringify({ phonemes: JSON.parse(sounds).flat(), approximate: [] }) });
+  await Promise.all([...pending, running]);
+  await tick();
+  return p.calls.filter(([url]) => url === SPEECH).map(([, init]) => JSON.parse(init.body).voice);
+}
+
+test("plays a voice preview that is clicked after a form's Listen while the module loads", async () => {
+  assert.deepEqual(await listenedWhileLoading(["form", "voice"]), ["first", "second"]);
+});
+
+test("plays only the form's Listen when it is clicked after a voice preview while the module loads", async () => {
+  assert.deepEqual(await listenedWhileLoading(["voice", "form"]), ["first"]);
+});
 
 test("checks the voice that was saved while the volunteer left the language and came back", async () => {
   const p = await savedAfterReturn();

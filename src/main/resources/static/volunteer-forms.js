@@ -143,9 +143,31 @@ export async function sendForm(ctx, book, kind) {
 
 const nameOf = ({ state }, code) => state.languages.find((language) => language.code === code)?.name ?? code;
 
+const UNSURE_SAVED = "It is not clear if it was saved";
+
+// A conflict's advice speaks of entries loaded again, and those shown now are another language's.
+function nextAway({ failures }, { rejected, unclear, error, code }, language) {
+  if (unclear || (error && !failures.unsent(error))) {
+    return `Choose ${language}, check the table, then try again.`;
+  }
+  const own = rejected && code !== "conflict" ? ADVICE[code] : undefined;
+  return own ? `Choose ${language}. ${own}` : `Choose ${language} to try again.`;
+}
+
 // Names what was sent and its language, because another language is shown by now.
-function sayAway(ctx, what, language, next) {
-  ctx.say(`${what} for ${language}: ${ctx.$("status").textContent} Choose ${language}${next}.`);
+function sayAway(ctx, what, answer, language) {
+  ctx.say(`${what} for ${language}: ${ctx.$("status").textContent} ${nextAway(ctx, answer, language)}`);
+}
+
+// What to do next depends on the language, so only what happened is said here.
+function sayFailedSave({ say, failures }, { rejected, unclear, error }) {
+  if (rejected) {
+    say(`Not saved: ${rejected}.`);
+  } else if (unclear) {
+    say(`${UNSURE_SAVED}: ${unclear}.`);
+  } else {
+    failures.sayUnsaved(error, "Not saved", UNSURE_SAVED, "");
+  }
 }
 
 function saySavedAway(ctx, { code, kind, form }, answer) {
@@ -154,8 +176,8 @@ function saySavedAway(ctx, { code, kind, form }, answer) {
   if (answer.done) {
     ctx.say(`Saved for ${language}: your ${entry} now waits for a second speaker. Choose ${language} to see it.`);
   } else {
-    ctx.sayNotSaved(answer, "");
-    sayAway(ctx, `Your ${entry}`, language, " to try again");
+    sayFailedSave(ctx, answer);
+    sayAway(ctx, `Your ${entry}`, answer, language);
   }
 }
 
@@ -203,7 +225,7 @@ function sayWithdrawnAway(ctx, code, answer, name) {
     return;
   }
   sayWithdrawal(ctx, answer, name, { advised: "", check: "" });
-  sayAway(ctx, name, language, answer.unclear ? ", check the table, then try again" : " to try again");
+  sayAway(ctx, name, answer, language);
 }
 
 export async function withdrawEntry(ctx, book, entry, name) {

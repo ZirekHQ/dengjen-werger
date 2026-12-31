@@ -37,6 +37,11 @@ export function playable(sounds, soundSet, mapTo) {
 
 const spaced = (phonemes) => phonemes.flatMap((phoneme, at) => (at ? [" ", phoneme] : [phoneme]));
 
+function sayNoSound(say, missing) {
+  const why = `No audio: ${missing.join("; ")}`;
+  say(`${sentence(why)} Try another voice.`);
+}
+
 // `overtaken` also counts later plays, so it must not reach `play`, which counts its own.
 async function speak({ state, load, play, say }, voice, { map_to }, { stale, overtaken }) {
   const entries = await load(`/languages/${state.code}/entries`, "No audio", overtaken);
@@ -45,8 +50,7 @@ async function speak({ state, load, play, say }, voice, { map_to }, { stale, ove
   }
   const { phonemes, missing } = playable(previewSounds(entries.value), voice.soundSet, map_to);
   if (!phonemes.length) {
-    const why = `No audio: ${missing.join("; ")}`;
-    say(`${sentence(why)} Try another voice.`);
+    sayNoSound(say, missing);
     return;
   }
   const body = JSON.stringify({ phonemes: spaced(phonemes), voice: voice.key });
@@ -60,25 +64,29 @@ function previewChecks(ctx) {
   const code = ctx.state.code;
   const mine = ++ctx.counts.listens;
   const signedOut = ctx.signOutCheck();
-  const played = ctx.plays();
   const stale = () => signedOut() || mine !== ctx.counts.listens || ctx.state.code !== code;
-  const overtaken = () => stale() || ctx.plays() !== played;
-  return { stale, overtaken };
+  const watchPlays = () => {
+    const played = ctx.plays();
+    return () => stale() || ctx.plays() !== played;
+  };
+  return { stale, watchPlays };
 }
 
 /** Plays a few of the language's sounds in a voice, and stores nothing. */
 async function listen(ctx, voice) {
-  const checks = previewChecks(ctx);
+  const { stale, watchPlays } = previewChecks(ctx);
   ctx.say("");
   const module = await ctx.soundModule();
-  if (checks.overtaken()) {
+  if (stale()) {
     return;
   }
+  // Counted after the load: a form's Listen that waited for it was clicked earlier and must not win.
+  const overtaken = watchPlays();
   if (!module.map_to) {
     ctx.say(`No audio: ${NO_MODULE}`);
     return;
   }
-  await speak(ctx, voice, module, checks);
+  await speak(ctx, voice, module, { stale, overtaken });
 }
 
 function listenButton(ctx, voice) {
@@ -206,17 +214,24 @@ export function choiceSince(counts) {
   return () => counts.voiceLoads !== at;
 }
 
-// The list was loaded again meanwhile: a radio that the volunteer has since checked stays checked.
-function storedMeanwhile({ state, say, $, voiceChanged }, key) {
+// A radio that the volunteer has checked since the list was loaded stays checked.
+function moveCheck(state, key) {
   const shown = chosenKey(state);
-  state.visit.set(state.code, key);
-  state.selected = key;
   if (state.radios.find((radio) => radio.checked)?.value === shown) {
     state.radios.forEach((radio) => { radio.checked = radio.value === key; });
   }
-  say(`Voice ${key} chosen.`);
-  hideNoticeIfChosen($, state.voices, key);
-  voiceChanged();
+}
+
+// The list was loaded again while the choice was on its way.
+function answeredAfterReload(ctx, key, answer) {
+  if (answer.done || answer.code === "not-a-speaker") {
+    moveCheck(ctx.state, key);
+  }
+  chosen(ctx, key, answer);
+  // A list asked for before the save may still arrive and name the old voice.
+  if (answer.done) {
+    ctx.state.visit.set(ctx.state.code, key);
+  }
 }
 
 // The volunteer moved on to another language: only a choice that may be lost still needs saying.
@@ -249,8 +264,8 @@ async function saveVoice(ctx) {
 function voiceAnswered(ctx, choice, answer, reloaded) {
   if (ctx.state.code !== choice.code) {
     lostChoice(ctx, choice, answer);
-  } else if (reloaded && answer.done) {
-    storedMeanwhile(ctx, choice.key);
+  } else if (reloaded) {
+    answeredAfterReload(ctx, choice.key, answer);
   } else {
     chosen(ctx, choice.key, answer);
   }

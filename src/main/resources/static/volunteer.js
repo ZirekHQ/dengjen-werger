@@ -196,7 +196,7 @@ async function refreshSpeaker(ctx) {
   }
 }
 
-// What the volunteer typed since the add started is the next language.
+// A field is cleared only while it still holds the added value: the volunteer may already type the next language.
 function clearAdded($, { code, name }) {
   for (const [id, added] of [["new-code", code], ["new-name", name]]) {
     if ($(id).value.trim() === added) {

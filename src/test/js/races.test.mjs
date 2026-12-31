@@ -231,7 +231,16 @@ for (const [name, act, answer, message] of [
     "Your sound “z” for Zazaki: Not saved: taken. Choose Zazaki to try again."],
   ["a withdrawal", withdraw, [204, ""], "Withdrawn from Zazaki: s. Choose Zazaki to see its entries."],
   ["a refused withdrawal", withdraw, [403, { error: "not-yours", detail: "not yours" }],
-    "s for Zazaki: Not withdrawn: not yours. Choose Zazaki to try again."],
+    "s for Zazaki: Not withdrawn: not yours. Choose Zazaki. Ask its author or a maintainer."],
+  ["a save refused with its own advice", saveSound, [409, { error: "key-taken", detail: "taken" }],
+    "Your sound “z” for Zazaki: Not saved: taken. Choose Zazaki. "
+      + "Change or withdraw the entry that holds it first, or ask a maintainer."],
+  ["an unclear save", saveSound, [500, { detail: "down" }],
+    "Your sound “z” for Zazaki: It is not clear if it was saved: down. Choose Zazaki, check the table, then try again."],
+  ["a save lost on the network", saveSound, "offline", "Your sound “z” for Zazaki: It is not clear if it was saved: "
+    + "the server could not be reached. Choose Zazaki, check the table, then try again."],
+  ["a withdrawal lost on the network", withdraw, "offline", "s for Zazaki: It is not clear if it was withdrawn: "
+    + "the server could not be reached. Choose Zazaki, check the table, then try again."],
   ["an unclear withdrawal", withdraw, [500, { detail: "down" }],
     "s for Zazaki: It is not clear if it was withdrawn: down. Choose Zazaki, check the table, then try again."],
 ]) {
