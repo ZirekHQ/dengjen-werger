@@ -121,6 +121,19 @@ test("does not tell a volunteer to add a spelling when the entries could not be 
 
 const STILL_LOADING = "No reading: your entries are still loading. Try again in a moment.";
 
+test("still asks to wait when an older load of the entries answers during a newer one", async () => {
+  const loads = [];
+  const p = await zazaki({ [ENTRIES]: () => new Promise((answer) => { loads.push(answer); }) });
+  await p.send("language-form");
+  await settle();
+  assert.equal(loads.length, 2);
+  loads[0]([200, []]);
+  await settle();
+  fill(p, { "try-word": "sa" });
+  await p.send("try-form");
+  assert.equal(p.status(), STILL_LOADING);
+});
+
 for (const [what, path] of [["list", ENTRIES], ["first check", RENDER]]) {
   test(`asks to wait, not to reload, while the ${what} of the entries is on its way`, async () => {
     const slow = held();

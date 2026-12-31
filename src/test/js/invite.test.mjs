@@ -111,6 +111,16 @@ test("leaves the focus where the volunteer moved it while the speakers were read
   assert.equal(p.focused(), p.element("sign-out"));
 });
 
+test("leaves the focus on the body when the button did not have it at the refusal", async () => {
+  const p = await noSpeakerAnyMore();
+  const body = {};
+  p.context.document.body = body;
+  p.context.document.activeElement = body;
+  await invite(p);
+  assert.equal(p.element("invite").hidden, true);
+  assert.equal(p.focused(), body);
+});
+
 test("keeps the next step on show when the speakers cannot be read again", async () => {
   const p = await noSpeakerAnyMore((speaks) =>
     (speaks ? [200, [{ code: "zza", name: "Zazaki", speaker: true }]] : [500, { detail: "broken" }]));
