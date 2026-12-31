@@ -87,6 +87,14 @@ class SupabaseAuthTest {
         mvc.perform(get("/app.css")).andExpect(status().isOk());
     }
 
+    @Test
+    void thePagesIconIsNamedByThePageAndNeedsNoToken() throws Exception {
+        mvc.perform(get("/")).andExpect(content().string(containsString("<link rel=\"icon\" href=\"icon.svg\"")));
+        mvc.perform(get("/icon.svg"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("image/svg+xml"));
+    }
+
     // Listed from the directory, so that a new script or style sheet cannot be left out of the public paths.
     @ParameterizedTest
     @MethodSource("pageFiles")

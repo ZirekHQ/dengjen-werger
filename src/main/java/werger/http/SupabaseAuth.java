@@ -38,6 +38,7 @@ public class SupabaseAuth {
         "/index.html",
         "/app.js",
         "/app.css",
+        "/icon.svg",
         "/volunteer.js",
         "/volunteer-invite.js",
         "/volunteer-voice.js",
