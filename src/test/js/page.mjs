@@ -40,7 +40,7 @@ export const HIDDEN_AT_START = [
   "module-missing", "terms-step", "terms-close", "terms-change", "language-step", "language-change",
   "voice-step", "voice-form", "voice-none", "accent-notice",
   "sound-content", "spelling-content", "audio-note", "check-note", "table-problem", "sound-none", "sound-cancel",
-  "sound-problem", "spelling-cancel", "spelling-problem", "sound-changes", "spelling-changes",
+  "sound-problem", "spelling-cancel", "spelling-problem", "sound-changes", "spelling-changes", "said-filled",
 ];
 
 // A signed-in page asks for these; a test about the first visit or the entries replaces them.

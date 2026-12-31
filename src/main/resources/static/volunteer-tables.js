@@ -1,37 +1,41 @@
 // The Sounds and Spelling tables.
-import { LIVE, approximateWords, lettersFor, spokenWords, statusWords, unstressed } from "./volunteer-text.js";
+import {
+  LIVE, approximateWords, lettersFor, spokenWords, statusWords, unreadExample, unstressed,
+} from "./volunteer-text.js";
 
 const HEADINGS = { sound: "sounds-heading", spelling: "spelling-heading" };
 const BODIES = { sound: "sound-rows", spelling: "spelling-rows" };
 const NO_READING = "no reading";
 const COLUMNS = 5;
 
-/** The phoneme text of an entry: eDeng's reading of its example word in the checked pack, else as stored. */
-function reading(entry, { report, module }, failed) {
+/**
+ * The phoneme text of an entry: eDeng's reading of its example word in the checked pack, else as stored. Answers
+ * `unread` with the reason when eDeng cannot read that word.
+ */
+function reading(entry, { report, module }) {
   if (entry.kind === "sound") {
-    return entry.symbol;
+    return { text: entry.symbol };
   }
   // A row that only the draft changes keeps its stored reading.
   if (report.pack && module?.phonemize && LIVE.has(entry.status) && !report.changed.has(entry.id)) {
     try {
-      return module.phonemize(report.pack, entry.exampleWritten);
+      return { text: module.phonemize(report.pack, entry.exampleWritten) };
     } catch (error) {
-      failed(error);
-      return NO_READING;
+      return { text: NO_READING, unread: unreadExample(error) };
     }
   }
-  return entry.exampleSaid.join(" ");
+  return { text: entry.exampleSaid.join(" ") };
 }
 
 /** What one row says, apart from its buttons. */
-function viewOf(entry, book, { audio, failures }) {
+export function viewOf(entry, book, audio) {
   const bad = book.report.problems.has(entry.id);
-  const text = bad ? NO_READING : reading(entry, book, failures.unanswered);
+  const { text, unread } = bad ? { text: NO_READING } : reading(entry, book);
   const sound = entry.kind === "sound";
-  const words = bad || text === NO_READING ? [] : sound ? [[unstressed(text)]] : spokenWords(text);
+  const words = text === NO_READING ? [] : sound ? [[unstressed(text)]] : spokenWords(text);
   const heard = words.length ? audio.hearing(words, book.module) : undefined;
   return {
-    entry, text, words, bad,
+    entry, text, words, bad: bad || Boolean(unread), unread,
     missing: heard?.missing ?? [],
     approximate: approximateWords(heard?.approximate ?? []),
     letters: sound ? lettersFor(entry.symbol, book.entries) : entry.letters,
@@ -62,12 +66,23 @@ function button({ ctx, book }, view, action, { text, label, press }) {
   return element;
 }
 
-function whyMute({ bad, missing, letters }) {
+export function whyMute({ bad, words, missing, letters }) {
   if (bad) {
     return `No audio for ${letters}: fix the problem under this row first.`;
   }
+  if (!words.length) {
+    return `No audio for ${letters}: this entry has no reading.`;
+  }
   return missing.length ? `No audio for ${letters}: ${missing.join("; ")}.` : undefined;
 }
+
+/** The problems of a row and what its audio replaces or lacks. */
+export const notesOf = (view, report) => [
+  ...(report.problems.get(view.entry.id) ?? []),
+  ...(view.unread ? [view.unread] : []),
+  ...view.missing.map((why) => `No audio: ${why}`),
+  ...(view.approximate ? [view.approximate] : []),
+];
 
 function listenCell(table, view) {
   const { ctx, book, audio } = table;
@@ -127,12 +142,8 @@ function notesRow({ ctx }, view) {
 
 function rowsOf(table, entry) {
   const { ctx, book, audio } = table;
-  const view = viewOf(entry, book, { audio, failures: ctx.failures });
-  view.notes = [
-    ...(book.report.problems.get(entry.id) ?? []),
-    ...view.missing.map((why) => `No audio: ${why}`),
-    ...(view.approximate ? [view.approximate] : []),
-  ];
+  const view = viewOf(entry, book, audio);
+  view.notes = notesOf(view, book.report);
   const line = ctx.create("tr");
   const head = cell(ctx, "th", view.letters, book.code);
   head.setAttribute("scope", "row");

@@ -7,6 +7,7 @@ import {
 import { createPicker } from "./volunteer-pick.js";
 import { drawTable } from "./volunteer-tables.js";
 import { LIVE, approximateWords, formOf, normal, soundList, spokenWords } from "./volunteer-text.js";
+import { NO_MODULE } from "./volunteer-voice.js";
 
 const emptyReport = () =>
   ({ pack: undefined, problems: new Map(), table: [], unavailable: false, changed: new Map() });
@@ -50,11 +51,24 @@ function packRows(book, draft) {
   return { rows: [...rest, { id: draftId(draft), form: draft.form, isDraft: true }], saved };
 }
 
+const REFILL = 'Clear the field "How the example word sounds" to have it filled in again.';
+
+// A change keeps the stored reading, which new sounds make wrong.
+function keptReading({ $ }, book) {
+  const stored = book.entries.find((entry) => entry.id === book.editing.spelling);
+  return Boolean(stored) && $("spelling-said").value === stored.exampleSaid.join(" ")
+    && soundList($("spelling-sounds").value).join(" ") !== stored.sounds.join(" ");
+}
+
+function problemsOfForm(ctx, book, kind) {
+  const problems = book.report.problems.get(draftId({ kind, editing: book.editing[kind] })) ?? [];
+  return kind === "spelling" && problems.length && keptReading(ctx, book) ? [...problems, REFILL] : problems;
+}
+
 function showMessages(ctx, book) {
   const { $ } = ctx;
   for (const kind of KINDS) {
-    const id = draftId({ kind, editing: book.editing[kind] });
-    const problems = book.report.problems.get(id) ?? [];
+    const problems = problemsOfForm(ctx, book, kind);
     $(`${kind}-problem`).textContent = problems.join(" ");
     $(`${kind}-problem`).hidden = !problems.length;
     showChanges(ctx, kind, book.draft === kind ? [...book.report.changed.values()] : []);
@@ -179,6 +193,9 @@ async function reload(view) {
     book.entries = answer.value;
     draw(view);
     await check(view);
+    if (book.draft && !stale()) {
+      announce(view, book.draft, ctx.$("status").textContent);
+    }
   }
 }
 
@@ -200,7 +217,7 @@ function reset(view) {
   for (const id of ["sound-rows", "spelling-rows"]) {
     ctx.$(id).replaceChildren();
   }
-  ctx.$("try-word").value = ctx.$("try-sounds").textContent = "";
+  ctx.$("try-word").value = ctx.$("try-sounds").textContent = ctx.$("spelling-approximate").textContent = "";
   showMessages(ctx, book);
   audio.reset();
 }
@@ -228,12 +245,12 @@ async function edited(view, kind) {
   }
 }
 
-// A new message of the form's row is said once; the same one is not repeated at the next key press.
-function announce({ ctx, book }, kind) {
+// A new message of the form's row is said once, after `lead`; the same one is not repeated at the next key press.
+function announce({ ctx, book }, kind, lead = "") {
   const text = [ctx.$(`${kind}-problem`), ctx.$(`${kind}-changes`)]
     .filter((element) => !element.hidden).map((element) => element.textContent).join(" ");
   if (text && text !== book.announced[kind]) {
-    ctx.say(text);
+    ctx.say(`${lead} ${text}`.trim());
   }
   book.announced[kind] = text;
 }
@@ -254,15 +271,23 @@ async function change(view, entry) {
   announce(view, kind);
 }
 
-function leaveForm(view, kind) {
-  // The Cancel button goes, so the focus must not stay on it.
-  if (view.ctx.focused() === view.ctx.$(`${kind}-cancel`)) {
-    view.ctx.$(FIRST_FIELD[kind]).focus();
+// The Cancel button goes, so the focus must not stay on it.
+function focusOffCancel({ ctx }, kind) {
+  if (ctx.focused() === ctx.$(`${kind}-cancel`)) {
+    ctx.$(FIRST_FIELD[kind]).focus();
   }
+}
+
+function leaveForm(view, kind) {
+  focusOffCancel(view, kind);
   delete view.book.editing[kind];
-  view.book.draft = undefined;
+  delete view.book.announced[kind];
+  if (view.book.draft === kind) {
+    view.book.draft = undefined;
+  }
   if (kind === "spelling") {
     view.book.saidTyped = false;
+    view.ctx.$("spelling-approximate").textContent = "";
   }
   clearForm(view.ctx.$, kind);
 }
@@ -270,8 +295,15 @@ function leaveForm(view, kind) {
 // What was typed during the send stays; it no longer changes the entry that was just replaced.
 function keepForm(view, { kind, editing }) {
   if (editing && view.book.editing[kind] === editing) {
+    focusOffCancel(view, kind);
     delete view.book.editing[kind];
     view.ctx.$(`${kind}-cancel`).hidden = true;
+  }
+}
+
+function withdrawn(view, { id, kind }) {
+  if (view.book.editing[kind] === id) {
+    leaveForm(view, kind);
   }
 }
 
@@ -329,6 +361,9 @@ async function withdraw(view, entry, name) {
 }
 
 function typed(view, kind, target) {
+  if (kind === "spelling") {
+    view.ctx.$("spelling-approximate").textContent = "";
+  }
   if (target === view.ctx.$("spelling-said")) {
     view.book.saidTyped = Boolean(target.value.trim());
   }
@@ -348,11 +383,28 @@ function wireForm(view, kind) {
   });
 }
 
+/** Why no pack can read a word, or nothing when one can. */
+function whyNoReading({ module, report }) {
+  if (module && !module.phonemize) {
+    return `No reading: ${NO_MODULE}`;
+  }
+  if (report.pack) {
+    return undefined;
+  }
+  if (report.unavailable) {
+    return "No reading: the check of your entries is not available right now. Try again later.";
+  }
+  return report.table.length
+    ? "No reading: the check stopped at the problems shown above the sounds table. Fix them first."
+    : "There is nothing to read a word with yet: add a spelling first.";
+}
+
 function read(view) {
   const { ctx, book } = view;
   const word = ctx.$("try-word").value.trim();
-  if (!book.module?.phonemize || !book.report.pack) {
-    ctx.say("There is nothing to read a word with yet: add a spelling first.");
+  const why = whyNoReading(book);
+  if (why) {
+    ctx.say(why);
     return undefined;
   }
   try {
@@ -363,26 +415,37 @@ function read(view) {
   }
 }
 
+/** Plays `words`; answers what the voice replaced, or nothing when `isStale` or the volunteer has left. */
+async function playAndTell(view, words, isStale = () => false) {
+  const signedOut = view.ctx.signOutCheck();
+  const code = view.book.code;
+  await view.audio.speak(words);
+  if (signedOut() || view.book.code !== code || isStale()) {
+    return undefined;
+  }
+  return approximateWords(view.audio.hearing(words, view.book.module)?.approximate ?? []);
+}
+
 async function tryWord(view) {
   const sounds = read(view);
   view.ctx.$("try-sounds").textContent = sounds ?? "";
   if (sounds) {
-    const signedOut = view.ctx.signOutCheck();
-    const code = view.book.code;
-    await view.audio.speak(spokenWords(sounds));
-    if (signedOut() || view.book.code !== code) {
-      return;
+    const approximate = await playAndTell(view, spokenWords(sounds));
+    if (approximate) {
+      view.ctx.$("try-sounds").textContent = `${sounds}, ${approximate}`;
     }
-    const heard = view.audio.hearing(spokenWords(sounds), view.book.module);
-    view.ctx.$("try-sounds").textContent = [sounds, approximateWords(heard?.approximate ?? [])]
-      .filter(Boolean).join(", ");
   }
 }
 
-function listenToForm(view) {
+async function listenToForm(view) {
   const { $ } = view.ctx;
-  const said = $("spelling-said").value.trim() || $("spelling-sounds").value;
-  return view.audio.speak(spokenWords(said));
+  const typedSounds = () => $("spelling-said").value.trim() || $("spelling-sounds").value;
+  const said = typedSounds();
+  $("spelling-approximate").textContent = "";
+  const approximate = await playAndTell(view, spokenWords(said), () => typedSounds() !== said);
+  if (approximate !== undefined) {
+    $("spelling-approximate").textContent = approximate;
+  }
 }
 
 function wireExtras(view) {
@@ -409,6 +472,7 @@ const senderOf = (view) => ({
   checked: (sending) => checked(view, sending),
   refuse: (kind, problems) => refuse(view, kind, problems),
   saved: (request) => saved(view, request),
+  withdrawn: (entry) => withdrawn(view, entry),
   reload: () => reload(view),
 });
 
@@ -431,6 +495,7 @@ export function createEntries(ctx) {
   KINDS.forEach((kind) => wireForm(view, kind));
   wireExtras(view);
   const voiceChanged = () => {
+    ctx.$("spelling-approximate").textContent = "";
     view.picker.reset();
     draw(view);
   };

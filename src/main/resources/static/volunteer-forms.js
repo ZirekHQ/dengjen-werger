@@ -150,6 +150,9 @@ export async function withdrawEntry(ctx, book, entry, name) {
   }
   sayWithdrawal(ctx, settled(answer), name);
   if (book.code === code) {
+    if (answer.done) {
+      book.withdrawn(entry);
+    }
     await book.reload();
   }
 }

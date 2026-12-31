@@ -1,7 +1,10 @@
 // Plays the volunteer's own sounds in the chosen voice.
 import { NO_MODULE, currentVoice, playable } from "./volunteer-voice.js";
 
-const unique = (items) => [...new Map(items.map((item) => [String(item), item])).values()];
+// The server's limit for one speech request.
+const MAX_PHONEMES = 300;
+
+const unique =(items) => [...new Map(items.map((item) => [String(item), item])).values()];
 
 /** Words of sounds as the voice plays them, with a space between words, and what it had to replace or lacks. */
 export function mapping(words, soundSet, mapTo) {
@@ -84,6 +87,8 @@ async function speak(ctx, audio, words) {
 async function playMapped(ctx, audio, { phonemes, missing }) {
   if (!phonemes.length) {
     ctx.say(`No audio: ${missing.join("; ") || "there is no sound to play."}`);
+  } else if (phonemes.length > MAX_PHONEMES) {
+    ctx.say("No audio: the word is too long to play. Try a shorter one.");
   } else if (await send(ctx, audio, phonemes) && missing.length) {
     ctx.say(`Not played: ${missing.join("; ")}.`);
   }

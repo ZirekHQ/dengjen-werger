@@ -275,7 +275,9 @@ function soundModuleOf({ loadModule, failures }) {
 async function checkModule(ctx) {
   const signedOut = ctx.signOutCheck();
   const module = await ctx.soundModule();
-  if (!module.map_to && !signedOut()) {
+  if (module.map_to) {
+    ctx.$("said-filled").hidden = false;
+  } else if (!signedOut()) {
     ctx.$("module-missing").textContent = MODULE_NOTICE;
     ctx.$("module-missing").hidden = false;
     ctx.say(`${ctx.$("status").textContent} ${MODULE_NOTICE}`.trim());

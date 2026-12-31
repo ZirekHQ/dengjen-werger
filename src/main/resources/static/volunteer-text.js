@@ -32,6 +32,9 @@ export function statusWords({ status, oneSpeaker, waitingForMaintainer }) {
 
 export const normal = (text) => text.normalize("NFC").trim();
 
+/** What a spelling says whose example word eDeng refused to read with `error`. */
+export const unreadExample = (error) => `${error}. Use an example word whose letters all have a spelling.`;
+
 const spells = (entry, symbol) =>
   entry.kind === "spelling" && LIVE.has(entry.status) && entry.sounds.length === 1
   && unstressed(entry.sounds[0]) === symbol;

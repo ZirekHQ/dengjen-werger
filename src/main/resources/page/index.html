@@ -164,9 +164,11 @@
           <input id="spelling-sounds" required autocomplete="off" aria-describedby="spelling-problem">
           <label for="spelling-example">Example word</label>
           <input id="spelling-example" required autocomplete="off" aria-describedby="spelling-problem">
-          <label for="spelling-said">How the example word sounds, filled in for you</label>
+          <label for="spelling-said">How the example word sounds<span id="said-filled" hidden>, filled in for
+            you</span></label>
           <input id="spelling-said" required autocomplete="off" aria-describedby="spelling-problem">
           <button type="button" id="spelling-listen">Listen to the example word</button>
+          <p><output id="spelling-approximate" aria-live="polite"></output></p>
           <label for="spelling-note">Sounds like (optional)</label>
           <input id="spelling-note" autocomplete="off">
           <p id="spelling-problem" hidden></p>

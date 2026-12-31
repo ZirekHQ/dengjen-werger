@@ -1,5 +1,5 @@
 // Checks a draft pack with eDeng and says which row each problem belongs to.
-import { normal } from "./volunteer-text.js";
+import { normal, unreadExample } from "./volunteer-text.js";
 
 const MAX_ROUNDS = 10;
 const OMITTED = {
@@ -23,10 +23,22 @@ const exampleMessage = ({ word, expected, got, fired }) => `"${word}" is read "$
   + (fired ? "" : UNUSED) + (STRESS.test(expected) && !STRESS.test(got) ? DROP_STRESS : "");
 
 const exampleFailures = ({ check_examples }, pack) =>
-  JSON.parse(check_examples(pack)).map((failure) => ({ rule: failure.rule, message: exampleMessage(failure) }));
+  JSON.parse(check_examples(pack))
+    .map((failure) => ({ rule: failure.rule, word: failure.word, message: exampleMessage(failure) }));
 
 const rowsNamed = (rows, rule) =>
   rows.filter(({ form }) => form.kind === "spelling" && lower(form.letters) === lower(rule));
+
+/**
+ * The rows at fault for a failure of a rule. Of two spellings with the same letters, that is the one the pack holds,
+ * and of two that it holds, the one with the failing example.
+ */
+function culprits(rows, pack, { rule, word }) {
+  const named = rule ? rowsNamed(rows, rule) : [];
+  const held = named.filter(({ form }) => holds(pack, form));
+  const failing = held.filter(({ form }) => word !== undefined && normal(form.exampleWritten) === normal(word));
+  return [failing, held, named].find((list) => list.length) ?? [];
+}
 
 const spelled = (rows) => rows.filter(({ form }) => form.kind === "spelling");
 
@@ -91,7 +103,7 @@ const cannotRead = (letters) => `The example cannot be read until the spelling "
 /** Says it under each row of the pack whose example cannot be read, and answers those rows. */
 function markUnread(tools, rows, pack, found, report) {
   const missing = lacking(tools, rows, pack, report.removed);
-  const failed = new Set(found.flatMap(({ rule }) => (rule ? rowsNamed(rows, rule) : [])));
+  const failed = new Set(found.flatMap((failure) => culprits(rows, pack, failure)));
   const unread = new Set();
   for (const row of spelled(rows).filter(({ form }) => holds(pack, form))) {
     const letters = missing(row, failed.has(row));
@@ -104,12 +116,12 @@ function markUnread(tools, rows, pack, found, report) {
 }
 
 /** Puts each message under the rows of its rule, unless `unread` holds the row, and answers those rows. */
-function blame(rows, found, report, unread = new Set()) {
+function blame(rows, pack, found, report, unread = new Set()) {
   const blamed = new Set();
-  for (const { rule, message } of found) {
-    for (const row of rule ? rowsNamed(rows, rule) : []) {
-      if (!unread.has(row) && !report.problems.get(row.id)?.includes(message)) {
-        add(report, row, message);
+  for (const failure of found) {
+    for (const row of culprits(rows, pack, failure)) {
+      if (!unread.has(row) && !report.problems.get(row.id)?.includes(failure.message)) {
+        add(report, row, failure.message);
       }
       blamed.add(row);
     }
@@ -185,12 +197,22 @@ async function oneRound(rows, tools, report) {
 async function judgeExamples(rows, pack, tools, report) {
   const found = exampleFailures(tools.edeng, pack);
   const unread = markUnread(tools, rows, pack, found, report);
-  if (found.length && !blame(rows, found, report, unread).length) {
+  if (found.length && !blame(rows, pack, found, report, unread).length) {
     return unnamed(rows, found, tools, report);
   }
   report.pack = pack;
   findOmitted(rows, ({ form }) => !holds(pack, form), report);
+  readDraft(tools, rows, pack, report);
   return undefined;
+}
+
+// check_examples skips a letter that no rule reads, so the draft's example is read too.
+function readDraft(tools, rows, pack, report) {
+  const draft = rows.find((row) => row.isDraft && row.form.kind === "spelling" && !report.problems.has(row.id));
+  const { unread } = draft ? phonemized(tools, pack, draft.form.exampleWritten) : {};
+  if (unread) {
+    add(report, draft, unread);
+  }
 }
 
 function judge(rows, pack, tools, report) {
@@ -198,7 +220,7 @@ function judge(rows, pack, tools, report) {
   if (!broken.length) {
     return judgeExamples(rows, pack, tools, report);
   }
-  const blamed = blame(rows, broken, report);
+  const blamed = blame(rows, pack, broken, report);
   return blamed.length ? remove(rows, blamed, report) : unnamed(rows, broken, tools, report);
 }
 
@@ -257,8 +279,7 @@ function phonemized({ edeng }, pack, word) {
     return { said: edeng.phonemize(pack, word) };
   } catch (error) {
     // A pack that does not load is the check's to report.
-    return JSON.parse(edeng.check(pack)).length
-      ? {} : { unread: `${error}. Use an example word whose letters all have a spelling.` };
+    return JSON.parse(edeng.check(pack)).length ? {} : { unread: unreadExample(error) };
   }
 }
 
