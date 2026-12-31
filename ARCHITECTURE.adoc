@@ -149,14 +149,17 @@ it's enforced by convention and PR review only.
  the withdrawal does not happen and the call answers 503 `pack-unchecked`.
  After that check, `HandEdits` reads the manifest and the word file where the
  settlement did not: files that Werger did not write, and a `volunteers.tsv`
- beside a manifest that Werger wrote. While they still hold the entry, the call
- answers 409 `held-by-hand`; when they cannot be read, 503 `pack-unchecked`. A
+ beside a manifest that Werger wrote. It also reads `words.tsv`, which no
+ settlement reads, for a row with the example word and the same reading, with or
+ without a condition. While one of these files still holds the entry, the call
+ answers 409 `held-by-hand`; when none does and one cannot be read, 503
+ `pack-unchecked`. A
  change that keeps the letters and sounds, or the sound and class, of the landed
  entry it replaces is not held by the manifest, because withdrawing it gives
  that entry back. It is held when that rule has the new example. For the same
  reason, a change that keeps the example of that entry is not held by the word
- file. A word file line without a tab counts as unreadable only when it
- contains the entry's example word. Beside a hand-written manifest with a
+ file or `words.tsv`. A line without a tab in either counts as unreadable only
+ when it contains the entry's example word. Beside a hand-written manifest with a
  `volunteers.tsv`, a confirmed sound is `landed` while the manifest lists it. An
  entry that waits or is rejected in its first round is not checked, because no
  pull request has held it. Neither is one

@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import werger.domain.PackEntry;
 import werger.domain.PackRow;
 
@@ -22,11 +23,16 @@ record HandList(Map<String, String> says) {
 
     static HandList of(Optional<String> file, WordRules rules) {
         return new HandList(file.stream()
-                .flatMap(text -> text.lines().skip(1))
+                .flatMap(HandList::rows)
                 .map(row -> row.split("\t", -1))
                 .filter(HandList::unconditional)
                 .collect(Collectors.toMap(
                         columns -> rules.key(columns[0]), columns -> plain(columns[1]), (first, _) -> first)));
+    }
+
+    /** The lines of the list after its header. */
+    static Stream<String> rows(String text) {
+        return text.lines().skip(1);
     }
 
     private static boolean unconditional(String[] columns) {

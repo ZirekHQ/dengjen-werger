@@ -1,7 +1,11 @@
 package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static werger.service.PackEntries.consonant;
 import static werger.service.PackEntries.spelling;
@@ -54,8 +58,109 @@ class HandEditsTest {
         when(target.current("zxx")).thenReturn(Result.ok(file));
         when(target.beside(file, WordFile.NAME))
                 .thenReturn(Result.ok(new PackTarget.Snapshot(words, "main-sha", "crates/x/volunteers.tsv")));
+        when(target.beside(file, HandList.NAME)).thenReturn(Result.ok(handList(Optional.empty())));
         when(entries.packRows("zxx")).thenReturn(rows);
         return new HandEdits(target, entries).holds(entry);
+    }
+
+    private static PackTarget.Snapshot handList(Optional<String> content) {
+        return new PackTarget.Snapshot(content, "main-sha", "crates/x/words.tsv");
+    }
+
+    private Optional<Boolean> holdsBesideHandList(PackEntry entry, String list) {
+        return holdsBesideHandList(entry, "[inventory]\n", Result.ok(handList(Optional.of(list))), List.of());
+    }
+
+    private Optional<Boolean> holdsBesideHandList(
+            PackEntry entry, String manifest, Result<SourceError, PackTarget.Snapshot> list, List<PackRow> rows) {
+        return holdsBeside(entry, manifest, Result.ok(handList(Optional.empty())), list, rows);
+    }
+
+    private Optional<Boolean> holdsBeside(
+            PackEntry entry,
+            String manifest,
+            Result<SourceError, PackTarget.Snapshot> words,
+            Result<SourceError, PackTarget.Snapshot> list,
+            List<PackRow> rows) {
+        var file = new PackTarget.Snapshot(Optional.of(manifest), "main-sha", "crates/x/language.toml");
+        when(target.current("zxx")).thenReturn(Result.ok(file));
+        when(target.beside(file, WordFile.NAME)).thenReturn(words);
+        when(target.beside(file, HandList.NAME)).thenReturn(list);
+        when(entries.packRows("zxx")).thenReturn(rows);
+        return new HandEdits(target, entries).holds(entry);
+    }
+
+    @Test
+    void the_hand_written_word_list_holds_its_word_with_the_same_reading() {
+        assertThat(holdsBesideHandList(SH, "written\tsay\tnote\nSha\t/ʃ a/\t\n"))
+                .contains(true);
+        assertThat(holdsBesideHandList(SH, "written\tsay\tnote\nSha\t/ʃu/\t\n")).contains(false);
+    }
+
+    @Test
+    void a_row_with_a_condition_in_the_hand_written_word_list_holds_its_word() {
+        assertThat(holdsBesideHandList(SH, "written\tsay\tnote\twhen\nSha\t/ʃu/\t\tprev=a\nSha\t/ʃa/\t\tnext=a\n"))
+                .contains(true);
+    }
+
+    @Test
+    void the_header_of_the_hand_written_word_list_is_no_word() {
+        PackEntry.Spelling header = spelling("w", List.of("w"), "written", List.of("say"));
+
+        assertThat(holdsBesideHandList(header, "written\tsay\tnote\n")).contains(false);
+    }
+
+    @Test
+    void a_hand_written_word_list_that_is_missing_holds_nothing() {
+        assertThat(holdsBesideHandList(SH, "[inventory]\n", Result.ok(handList(Optional.empty())), List.of()))
+                .contains(false);
+    }
+
+    @Test
+    void a_hand_written_word_list_that_cannot_be_read_gives_no_answer() {
+        assertThat(holdsBesideHandList(SH, "[inventory]\n", Result.err(new SourceError.Rejected("no")), List.of()))
+                .isEmpty();
+        assertThat(holdsBesideHandList(SH, "written\tsay\tnote\nSha /ʃa/\n")).isEmpty();
+    }
+
+    @Test
+    void a_hit_in_one_file_wins_over_another_file_that_cannot_be_read() {
+        Result<SourceError, PackTarget.Snapshot> down = Result.err(new SourceError.Rejected("no"));
+        var hit = Result.<SourceError, PackTarget.Snapshot>ok(handList(Optional.of("written\tsay\tnote\nSha\t/ʃa/\n")));
+
+        assertThat(holdsBeside(SH, "[inventory]\n", down, hit, List.of())).contains(true);
+        assertThat(holdsBeside(SH, "[inventory\n", Result.ok(handList(Optional.empty())), hit, List.of()))
+                .contains(true);
+        assertThat(holdsBeside(SH, EDITED, down, down, List.of())).contains(true);
+    }
+
+    @Test
+    void a_change_that_keeps_the_example_is_not_held_by_the_row_in_the_hand_written_word_list() {
+        PackEntry.Spelling change = spelling("x", List.of("ʃ"), "sha", List.of("ʃa"));
+        var list =
+                Result.<SourceError, PackTarget.Snapshot>ok(handList(Optional.of("written\tsay\tnote\nSha\t/ʃa/\n")));
+
+        assertThat(holdsBesideHandList(change, "[inventory]\n", list, replacing(SH, true, change)))
+                .contains(false);
+        assertThat(holdsBesideHandList(change, "[inventory]\n", list, replacing(SH, false, change)))
+                .contains(true);
+    }
+
+    @Test
+    void the_hand_written_word_list_is_read_beside_a_manifest_werger_wrote() {
+        List<PackEntry> known = List.of(consonant("ʃ"), vowel("a"), SH);
+        String written = PackFile.render("zxx", known, PackFile.Header.fresh(List.of("mine")));
+        var rows = known.stream().map(HandEditsTest::approved).toList();
+        var list = Result.<SourceError, PackTarget.Snapshot>ok(handList(Optional.of(WordFile.render(List.of(SH)))));
+
+        assertThat(holdsBesideHandList(SH, written, list, rows)).contains(true);
+    }
+
+    @Test
+    void a_sound_does_not_need_the_hand_written_word_list() {
+        assertThat(holds(vowel("e"), EDITED, Optional.empty())).contains(false);
+
+        verify(target, never()).beside(any(), eq(HandList.NAME));
     }
 
     @Test

@@ -71,6 +71,7 @@ class PackPublisherIT {
     private static final class StubTarget implements PackTarget {
         Optional<String> content = Optional.empty();
         Optional<String> words = Optional.empty();
+        Optional<String> handList = Optional.empty();
         final List<String> proposed = new CopyOnWriteArrayList<>();
         Runnable onCurrent = () -> {};
         Runnable onPropose = () -> {};
@@ -90,7 +91,9 @@ class PackPublisherIT {
         @Override
         public Result<SourceError, Snapshot> beside(Snapshot pack, String name) {
             onBeside.run();
-            Optional<String> file = name.equals(WordFile.NAME) ? words : Optional.empty();
+            Optional<String> file = name.equals(WordFile.NAME)
+                    ? words
+                    : Optional.of(name).filter(HandList.NAME::equals).flatMap(_ -> handList);
             return Result.ok(new Snapshot(file, pack.revision(), "drafts/beside/" + name));
         }
 
@@ -449,13 +452,17 @@ class PackPublisherIT {
     }
 
     private PackEntryService checkingWith(LandingCheck landing) {
+        return checkingWith(landing, _ -> java.util.Optional.of(false));
+    }
+
+    private PackEntryService checkingWith(LandingCheck landing, HandCheck hand) {
         return new PackEntryService(
                 entries,
                 new AccountGuard(new UserRepo(fixture.jdbc()), fixture.transactions()),
                 Clock.systemUTC(),
                 _ -> {},
                 landing,
-                _ -> java.util.Optional.of(false));
+                hand);
     }
 
     @Test
@@ -487,6 +494,18 @@ class PackPublisherIT {
                 .isEqualTo(Result.err(new EntryError.Conflict()));
 
         assertLanded(x);
+    }
+
+    @Test
+    void a_word_in_the_hand_written_word_list_is_not_withdrawn() {
+        target.content = Optional.of(HAND_WRITTEN);
+        target.words = Optional.of(WordFile.HEADER);
+        target.handList = Optional.of("written\tsay\tnote\nox\t/a/\t\n");
+        User author = author();
+        PackEntry x = confirmed(saved(author, example("x", "ox")));
+
+        assertThat(checkingWith(publisher::recordLanded, publisher::heldByHand).withdraw(author, x.id()))
+                .isEqualTo(Result.err(new EntryError.HeldByHand()));
     }
 
     @Test
