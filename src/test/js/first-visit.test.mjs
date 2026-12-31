@@ -121,6 +121,14 @@ test("remembers the chosen language for this account", async () => {
   assert.deepEqual(shown(p), ["language-step"]);
 });
 
+test("lets each language name set its own direction", async () => {
+  const p = await chosen();
+  const [name] = p.element("language-current").children.filter((child) => child.attributes);
+  assert.deepEqual([name.id, name.textContent, name.attributes.dir], ["bdi", "Zazaki", "auto"]);
+  const options = p.element("language-choice").children;
+  assert.deepEqual(options.map((option) => option.attributes.dir), ["auto", "auto"]);
+});
+
 test("goes to the remembered language without asking", async () => {
   const p = await visit({}, {});
   p.storage.setItem(KEY, "zza");

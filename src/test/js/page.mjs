@@ -60,11 +60,13 @@ const fakeEdeng = {
 const unstubbed = [];
 afterEach(() => assert.deepEqual(unstubbed.splice(0), [], "requests without a route"));
 
-function textProperty(id, log) {
+// As in a browser, the text of an element is that of its children, and setting it removes them.
+function textProperty(id, log, children) {
   let text = "";
   return {
-    get: () => text,
+    get: () => (children.length ? children.map((child) => child.textContent).join("") : text),
     set: (value) => {
+      children.length = 0;
       text = String(value);
       if (id === "status") log.push(`say:${text}`);
     },
@@ -119,8 +121,9 @@ function fakeElement(id, log, find, focus) {
     addEventListener(type, listener) { this.listeners[type] = listener; },
     setAttribute(name, value) { this.attributes[name] = value; },
     append(...added) {
-      for (const child of added) child.parent = this;
-      this.children.push(...added);
+      const nodes = added.map((child) => (typeof child === "string" ? textNode(child) : child));
+      for (const child of nodes) child.parent = this;
+      this.children.push(...nodes);
     },
     remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); },
     replaceChildren(...added) {
@@ -139,8 +142,11 @@ function fakeElement(id, log, find, focus) {
     closest: () => find(`${id}-parent`),
     play: async () => {},
   };
-  return Object.defineProperties(element, { textContent: textProperty(id, log), hidden: hiddenProperty(id, log) });
+  const textContent = textProperty(id, log, element.children);
+  return Object.defineProperties(element, { textContent, hidden: hiddenProperty(id, log) });
 }
+
+const textNode = (textContent) => ({ textContent, children: [], listeners: {}, contains: () => false });
 
 // The elements of the page that the page asks whether they hold the focus.
 const PANELS = {

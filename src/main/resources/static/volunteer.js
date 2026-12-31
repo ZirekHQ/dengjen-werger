@@ -138,10 +138,18 @@ const nameOf = (state, code) => state.languages.find((language) => language.code
 
 const tellListeners = ({ listeners, state }) => listeners.forEach((listener) => listener(state.code));
 
+// The name is in the volunteer's script, which may run the other way than the page.
+function showCurrent({ $, create, state }, code) {
+  const name = create("bdi");
+  name.setAttribute("dir", "auto");
+  name.textContent = nameOf(state, code);
+  $("language-current").replaceChildren("Your language: ", name, ` (${code})`);
+}
+
 function rememberLanguage(ctx, code) {
   const { $, state, storage, account } = ctx;
   state.code = code;
-  $("language-current").textContent = `Your language: ${nameOf(state, code)} (${code})`;
+  showCurrent(ctx, code);
   $("language-choice").value = code;
   storage.setItem(languageKey(account()), code);
   tellListeners(ctx);
@@ -159,6 +167,7 @@ async function chooseLanguage(ctx, code, from) {
 function languageOption(create, { code, name, speaker }) {
   const option = create("option");
   option.value = code;
+  option.setAttribute("dir", "auto");
   option.textContent = `${name} (${code})${speaker ? ", you speak it" : ""}`;
   return option;
 }
