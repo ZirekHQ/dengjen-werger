@@ -124,10 +124,11 @@ function open(view, code) {
     void learnModule(view);
   }
   showContent(view);
+  // Reviewing needs no accepted terms, so the entries load while the tables and forms are still hidden.
   return code ? reload(view) : undefined;
 }
 
-// The server refuses a save without accepted terms. Reviewing needs none, so the entries load all the same.
+// The server refuses a save without accepted terms.
 function showContent({ ctx, book }) {
   for (const kind of KINDS) {
     ctx.$(`${kind}-content`).hidden = !(book.code && ctx.state.accepted);
