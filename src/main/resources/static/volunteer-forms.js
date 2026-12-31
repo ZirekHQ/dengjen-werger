@@ -106,7 +106,7 @@ async function post(ctx, book, request, signedOut) {
 
 const FILL_SAID = 'fill in "How the example word sounds", because the page cannot read the example word now';
 
-// These refusals are not about the example word.
+// The field that each of these eDeng refusals is about.
 const NAMED_FIELD = new Map([[OMITTED.sound, "sound-symbol"], [OMITTED.spelling, "spelling-letters"]]);
 
 const blamedField = (kind, { problems, atSounds }) =>

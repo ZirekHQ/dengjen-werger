@@ -269,7 +269,8 @@ function sayProblem(what, { message, error }, advice) {
   }
 }
 
-// `elsewhere`: the caller says where to try again, so a plain "Try again." is left out.
+// `elsewhere`: the caller says where to try again. A plain "Try again." is then left out,
+// but only for an answer whose session was not renewed (`NotRenewed`).
 function sayUnsaved(error, notSent, unclear, advice, elsewhere) {
   if (error instanceof NotSent) {
     sayFailure(notSent, error, elsewhere && error instanceof NotRenewed ? "" : undefined);

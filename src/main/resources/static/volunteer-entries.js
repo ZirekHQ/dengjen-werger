@@ -64,7 +64,7 @@ async function reload(view) {
   book.loading = true;
   const answer = await ctx.load(`/languages/${book.code}/entries`, "Entries not loaded", stale);
   await arrive(view, answer, stale);
-  // A newer load clears the flag itself.
+  // A stale load leaves the flag to the newer load.
   if (!stale()) {
     book.loading = false;
   }

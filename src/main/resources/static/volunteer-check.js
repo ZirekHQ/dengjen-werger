@@ -98,7 +98,7 @@ function lacking(tools, rows, pack, removed) {
   };
 }
 
-// A failure that names an example word is no other row's, although the rows share the rule's letters.
+// A failure that names an example word belongs only to the rows with that word.
 const isOwn = ({ form }, { word }) => word === undefined || normal(form.exampleWritten) === normal(word);
 
 const failedRows = (rows, pack, found) =>
