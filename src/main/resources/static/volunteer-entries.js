@@ -49,17 +49,21 @@ function unload(view) {
   draw(view);
 }
 
+async function arrive(view, answer, stale) {
+  if (answer) {
+    await take(view, answer.value, stale);
+  } else if (!stale()) {
+    unload(view);
+  }
+}
+
 async function reload(view) {
   const { ctx, book } = view;
   const mine = ++view.loads;
   const stale = () => mine !== view.loads;
   book.loading = true;
   const answer = await ctx.load(`/languages/${book.code}/entries`, "Entries not loaded", stale);
-  if (answer) {
-    await take(view, answer.value, stale);
-  } else if (!stale()) {
-    unload(view);
-  }
+  await arrive(view, answer, stale);
   // A newer load clears the flag itself.
   if (!stale()) {
     book.loading = false;
