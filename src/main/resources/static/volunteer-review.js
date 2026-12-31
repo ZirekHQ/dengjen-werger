@@ -121,8 +121,16 @@ export function resetReview(view) {
     view.ctx.$(id).hidden = true;
   }
   view.ctx.$("entry-facts").replaceChildren();
-  view.ctx.$("entry-title").textContent = view.ctx.$("entry-problems").textContent = "";
+  resetTitle(view.ctx.$("entry-title"));
+  view.ctx.$("entry-problems").textContent = "";
   view.ctx.$("entry-comment").value = "";
+}
+
+// The text of page/index.html, which is English and takes the direction of the page.
+function resetTitle(title) {
+  title.textContent = "The entry";
+  title.removeAttribute("lang");
+  title.removeAttribute("dir");
 }
 
 /** Shows `entry` for a verdict and moves to it, unless the volunteer has moved on since `from`. */

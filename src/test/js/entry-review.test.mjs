@@ -79,6 +79,19 @@ test("shows the next entry with its reading, says it and moves to its title", as
   assert.equal(p.element("entry-title").attributes.lang, "zza");
 });
 
+test("gives the panel its start title back when the language of the entry is left", async () => {
+  const p = await shown({
+    "/languages": [200, [{ code: "zza", name: "Zazaki", speaker: true }, { code: "zul", name: "Zulu" }]],
+    "/languages/zul/base-voices": [200, [voice("other", ["a", "s"])]],
+    "/languages/zul/entries": [200, []],
+  });
+  p.element("language-choice").value = "zul";
+  await p.send("language-form");
+  await settle();
+  const title = p.element("entry-title");
+  assert.deepEqual([title.textContent, title.attributes.lang, title.attributes.dir], ["The entry", undefined, undefined]);
+});
+
 test("shows a sound and its note", async () => {
   const noted = soundEntry("1", "s", { note: "as in sun" });
   const p = await shown({ [NEXT]: [200, noted] }, { entries: [noted] });
