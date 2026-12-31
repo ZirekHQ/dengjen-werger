@@ -67,6 +67,8 @@ Postgres that matches the database defaults:
 |Postgres connection; `DB_PORT` defaults to 6543, Supavisor's transaction pooler
 |`SUPABASE_URL`
 |The Supabase project URL, such as `https://abcd.supabase.co`; tokens are checked against its published keys. Any other URL is refused and the server does not start, because the page sends tokens there
+|`SUPABASE_CUSTOM_DOMAIN`
+|Optional. The project's https://supabase.com/docs/guides/platform/custom-domains[custom domain] as a bare lowercase host name, such as `auth.example.org`, with no `https://`, port, path or spaces around it. Supabase takes a subdomain only, not the root domain. The page then sends its sign-in requests and tokens there. Names at or below `supabase.co` or `localhost`, IP addresses and single labels are refused, and the server does not start. `SUPABASE_URL` stays required
 |`SUPABASE_PUBLISHABLE_KEY`
 |The project's publishable (anon) key, which the page uses to ask Supabase to sign someone in. The server does not start without it
 |`SUPABASE_SECRET_KEY`
@@ -94,10 +96,31 @@ publishes none. In Auth's URL configuration, add the page's address, such as
 `https://werger.example.org/` and `http://localhost:8080/`, to the allowed
 redirect URLs.
 
-The server writes `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` into the page it
-serves. Every answer the application handles carries a Content Security Policy:
-the page runs only the server's own scripts, styles and WebAssembly module, and
-sends requests only to the server and to `SUPABASE_URL`.
+The server writes the Supabase address and `SUPABASE_PUBLISHABLE_KEY` into the
+page it serves. The address is `SUPABASE_URL`, or
+`https://SUPABASE_CUSTOM_DOMAIN` when that is set. Every answer the application
+handles carries a Content Security Policy: the page runs only the server's own
+scripts, styles and WebAssembly module, and sends requests only to the server
+and to that address.
+
+With a custom domain, the server still checks tokens and fetches their keys at
+`SUPABASE_URL`, and deletes sign-in records there. Supabase
+https://supabase.com/docs/guides/ai-tools/byo-mcp[keeps the token issuer] on the
+project domain. To switch over:
+
+. Before you activate the domain in Supabase, add
+  `https://auth.example.org/auth/v1/callback` to the Google OAuth client's
+  redirect URIs, beside the `supabase.co` one.
+. Activate the domain in Supabase. The allowed redirect URLs in Auth's URL
+  configuration are the page's addresses, so they do not change.
+. Set `SUPABASE_CUSTOM_DOMAIN` and restart Werger. Leave `SUPABASE_URL` as it is.
+. Sign out, then sign in again: an older session keeps its old token and tests
+  nothing. A `401` after the new sign-in means the token names another issuer.
+  Then unset `SUPABASE_CUSTOM_DOMAIN`, restart Werger, remove the domain in
+  Supabase and report it.
+
+Unset the variable and restart Werger before you remove the domain from Supabase
+or let it expire, because the page sends tokens to whoever holds that name.
 
 ----
 ./gradlew bootRun

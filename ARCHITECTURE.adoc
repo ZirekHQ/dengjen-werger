@@ -65,8 +65,9 @@ src/main/java/werger/
 │              SupabaseAuth checks sign-in tokens, SignedInUser asks SignInService for the user.
 │              PageController writes the Supabase address and publishable key into the page;
 │              SupabaseAuth sends a Content Security Policy under which the page's requests go only to
-│              this server and to the Supabase project address, and which lets the page compile the
-│              server's WebAssembly module
+│              this server and to the Supabase address, and which lets the page compile the
+│              server's WebAssembly module. That address is the project's custom domain when one is set;
+│              the token issuer, the keys and SupabaseAdmin stay on the project URL
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
 ├── PublishingWiring                 — the part of the composition root that publishes packs to eDeng
 └── WergerApplication                — Spring Boot entrypoint
