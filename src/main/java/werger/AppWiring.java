@@ -277,8 +277,9 @@ public class AppWiring {
             AccountGuard accounts,
             Clock clock,
             Consumer<String> packPublishing,
-            LandingCheck landingCheck) {
-        return new PackEntryService(entries, accounts, clock, packPublishing, landingCheck);
+            LandingCheck landingCheck,
+            werger.service.HandCheck handCheck) {
+        return new PackEntryService(entries, accounts, clock, packPublishing, landingCheck, handCheck);
     }
 
     /**

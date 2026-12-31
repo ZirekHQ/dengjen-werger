@@ -82,6 +82,20 @@ public class PublishingWiring {
     }
 
     /**
+     * Looks in the files of eDeng that a maintainer edited, before a withdrawal. Without a publisher no file holds
+     * anything.
+     *
+     * @param eDeng the publisher, if there is one
+     * @return the check
+     */
+    @Bean
+    werger.service.HandCheck handCheck(EDeng eDeng) {
+        return eDeng.publisher()
+                .<werger.service.HandCheck>map(publisher -> publisher::heldByHand)
+                .orElseGet(() -> _ -> java.util.Optional.of(false));
+    }
+
+    /**
      * Records what eDeng has merged, before a withdrawal, one call at a time. Without a publisher there is nothing to
      * record.
      *

@@ -83,6 +83,15 @@ final class PackRows {
         return Stream.concat(live.stream(), kept.stream()).toList();
     }
 
+    /**
+     * Whether an entry with this status and review round is or was confirmed. A later round follows a confirmation, so
+     * an entry that waits or is rejected there counts too.
+     */
+    static boolean everConfirmed(PackEntryStatus status, int round) {
+        return confirmed(status)
+                || round > 1 && (status == PackEntryStatus.PENDING_REVIEW || status == PackEntryStatus.REJECTED);
+    }
+
     /** Reviewers rejected the entry, whether or not a person replaced it since. */
     static boolean dead(PackRow row) {
         return row.supersededFrom().orElse(row.state().status()) == PackEntryStatus.REJECTED;

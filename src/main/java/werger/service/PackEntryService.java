@@ -34,6 +34,7 @@ public class PackEntryService {
     private final Clock clock;
     private final Consumer<String> changed;
     private final LandingCheck landing;
+    private final HandCheck byHand;
 
     public PackEntryService(PackEntryRepo entries, AccountGuard accounts, Clock clock) {
         this(entries, accounts, clock, language -> {});
@@ -44,17 +45,26 @@ public class PackEntryService {
      * of them can change what the language's pack holds.
      */
     public PackEntryService(PackEntryRepo entries, AccountGuard accounts, Clock clock, Consumer<String> changed) {
-        this(entries, accounts, clock, changed, language -> true);
+        this(entries, accounts, clock, changed, language -> true, _ -> Optional.of(false));
     }
 
-    /** As above; {@code landing} is asked before a withdrawal of an entry that a pull request can have held. */
+    /**
+     * As above; {@code landing} and then {@code byHand} are asked before a withdrawal of an entry that a pull request
+     * can have held.
+     */
     public PackEntryService(
-            PackEntryRepo entries, AccountGuard accounts, Clock clock, Consumer<String> changed, LandingCheck landing) {
+            PackEntryRepo entries,
+            AccountGuard accounts,
+            Clock clock,
+            Consumer<String> changed,
+            LandingCheck landing,
+            HandCheck byHand) {
         this.entries = entries;
         this.accounts = accounts;
         this.clock = clock;
         this.changed = changed;
         this.landing = landing;
+        this.byHand = byHand;
     }
 
     public Result<EntryError, Void> acceptTerms(User by, String sources, Credit credit) {
@@ -162,22 +172,30 @@ public class PackEntryService {
 
     private Result<EntryError, Void> withdrawChecked(UUID actor, EntryView old) {
         String language = old.entry().language();
-        if (needsCheck(old) && !landing.recordLanded(language)) {
-            return Result.err(new EntryError.PackUnchecked());
-        }
-        return announced(language, atomically(actor, () -> takeBack(old.entry().id())));
+        Optional<EntryError> refusal = needsCheck(old) ? stillHeld(old.entry()) : Optional.empty();
+        return refusal.<Result<EntryError, Void>>map(Result::err)
+                .orElseGet(() -> announced(
+                        language, atomically(actor, () -> takeBack(old.entry().id()))));
+    }
+
+    /** Why eDeng's default branch does not let the entry go; empty when it does. */
+    private Optional<EntryError> stillHeld(PackEntry entry) {
+        Optional<Boolean> held = landing.recordLanded(entry.language()) ? byHand.holds(entry) : Optional.empty();
+        return held.map(holds ->
+                        holds ? Optional.<EntryError>of(new EntryError.HeldByHand()) : Optional.<EntryError>empty())
+                .orElseGet(() -> Optional.of(new EntryError.PackUnchecked()));
     }
 
     /**
      * True when a pull request can have held the entry, and it is neither withdrawn nor recorded as landed. No pull
-     * request has held an entry that waits for its first verdict. A landed entry that eDeng has dropped is therefore
-     * refused until a publishing run settles its language.
+     * request has held an entry that waits or is rejected in its first round. A landed entry that eDeng has dropped is
+     * not checked, so it is refused until a publishing run settles its language.
      */
     private boolean needsCheck(EntryView view) {
         return view.status() != PackEntryStatus.SUPERSEDED
                 && entries.reviewState(view.entry().id())
                         .filter(state -> !state.landed())
-                        .filter(state -> view.status() != PackEntryStatus.PENDING_REVIEW || state.round() > 1)
+                        .filter(state -> PackRows.everConfirmed(view.status(), state.round()))
                         .isPresent();
     }
 

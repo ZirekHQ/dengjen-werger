@@ -7,10 +7,12 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import werger.domain.Contributor;
@@ -68,13 +70,49 @@ public class PackEntryRepo {
                 .findFirst();
     }
 
-    /** The entries of a language in the order they were submitted, without replaced and withdrawn ones. */
+    /**
+     * The entries of a language in the order they were submitted, without replaced and withdrawn ones. An entry names
+     * the one it is left out for only while it is confirmed and unlanded and the other is still confirmed or landed.
+     */
     public List<EntryView> list(String language) {
         return jdbc.query("""
-                        select * from pack_entries
-                        where language_code = ? and status <> 'superseded'
-                        order by submitted_at, id
-                        """, PackEntryRepo::toView, language);
+                        select e.*, w.key as winner_letters, w.example_written as winner_written
+                        from pack_entries e
+                        left join pack_entries w
+                          on w.id = e.left_out_for and e.status in ('approved', 'one_speaker') and not e.landed
+                          and coalesce(w.superseded_from, w.status) <> 'rejected'
+                          and (w.landed or w.status in ('approved', 'one_speaker'))
+                        where e.language_code = ? and e.status <> 'superseded'
+                        order by e.submitted_at, e.id
+                        """, PackEntryRepo::toListed, language);
+    }
+
+    /** Each left-out entry of {@code language} with the one that had its line, as the last run stored it. */
+    public Map<UUID, UUID> leftOut(String language) {
+        return jdbc
+                .query(
+                        "select id, left_out_for from pack_entries where language_code = ? and left_out_for is not null",
+                        (row, rowNum) ->
+                                Map.entry(row.getObject("id", UUID.class), row.getObject("left_out_for", UUID.class)),
+                        language)
+                .stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
+    /** Replaces what the last run of {@code language} left out, each entry with the one that has its line. */
+    public void storeLeftOut(String language, Map<UUID, UUID> inFavor) {
+        jdbc.update("""
+                update pack_entries set left_out_for = null
+                where language_code = ? and left_out_for is not null
+                """, language);
+        inFavor.forEach(
+                (out, winner) -> jdbc.update("update pack_entries set left_out_for = ? where id = ?", winner, out));
+    }
+
+    private static EntryView toListed(ResultSet row, int rowNum) throws SQLException {
+        EntryView view = toView(row, rowNum);
+        String letters = row.getString("winner_letters");
+        return letters == null ? view : view.leftOutFor(new EntryView.Holder(letters, row.getString("winner_written")));
     }
 
     /** True only for the one caller that replaces this entry. */

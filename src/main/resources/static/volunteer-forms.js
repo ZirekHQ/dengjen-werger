@@ -64,6 +64,7 @@ const ADVICE = {
   "key-taken": "Change or withdraw the entry that holds it first, or ask a maintainer.",
   "rejected-by-speaker": "Ask a maintainer to save a corrected one.",
   "pack-unchecked": "Nothing was changed. Try again later.",
+  "held-by-hand": "Ask a maintainer to take it out of eDeng, then withdraw it again.",
   "terms-missing": "Use Change your terms above, accept them, and try again.",
   "not-a-speaker": "Ask a speaker of this language for an invitation link.",
   "not-yours": "Ask its author or a maintainer.",

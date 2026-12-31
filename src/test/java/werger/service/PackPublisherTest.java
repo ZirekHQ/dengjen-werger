@@ -3,6 +3,7 @@ package werger.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static werger.service.PackEntries.consonant;
 import static werger.service.PackEntries.sound;
 import static werger.service.PackEntries.spelling;
 import static werger.service.PackEntries.vowel;
@@ -76,6 +77,19 @@ class PackPublisherTest {
         }
 
         Runnable beforeLock = () -> {};
+
+        java.util.Map<UUID, UUID> leftOut = java.util.Map.of();
+
+        @Override
+        public java.util.Map<UUID, UUID> leftOut(String language) {
+            return leftOut;
+        }
+
+        @Override
+        public void storeLeftOut(String language, java.util.Map<UUID, UUID> inFavor) {
+            events.add("left out");
+            leftOut = inFavor;
+        }
 
         @Override
         public List<PackRow> lockRows(String language) {
@@ -235,6 +249,34 @@ class PackPublisherTest {
                 .publish("zxx");
 
         assertThat(entries.events).containsExactly("begin", "lock", "store", "commit");
+    }
+
+    @Test
+    void a_spelling_left_out_of_the_manifest_is_stored_until_the_cause_is_gone() {
+        base();
+        PackEntry small = approved(spelling("q", "m"));
+        var other = spelling("Q", "m");
+        PackEntry capital = approved(new PackEntry.Spelling(
+                other.id(),
+                other.language(),
+                other.submitter(),
+                other.submittedAt().plusSeconds(60),
+                other.note(),
+                other.letters(),
+                other.sounds(),
+                other.exampleWritten(),
+                other.exampleSaid()));
+
+        publish();
+
+        assertThat(entries.leftOut).containsExactly(java.util.Map.entry(small.id(), capital.id()));
+        entries.events.clear();
+        publish();
+        assertThat(entries.events).doesNotContain("left out");
+
+        entries.rows.removeIf(row -> row.entry().id().equals(capital.id()));
+        publish();
+        assertThat(entries.leftOut).isEmpty();
     }
 
     /** The landed entries of {@link #base} stay in no file but the one the test gives. */
@@ -582,7 +624,7 @@ class PackPublisherTest {
 
         publish();
 
-        assertThat(target.proposed.getFirst()).contains("min_engine = \"0.9.0\"", "inventory_version = 1\n");
+        assertThat(target.proposed.getFirst()).contains("min_engine = \"0.9.0\"", "inventory_version = 2\n");
     }
 
     @Test
@@ -591,11 +633,38 @@ class PackPublisherTest {
         target.content = Optional.of(packOf(a).replace("inventory_version = 1", "inventory_version = 7"));
         base();
         row(a, PackEntryStatus.LANDED, true);
-        approved(vowel("e"));
+        approved(spelling("e", "a"));
 
         publish();
 
         assertThat(target.proposed.getFirst()).contains("inventory_version = 7\n", "0.2.0-alpha.1");
+    }
+
+    @Test
+    void changed_sounds_raise_the_inventory_version_once_over_the_file_on_main() {
+        PackEntry a = vowel("a");
+        target.content = Optional.of(packOf(a).replace("inventory_version = 1", "inventory_version = 7"));
+        base();
+        row(a, PackEntryStatus.LANDED, true);
+        approved(vowel("e"));
+
+        publish();
+        approved(vowel("o"));
+        publish();
+
+        assertThat(target.proposed)
+                .hasSize(2)
+                .allSatisfy(file -> assertThat(file).contains("inventory_version = 8\n"));
+    }
+
+    @Test
+    void a_new_consonant_alone_raises_the_inventory_version() {
+        base();
+        approved(consonant("n"));
+
+        publish();
+
+        assertThat(target.proposed.getFirst()).contains("inventory_version = 2\n");
     }
 
     @Test

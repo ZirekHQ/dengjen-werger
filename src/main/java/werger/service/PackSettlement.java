@@ -112,10 +112,14 @@ final class PackSettlement {
         return holding.key().apply(row.entry());
     }
 
-    /** A landed entry whose change is open, until the file holds a confirmed one. */
+    /**
+     * A landed entry that the file holds and whose change is open, until the file holds a confirmed one. A rejected entry
+     * is not waited for.
+     */
     private boolean awaited(PackRow row) {
         if (!row.state().landed()
                 || row.state().status() != PackEntryStatus.SUPERSEDED
+                || PackRows.dead(row)
                 || !holding.keptWhileOpen().test(row.entry())) {
             return false;
         }
@@ -143,9 +147,7 @@ final class PackSettlement {
         }
         boolean withdrawn = row.state().status() == PackEntryStatus.SUPERSEDED && !replaced.contains(id(row));
         PackEntryStatus status = row.supersededFrom().orElse(row.state().status());
-        boolean reopened = row.state().round() > 1
-                && (status == PackEntryStatus.PENDING_REVIEW || status == PackEntryStatus.REJECTED);
-        return !withdrawn && (PackRows.confirmed(status) || reopened);
+        return !withdrawn && PackRows.everConfirmed(status, row.state().round());
     }
 
     private void land(PackRow winner, Set<UUID> winners) {
@@ -169,10 +171,11 @@ final class PackSettlement {
 
     /** A landed entry of the winner's key, or one the winner replaced that is landed or was restored meanwhile. */
     private boolean displaced(PackRow row, PackRow winner, boolean ancestor) {
-        if (!ancestor && awaited(row)) {
+        boolean sameKey = key(row).equals(key(winner));
+        // The file holds every winner's row, so an awaited entry gives way only when its own row is gone from it.
+        if (!ancestor && awaited(row) && (!sameKey || holding.held().test(row.entry()))) {
             return false;
         }
-        boolean sameKey = key(row).equals(key(winner));
         return row.state().landed() ? sameKey || ancestor : ancestor && live(row);
     }
 

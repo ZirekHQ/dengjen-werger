@@ -130,7 +130,8 @@ public class PackEntryController {
             String exampleWritten,
             List<String> exampleSaid,
             boolean waitingForMaintainer,
-            boolean mine) {
+            boolean mine,
+            EntryView.Holder leftOutFor) {
         /** {@code waiting} holds the rules of the entry's language that no maintainer has confirmed. */
         static EntryResponse of(EntryView view, Set<HandRule> waiting, User viewer) {
             PackEntry entry = view.entry();
@@ -154,7 +155,8 @@ public class PackEntryController {
                             null,
                             null,
                             waits,
-                            mine);
+                            mine,
+                            null);
                 case PackEntry.Spelling s ->
                     new EntryResponse(
                             s.id(),
@@ -170,7 +172,8 @@ public class PackEntryController {
                             s.exampleWritten(),
                             s.exampleSaid(),
                             waits,
-                            mine);
+                            mine,
+                            view.holder().orElse(null));
             };
         }
     }
@@ -454,6 +457,11 @@ public class PackEntryController {
                         HttpStatus.SERVICE_UNAVAILABLE,
                         "pack-unchecked",
                         "eDeng could not be fully checked for a merge, so the entry was not withdrawn; try again");
+            case EntryError.HeldByHand _ ->
+                problem(
+                        HttpStatus.CONFLICT,
+                        "held-by-hand",
+                        "a maintainer edited a file of eDeng that still holds this entry, so it was not withdrawn");
             case EntryError.NotYours _ ->
                 problem(HttpStatus.FORBIDDEN, "not-yours", "only the submitter or a maintainer may do this");
             case EntryError.NotASpeaker _ ->

@@ -79,8 +79,13 @@ export function whyMute({ bad, words, missing, letters }) {
   return missing.length ? sentence(`No audio for ${letters}: ${missing.join("; ")}`) : undefined;
 }
 
-/** The problems of a row and what its audio replaces or lacks. */
+const leftOutNote = ({ letters, exampleWritten }) =>
+  `Left out of eDeng: it has one line for this entry and for “${letters}” as in “${exampleWritten}”, `
+    + "and that entry has the line.";
+
+/** Why a row is left out, its problems, and what its audio replaces or lacks. */
 export const notesOf = (view, report) => [
+  ...(view.entry.leftOutFor ? [leftOutNote(view.entry.leftOutFor)] : []),
   ...(report.problems.get(view.entry.id) ?? []).map(sentence),
   ...(view.unread ? [view.unread] : []),
   ...view.missing.map((why) => sentence(`No audio: ${why}`)),

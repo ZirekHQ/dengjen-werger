@@ -136,6 +136,23 @@ test("says that nothing was withdrawn when the pack cannot be checked", async ()
   assert.equal(p.status(), "Not withdrawn: the pack cannot be checked. Nothing was changed. Try again later.");
 });
 
+test("names the entry that has the line of a left-out one", async () => {
+  const leftOutFor = { letters: "<b>kk</b>", exampleWritten: "ka" };
+  const p = await zazaki({}, { entries: [SH, spellingEntry("3", "k", ["ʃ"], { leftOutFor })] });
+  const [, notes] = rowsOf(p, "spelling");
+  assert.match(text(notes), /Left out of eDeng: it has one line for this entry and for “<b>kk<\/b>” as in “ka”/);
+});
+
+test("says what to do when a hand-edited file of eDeng still holds the entry", async () => {
+  const mine = soundEntry("1", "s", { mine: true });
+  const refusal = [409, { error: "held-by-hand", detail: "eDeng still holds it" }];
+  const p = await zazaki({ [`${ENTRIES}/1`]: refusal }, { entries: [mine] });
+  await named(p, "sound", "Withdraw s").listeners.click();
+  await named(p, "sound", "Yes, withdraw s").listeners.click();
+  assert.equal(p.status(),
+    "Not withdrawn: eDeng still holds it. Ask a maintainer to take it out of eDeng, then withdraw it again.");
+});
+
 test("reads a typed word and plays it", async () => {
   const p = await zazaki({}, { entries: [SPELLS_SH, SH] });
   p.element("try-word").value = "şa";

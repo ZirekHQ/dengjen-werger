@@ -132,6 +132,37 @@ class PackEntryControllerTest {
     }
 
     @Test
+    void aLeftOutSpellingNamesTheEntryThatHasItsLine() throws Exception {
+        var spelling = new PackEntry.Spelling(
+                UUID.randomUUID(),
+                "kmr",
+                UUID.randomUUID(),
+                SOUND.submittedAt(),
+                Optional.empty(),
+                "k",
+                List.of("k"),
+                "ka",
+                List.of("k"));
+        var view =
+                new EntryView(spelling, PackEntryStatus.APPROVED).leftOutFor(new EntryView.Holder("<b>kk</b>", "ka"));
+        when(service.list("kmr")).thenReturn(List.of(view));
+
+        mvc.perform(signedIn(get(ENTRIES), ""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].leftOutFor.letters").value("<b>kk</b>"))
+                .andExpect(jsonPath("$[0].leftOutFor.exampleWritten").value("ka"));
+    }
+
+    @Test
+    void aWithdrawalOfAnEntryThatAHandEditedFileHoldsIsAConflict() throws Exception {
+        when(service.withdraw(ACTIVE, SOUND.id())).thenReturn(Result.err(new EntryError.HeldByHand()));
+
+        mvc.perform(signedIn(delete(ENTRY), ""))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("held-by-hand"));
+    }
+
+    @Test
     void anEntryWhoseRuleWaitsForAMaintainerIsMarked() throws Exception {
         PackEntry.Sound other = new PackEntry.Sound(
                 UUID.randomUUID(),

@@ -14,7 +14,10 @@ import werger.domain.HandRule;
 import werger.domain.ListedHandRule;
 import werger.domain.SoundClass;
 
-/** The rules a maintainer adds to eDeng by hand. Rows are added and removed; only a confirmation updates one. */
+/**
+ * The rules a maintainer adds to eDeng by hand. A row waits until a maintainer confirms it or a run finds its sound in
+ * eDeng.
+ */
 public class HandRuleRepo {
     private final JdbcTemplate jdbc;
 
@@ -22,7 +25,7 @@ public class HandRuleRepo {
         this.jdbc = jdbc;
     }
 
-    /** Lists {@code rule} as waiting, unless the language already has it. */
+    /** Lists {@code rule} as waiting. A rule the language already has waits again if it was found in eDeng. */
     public void add(String language, HandRule rule) {
         switch (rule) {
             case HandRule.Letters(String letters, List<String> sounds) ->
@@ -32,12 +35,24 @@ public class HandRuleRepo {
         }
     }
 
+    // An upsert locks the stored row even when it changes nothing, so a confirmation would wait for the run.
     private void insert(String language, String kind, String key, String[] sounds, String soundClass) {
+        jdbc.update("""
+                update pack_hand_rules set found_at = null
+                where language_code = ? and kind = ?::pack_entry_kind and key = ?
+                and sounds is not distinct from ?::text[] and sound_class is not distinct from ?::sound_class
+                and found_at is not null
+                """, language, kind, key, sounds, soundClass);
         jdbc.update("""
                 insert into pack_hand_rules (language_code, kind, key, sounds, sound_class)
                 values (?, ?::pack_entry_kind, ?, ?, ?::sound_class)
                 on conflict (language_code, kind, key, sounds, sound_class) do nothing
                 """, language, kind, key, sounds, soundClass);
+    }
+
+    /** Records that eDeng holds the listed rule, so it stops waiting. */
+    public void markFound(UUID id) {
+        jdbc.update("update pack_hand_rules set found_at = now() where id = ? and found_at is null", id);
     }
 
     /** Every rule of the language, confirmed or not. */
@@ -48,7 +63,7 @@ public class HandRuleRepo {
     /** The rules of all languages that wait for a maintainer, oldest first. */
     public List<ListedHandRule> waiting() {
         return jdbc.query("""
-                select * from pack_hand_rules where confirmed_at is null
+                select * from pack_hand_rules where confirmed_at is null and found_at is null
                 order by listed_at, language_code, kind, key, id
                 """, HandRuleRepo::toListed);
     }
@@ -57,7 +72,8 @@ public class HandRuleRepo {
     public Set<HandRule> waiting(String language) {
         return jdbc
                 .query(
-                        "select * from pack_hand_rules where language_code = ? and confirmed_at is null",
+                        "select * from pack_hand_rules"
+                                + " where language_code = ? and confirmed_at is null and found_at is null",
                         HandRuleRepo::toListed,
                         language)
                 .stream()

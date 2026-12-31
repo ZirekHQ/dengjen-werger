@@ -10,6 +10,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -50,6 +51,7 @@ class HandRuleIT {
         String manifest = MANIFEST;
         Optional<String> words = Optional.of(WordFile.HEADER);
         final AtomicReference<String> proposed = new AtomicReference<>();
+        final AtomicReference<String> described = new AtomicReference<>("");
 
         @Override
         public Result<SourceError, Snapshot> current(String language) {
@@ -58,13 +60,15 @@ class HandRuleIT {
 
         @Override
         public Result<SourceError, Snapshot> beside(Snapshot pack, String name) {
-            return Result.ok(new Snapshot(words, pack.revision(), "drafts/x/" + name));
+            Optional<String> content = name.equals(WordFile.NAME) ? words : Optional.empty();
+            return Result.ok(new Snapshot(content, pack.revision(), "drafts/x/" + name));
         }
 
         @Override
         public Result<SourceError, URI> propose(
                 String language, Snapshot base, String file, String description, BooleanSupplier held) {
             proposed.set(file);
+            described.set(description);
             return Result.ok(URI.create("https://github.com/ZirekHQ/eDeng/pull/3"));
         }
 
@@ -253,16 +257,78 @@ class HandRuleIT {
         assertThat(waiting()).containsExactly(new HandRule.Phoneme("m", SoundClass.VOWEL));
     }
 
+    private static final String MANIFEST_WITH_SH = MANIFEST.replace("[\"m\"]", "[\"m\", \"ʃ\"]");
+
+    private void rejectTwiceAndChangeTheWordFile(PackEntry entry) {
+        reject(entry);
+        reject(entry);
+        approved(saved(spelling("y", "a", "ab")));
+        publish();
+    }
+
     @Test
-    void a_sound_that_reaches_the_inventory_leaves_the_list() {
+    void a_sound_found_in_the_inventory_is_listed_for_removal_when_its_entry_goes() {
+        PackEntry sh = approved(saved(sound("ʃ", SoundClass.CONSONANT, "shev")));
+        publishUpToDate();
+        target.manifest = MANIFEST_WITH_SH;
+        publishUpToDate();
+        assertThat(waiting()).isEmpty();
+        assertThat(handRules.waitingFor(language)).isEmpty();
+
+        rejectTwiceAndChangeTheWordFile(sh);
+
+        assertThat(target.described.get()).contains("\nconsonant ʃ");
+    }
+
+    @Test
+    void a_sound_the_inventory_held_before_werger_asked_is_never_listed() {
+        target.manifest = MANIFEST_WITH_SH;
+        PackEntry sh = approved(saved(sound("ʃ", SoundClass.CONSONANT, "shev")));
+        publishUpToDate();
+
+        rejectTwiceAndChangeTheWordFile(sh);
+
+        assertThat(target.described.get()).isNotEmpty().doesNotContain("consonant ʃ");
+    }
+
+    @Test
+    void a_found_sound_that_leaves_the_inventory_waits_again() {
+        approved(saved(sound("ʃ", SoundClass.CONSONANT, "shev")));
+        publishUpToDate();
+        target.manifest = MANIFEST_WITH_SH;
+        publishUpToDate();
+        target.manifest = MANIFEST;
+
+        publishUpToDate();
+
+        assertThat(waiting()).containsExactly(SH);
+    }
+
+    @Test
+    void a_found_rule_does_not_wait_again_for_another_rule_with_the_same_key() {
+        rules.add(language, SH);
+        rules.add(language, X_IS_M);
+        rules.stored(language).forEach(listed -> rules.markFound(listed.id()));
+        HandRule vowel = new HandRule.Phoneme("ʃ", SoundClass.VOWEL);
+        HandRule otherSound = new HandRule.Letters("x", List.of("a"));
+
+        rules.add(language, vowel);
+        rules.add(language, otherSound);
+
+        assertThat(waiting()).containsExactlyInAnyOrder(vowel, otherSound);
+    }
+
+    @Test
+    void a_confirmed_sound_that_reaches_the_inventory_stays_stored_and_does_not_wait() {
         approved(saved(sound("ʃ", SoundClass.CONSONANT, "shev")));
         publishUpToDate();
         confirmAll();
-        target.manifest = MANIFEST.replace("[\"m\"]", "[\"m\", \"ʃ\"]");
+        target.manifest = MANIFEST_WITH_SH;
 
         publishUpToDate();
 
-        assertThat(rules.stored(language)).isEmpty();
+        assertThat(waiting()).isEmpty();
+        assertThat(rules.stored(language)).extracting(ListedHandRule::rule).containsExactly(SH);
     }
 
     @Test
@@ -485,9 +551,8 @@ class HandRuleIT {
     }
 
     private <T> T onAnotherThread(Supplier<T> work) throws InterruptedException, ExecutionException, TimeoutException {
-        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            return executor.submit(work::get).get(10, TimeUnit.SECONDS);
-        }
+        // Closing an executor would wait without a limit for work that the caller's open transaction blocks.
+        return CompletableFuture.supplyAsync(work, Thread::startVirtualThread).get(10, TimeUnit.SECONDS);
     }
 
     @Test

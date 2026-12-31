@@ -88,7 +88,8 @@ class PackPublisherIT {
         @Override
         public Result<SourceError, Snapshot> beside(Snapshot pack, String name) {
             onBeside.run();
-            return Result.ok(new Snapshot(words, pack.revision(), "drafts/beside/" + name));
+            Optional<String> file = name.equals(WordFile.NAME) ? words : Optional.empty();
+            return Result.ok(new Snapshot(file, pack.revision(), "drafts/beside/" + name));
         }
 
         @Override
@@ -451,7 +452,8 @@ class PackPublisherIT {
                 new AccountGuard(new UserRepo(fixture.jdbc()), fixture.transactions()),
                 Clock.systemUTC(),
                 _ -> {},
-                landing);
+                landing,
+                _ -> java.util.Optional.of(false));
     }
 
     @Test
@@ -617,7 +619,8 @@ class PackPublisherIT {
                 new AccountGuard(new UserRepo(jdbc), transactions),
                 Clock.systemUTC(),
                 _ -> {},
-                new OneAtATimeLandingCheck(onPool::recordLanded, Duration.ofSeconds(10)));
+                new OneAtATimeLandingCheck(onPool::recordLanded, Duration.ofSeconds(10)),
+                onPool::heldByHand);
     }
 
     private static <T> Duration slowestProbe(JdbcTemplate jdbc, List<Future<T>> running) {

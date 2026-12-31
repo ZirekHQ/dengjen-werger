@@ -1,29 +1,42 @@
 package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static werger.service.PackEntries.spelling;
 import static werger.service.PackEntries.vowel;
 
 import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Contributor;
 import werger.domain.Credit;
+import werger.domain.HandRule;
+import werger.domain.ListedHandRule;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
 import werger.domain.PackRow;
 import werger.domain.ReviewState;
+import werger.domain.SoundClass;
 import werger.ports.PackTarget;
 import werger.ports.Result;
 import werger.ports.SourceError;
@@ -73,6 +86,18 @@ class WordPublisherTest {
             return List.copyOf(rows);
         }
 
+        java.util.Map<UUID, UUID> leftOut = java.util.Map.of();
+
+        @Override
+        public java.util.Map<UUID, UUID> leftOut(String language) {
+            return leftOut;
+        }
+
+        @Override
+        public void storeLeftOut(String language, java.util.Map<UUID, UUID> inFavor) {
+            leftOut = inFavor;
+        }
+
         @Override
         public void store(PackRow row) {
             settled.add(row.entry().id());
@@ -83,6 +108,7 @@ class WordPublisherTest {
     private static final class StubTarget implements PackTarget {
         Optional<String> words = Optional.of(HEADER);
         String manifest = MANIFEST;
+        Optional<String> handWords = Optional.empty();
         Optional<SourceError> wordsFailure = Optional.empty();
         final List<String> read = new ArrayList<>();
         final List<String> proposed = new ArrayList<>();
@@ -98,6 +124,9 @@ class WordPublisherTest {
         @Override
         public Result<SourceError, Snapshot> beside(Snapshot base, String name) {
             read.add(name + "@" + base.revision());
+            if (name.equals("words.tsv")) {
+                return Result.ok(new Snapshot(handWords, base.revision(), "crates/edeng-zxx/pack/words.tsv"));
+            }
             return wordsFailure
                     .<Result<SourceError, Snapshot>>map(Result::err)
                     .orElseGet(() -> Result.ok(new Snapshot(words, base.revision(), WORDS_PATH)));
@@ -180,6 +209,310 @@ class WordPublisherTest {
                         outcome -> outcome);
     }
 
+    private static final String LISTED = "Already in `words.tsv`, so left out of `volunteers.tsv`:";
+    private static final String CONFLICT = "Conflicts with `words.tsv` (same word and condition, other sounds)";
+    private static final String REMOVE = "Rules to remove from the hand-written rules, as no entry asks for them:";
+
+    private static final String RULED = MANIFEST + """
+            [[pass]]
+            type = "letters"
+
+            [[pass.rule]]
+            match = "K"
+            sounds = "k"
+            """;
+
+    private static String handList(String... rows) {
+        return "written\tsay\tnote\twhen\n" + String.join("\n", rows) + "\n";
+    }
+
+    @Test
+    void a_word_that_the_hand_written_list_has_is_left_out_and_named() {
+        approved(word("k", "ka", "k", "a"));
+        approved(word("t", "te", "t", "e"));
+        target.handWords = Optional.of(handList("ka\t/ka/\tnote\t"));
+
+        var outcome = publish();
+
+        assertThat(target.proposed).containsExactly(HEADER + "te\t/te/\t\n");
+        assertThat(target.descriptions.getFirst())
+                .contains(LISTED + "\nka /ka/")
+                .doesNotContain(CONFLICT, "Left out of the pack:", REMOVE);
+        assertThat(((PackPublication.Proposed) outcome).entries()).hasSize(1);
+        assertThat(entries.settled).isEmpty();
+    }
+
+    @Test
+    void a_word_with_other_sounds_in_the_hand_written_list_is_named_as_a_conflict() {
+        approved(word("k", "ka", "k", "a"));
+        approved(word("t", "te", "t", "e"));
+        target.handWords = Optional.of("written\tsay\tnote\n\nka\t/ke/\t\n");
+
+        publish();
+
+        assertThat(target.proposed).containsExactly(HEADER + "te\t/te/\t\n");
+        assertThat(target.descriptions.getFirst())
+                .contains(CONFLICT)
+                .contains("ka /ka/, `words.tsv` has /ke/")
+                .doesNotContain(LISTED, "Left out of the pack:");
+    }
+
+    @Test
+    void a_hand_written_row_with_a_condition_does_not_leave_the_word_out() {
+        approved(word("k", "ka", "k", "a"));
+        target.handWords = Optional.of(handList("ka\t/ke/\t\tprev=te"));
+
+        publish();
+
+        assertThat(target.proposed).containsExactly(HEADER + "ka\t/ka/\t\n");
+        assertThat(target.descriptions.getFirst()).doesNotContain(LISTED, CONFLICT);
+    }
+
+    @Test
+    void a_word_the_loader_would_refuse_is_not_named_as_in_the_hand_written_list() {
+        approved(word("k", "ka", "x"));
+        approved(word("t", "te", "t", "e"));
+        target.handWords = Optional.of(handList("ka\t/x/\t\t"));
+
+        publish();
+
+        assertThat(target.descriptions.getFirst())
+                .contains("Left out of the pack:")
+                .doesNotContain(LISTED, CONFLICT);
+    }
+
+    @Test
+    void a_reading_in_another_unicode_form_is_the_same_reading() {
+        target.manifest = MANIFEST.replace("\"a\"", "\"ã\"");
+        approved(word("k", "ka", "k", "ã"));
+        approved(word("t", "te", "t", "e"));
+        target.handWords = Optional.of(handList("ka\t/ka\u0303/\t\t"));
+
+        publish();
+
+        assertThat(target.descriptions.getFirst()).contains(LISTED).doesNotContain(CONFLICT);
+    }
+
+    @Test
+    void nothing_is_proposed_when_the_hand_written_list_has_every_word() {
+        approved(word("k", "ka", "k", "a"));
+        target.handWords = Optional.of(handList("ka\t/ka/\t\t"));
+
+        assertThat(publish()).isInstanceOf(PackPublication.UpToDate.class);
+        assertThat(target.proposed).isEmpty();
+    }
+
+    private HandRuleRepo confirmed(ListedHandRule... listed) {
+        HandRuleRepo repo = mock(HandRuleRepo.class);
+        when(repo.stored("zxx")).thenReturn(List.of(listed));
+        return repo;
+    }
+
+    private static ListedHandRule listed(HandRule rule) {
+        return new ListedHandRule(UUID.randomUUID(), "zxx", rule);
+    }
+
+    private void publishWith(HandRuleRepo repo) {
+        new PackPublisher(entries, repo, target, NoTransactions.template(), new StubLock()).publish("zxx");
+    }
+
+    @Test
+    void a_confirmed_rule_that_eDeng_holds_without_a_live_entry_is_listed_for_removal() {
+        target.manifest = RULED;
+        approved(word("t", "te", "t", "e"));
+        var letters = listed(new HandRule.Letters("k", List.of("k")));
+        var sound = listed(new HandRule.Phoneme("a", SoundClass.VOWEL));
+        var repo = confirmed(letters, sound);
+
+        publishWith(repo);
+
+        assertThat(target.descriptions.getFirst()).contains(REMOVE, "\nspelling k -> k", "\nvowel a");
+        verify(repo, never()).remove(any());
+    }
+
+    @Test
+    void the_text_follows_the_rules_while_the_proposed_file_stays_the_same() {
+        target.manifest = RULED;
+        approved(word("t", "te", "t", "e"));
+        publish();
+
+        publishWith(confirmed(listed(new HandRule.Phoneme("a", SoundClass.VOWEL))));
+
+        assertThat(target.proposed.getLast()).isEqualTo(target.proposed.getFirst());
+        assertThat(target.descriptions.getFirst()).doesNotContain(REMOVE);
+        assertThat(target.descriptions.getLast()).contains(REMOVE);
+    }
+
+    @Test
+    void an_unconfirmed_letter_rule_that_eDeng_holds_is_not_listed_for_removal() {
+        target.manifest = RULED;
+        approved(word("t", "te", "t", "e"));
+        var letters = listed(new HandRule.Letters("k", List.of("k")));
+        HandRuleRepo repo = confirmed(letters);
+        when(repo.waiting("zxx")).thenReturn(Set.of(letters.rule()));
+
+        publishWith(repo);
+
+        verify(repo).removeUnconfirmed(letters.id());
+        verify(repo, never()).markFound(any());
+        assertThat(target.descriptions.getFirst()).doesNotContain(REMOVE);
+    }
+
+    @Test
+    void a_rule_that_a_live_entry_needs_is_not_listed_for_removal() {
+        target.manifest = RULED;
+        row(word("k", "ko", "k"), PackEntryStatus.PENDING_REVIEW, false);
+        approved(word("t", "te", "t", "e"));
+        var letters = listed(new HandRule.Letters("k", List.of("k")));
+
+        publishWith(confirmed(letters));
+
+        assertThat(target.descriptions.getFirst()).doesNotContain(REMOVE);
+    }
+
+    private String textWith(PackEntry.Spelling live, HandRule confirmed) {
+        row(live, PackEntryStatus.PENDING_REVIEW, false);
+        approved(word("t", "te", "t", "e"));
+        publishWith(confirmed(listed(confirmed)));
+        return target.descriptions.getFirst();
+    }
+
+    @Test
+    void a_sound_that_a_live_reading_or_letter_rule_uses_is_not_listed_for_removal() {
+        var sound = new HandRule.Phoneme("a", SoundClass.VOWEL);
+        var reading = PackEntries.spelling("k", List.of("k"), "ka", List.of("k", "ˈa"));
+        var rule = PackEntries.spelling("a", List.of("a"), "te", List.of("t", "e"));
+
+        assertThat(textWith(reading, sound)).doesNotContain(REMOVE);
+        entries.rows.clear();
+        target.descriptions.clear();
+        assertThat(textWith(rule, sound)).doesNotContain(REMOVE);
+    }
+
+    @Test
+    void a_sound_of_a_reading_with_two_groups_in_another_unicode_form_is_not_listed_for_removal() {
+        target.manifest = MANIFEST.replace("\"a\"", "\"a\u0303\"");
+        var live = PackEntries.spelling("k", List.of("k"), "ka", List.of("k", " ", "ã"));
+
+        assertThat(textWith(live, new HandRule.Phoneme("ã", SoundClass.VOWEL))).doesNotContain(REMOVE);
+    }
+
+    @Test
+    void a_sound_of_a_live_reading_that_waits_for_another_sound_is_not_listed_for_removal() {
+        var live = PackEntries.spelling("k", List.of("k"), "kaj", List.of("k", "a", "ʒ"));
+
+        assertThat(textWith(live, new HandRule.Phoneme("a", SoundClass.VOWEL))).doesNotContain(REMOVE);
+        entries.rows.clear();
+        target.descriptions.clear();
+        target.manifest = MANIFEST.replace("\"e\"]", "\"e\", \"o\"]");
+        assertThat(textWith(live, new HandRule.Phoneme("o", SoundClass.VOWEL))).contains(REMOVE, "\nvowel o");
+    }
+
+    @Test
+    void a_sound_that_a_live_reading_has_only_inside_a_longer_one_is_listed_for_removal() {
+        target.manifest = MANIFEST.replace("\"t\"]", "\"t\", \"s\", \"ts\"]");
+
+        assertThat(textWith(word("c", "ce", "ts", "e"), new HandRule.Phoneme("s", SoundClass.CONSONANT)))
+                .contains(REMOVE, "\nconsonant s");
+    }
+
+    @Test
+    void a_sound_that_a_live_reading_uses_in_the_other_class_is_listed_for_removal() {
+        target.manifest = MANIFEST.replace("\"e\"]", "\"e\", \"k\"]");
+
+        assertThat(textWith(word("k", "ke", "k", "e"), new HandRule.Phoneme("k", SoundClass.VOWEL)))
+                .contains(REMOVE, "\nvowel k");
+    }
+
+    @Test
+    void a_letter_rule_that_a_live_entry_has_in_another_form_is_not_listed_for_removal() {
+        target.manifest = RULED.replace("sounds = \"k\"", "sounds = \"kt\"");
+
+        assertThat(textWith(word("k", "ko", "kt"), new HandRule.Letters("K", List.of("k", "t"))))
+                .doesNotContain(REMOVE);
+        entries.rows.clear();
+        target.descriptions.clear();
+        assertThat(textWith(word("K", "ko", "k", "t"), new HandRule.Letters("k", List.of("kt"))))
+                .doesNotContain(REMOVE);
+    }
+
+    @Test
+    void a_sound_that_a_live_reading_has_in_two_parts_is_not_listed_for_removal() {
+        target.manifest = MANIFEST.replace("\"a\"", "\"\u00e3\"");
+        var live = PackEntries.spelling("k", List.of("k"), "ka", List.of("k", "a", "\u0303"));
+
+        assertThat(textWith(live, new HandRule.Phoneme("\u00e3", SoundClass.VOWEL)))
+                .doesNotContain(REMOVE);
+    }
+
+    @Test
+    void a_word_of_two_letter_rules_is_named_once_beside_the_hand_written_list() {
+        approved(word("k", "ka", "k", "a"));
+        approved(word("a", "ka", "k", "a"));
+        approved(word("t", "te", "t", "e"));
+        target.handWords = Optional.of(handList("ka\t/ka/\t\t"));
+
+        publish();
+
+        assertThat(target.descriptions.getFirst()).containsOnlyOnce("\nka /ka/\n");
+    }
+
+    @Test
+    void a_conflict_of_two_letter_rules_is_named_once() {
+        approved(word("k", "ka", "k", "a"));
+        approved(word("a", "ka", "k", "a"));
+        approved(word("t", "te", "t", "e"));
+        target.handWords = Optional.of(handList("ka\t/ke/\t\t"));
+
+        publish();
+
+        assertThat(target.descriptions.getFirst()).containsOnlyOnce("ka /ka/, `words.tsv` has /ke/");
+    }
+
+    @Test
+    void a_reading_is_not_left_out_for_another_one_that_the_hand_written_list_replaces() {
+        approved(word("k", "ka", "k", "a"));
+        approved(word("t", "ka", "t", "a"));
+        target.handWords = Optional.of(handList("ka\t/ka/\t\t"));
+
+        publish();
+
+        assertThat(entries.leftOut).isEmpty();
+    }
+
+    @Test
+    void a_confirmed_rule_that_is_gone_from_eDeng_is_dropped_and_not_listed() {
+        target.manifest = RULED;
+        approved(word("t", "te", "t", "e"));
+        var gone = listed(new HandRule.Phoneme("o", SoundClass.VOWEL));
+        var repo = confirmed(gone);
+
+        publishWith(repo);
+
+        verify(repo).remove(gone.id());
+        assertThat(target.descriptions.getFirst()).doesNotContain(REMOVE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "type = \"letters\"\n[[pass.rule]]\nleft = [\"a\"]",
+                "type = \"letters\"\n[[pass.rule]]\nright = [\"a\"]",
+                "type = \"letters\"\n[[pass.rule]]\nscope = \"word\"",
+                "type = \"stress\"\n[[pass.rule]]"
+            })
+    void a_rule_with_a_context_or_in_another_pass_is_not_the_confirmed_letter_rule(String pass) {
+        target.manifest = MANIFEST + "\n[[pass]]\n" + pass + "\nmatch = \"m\"\nsounds = \"m\"\n";
+        approved(word("t", "te", "t", "e"));
+        var letters = listed(new HandRule.Letters("m", List.of("m")));
+        var repo = confirmed(letters);
+
+        publishWith(repo);
+
+        verify(repo).remove(letters.id());
+        assertThat(target.descriptions.getFirst()).doesNotContain(REMOVE);
+    }
+
     @Test
     void approved_words_are_proposed_to_the_word_file_beside_the_manifest_sorted() {
         PackEntry ke = approved(word("k", "ke", "k", "e"));
@@ -187,12 +520,64 @@ class WordPublisherTest {
 
         assertThat(publish()).isInstanceOf(PackPublication.Proposed.class);
 
-        assertThat(target.read).containsExactly("volunteers.tsv@main-sha");
+        assertThat(target.read).containsExactly("volunteers.tsv@main-sha", "words.tsv@main-sha");
         assertThat(target.paths).containsExactly(WORDS_PATH);
         assertThat(target.proposed).containsExactly(HEADER + "ka\t/kˈa/\t\nke\t/ke/\t\n");
         assertThat(entries.settled).isEmpty();
         assertThat(target.proposed.getFirst()).doesNotContain("[inventory]", "written by hand");
         assertThat(publish()).isEqualTo(new PackPublication.Proposed(PULL, List.of(ke.id(), ka.id())));
+    }
+
+    @Test
+    void a_word_left_out_of_the_word_file_is_stored_until_the_cause_is_gone() {
+        PackEntry first = approved(word("k", "ka", "k", "a"));
+        PackEntry second = approved(word("t", "ka", "t", "a"));
+
+        publish();
+
+        assertThat(entries.leftOut).containsExactly(java.util.Map.entry(first.id(), second.id()));
+        entries.rows.removeIf(row -> row.entry().id().equals(second.id()));
+        publish();
+        assertThat(entries.leftOut).isEmpty();
+    }
+
+    @Test
+    void a_pack_that_nothing_can_be_published_beside_leaves_nothing_out() {
+        approved(word("k", "ka", "k", "a"));
+        entries.leftOut = java.util.Map.of(UUID.randomUUID(), UUID.randomUUID());
+        target.words = Optional.empty();
+
+        publish();
+
+        assertThat(entries.leftOut).isEmpty();
+    }
+
+    @Test
+    void an_approved_sound_that_a_maintainer_listed_by_hand_stops_waiting_for_a_hand_rule() {
+        HandRuleRepo repo = mock(HandRuleRepo.class);
+        Map<UUID, ListedHandRule> waiting = new LinkedHashMap<>();
+        doAnswer(call -> {
+                    var listed = new ListedHandRule(UUID.randomUUID(), "zxx", call.getArgument(1));
+                    waiting.put(listed.id(), listed);
+                    return null;
+                })
+                .when(repo)
+                .add(eq("zxx"), any());
+        doAnswer(call -> waiting.remove(call.<UUID>getArgument(0))).when(repo).remove(any());
+        doAnswer(call -> waiting.remove(call.<UUID>getArgument(0))).when(repo).markFound(any());
+        when(repo.stored("zxx")).thenAnswer(_ -> List.copyOf(waiting.values()));
+        var run = new PackPublisher(entries, repo, target, NoTransactions.template(), new StubLock());
+        approved(PackEntries.vowel("o"));
+
+        run.publish("zxx");
+        assertThat(waiting.values())
+                .extracting(ListedHandRule::rule)
+                .containsExactly(new HandRule.Phoneme("o", SoundClass.VOWEL));
+        target.manifest = MANIFEST.replace("\"e\"]", "\"e\", \"o\"]");
+        run.publish("zxx");
+        assertThat(waiting).isEmpty();
+        run.publish("zxx");
+        assertThat(waiting).isEmpty();
     }
 
     @Test

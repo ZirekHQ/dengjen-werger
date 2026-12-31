@@ -80,6 +80,28 @@ class LandingCheckWiringTest {
     }
 
     @Test
+    void a_withdrawal_asks_the_publisher_what_a_hand_edited_file_holds() {
+        User user = new User(
+                UUID.randomUUID(),
+                "subject",
+                Role.CONTRIBUTOR,
+                UserStatus.ACTIVE,
+                ZoneId.of("UTC"),
+                Optional.empty(),
+                Optional.empty(),
+                false);
+        PackEntry entry = new PackEntry.Sound(
+                UUID.randomUUID(), "zza", user.id(), Instant.now(), Optional.empty(), "a", SoundClass.VOWEL, "av");
+        when(entries.find(any())).thenReturn(Optional.of(new EntryView(entry, PackEntryStatus.APPROVED)));
+        when(entries.reviewState(entry.id()))
+                .thenReturn(Optional.of(new ReviewState(PackEntryStatus.APPROVED, Optional.empty(), 1, false)));
+        when(PUBLISHER.recordLanded("zza")).thenReturn(true);
+        when(PUBLISHER.heldByHand(entry)).thenReturn(Optional.of(true));
+
+        assertThat(service.withdraw(user, entry.id())).isEqualTo(Result.err(new EntryError.HeldByHand()));
+    }
+
+    @Test
     void the_wired_check_runs_one_call_at_a_time() throws Exception {
         var entered = new Semaphore(0);
         var release = new CountDownLatch(1);

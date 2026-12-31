@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -13,14 +14,21 @@ import org.slf4j.LoggerFactory;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.toml.TomlMapper;
+import werger.domain.HandRule;
 import werger.domain.PackEntry;
+import werger.domain.SoundClass;
 
 /**
  * What eDeng's word list loader accepts in a pack, and which words it takes for one. The rules repeat
  * {@code crates/edeng/src/lexicon.rs} and {@code fold.rs} in eDeng, which refuses a whole pack for one row that breaks
  * them. They come from the pack's manifest, which Werger reads and never writes.
  */
-record WordRules(PackInventory inventory, Optional<String> alphabet, Map<Integer, String> folds, String joiners) {
+record WordRules(
+        PackInventory inventory,
+        Optional<String> alphabet,
+        Map<Integer, String> folds,
+        String joiners,
+        Set<HandRule> letterRules) {
     private static final int MAX_WRITTEN = 64;
     private static final int MAX_SAY = 128;
     private static final Logger LOG = LoggerFactory.getLogger(WordRules.class);
@@ -43,8 +51,9 @@ record WordRules(PackInventory inventory, Optional<String> alphabet, Map<Integer
         Optional<String> alphabet = string(fold.path("alphabet")).map(WordRules::lower);
         Map<Integer, String> folds = folds(fold.path("map"));
         String joiners = string(manifest.path("tokens").path("joiners")).orElse("");
+        Set<HandRule> rules = letterRules(manifest);
         return vowels.flatMap(
-                v -> consonants.map(c -> new WordRules(new PackInventory(v, c), alphabet, folds, joiners)));
+                v -> consonants.map(c -> new WordRules(new PackInventory(v, c), alphabet, folds, joiners, rules)));
     }
 
     private static Map<Integer, String> folds(JsonNode map) {
@@ -82,10 +91,15 @@ record WordRules(PackInventory inventory, Optional<String> alphabet, Map<Integer
         // The two slashes count towards the limit.
         boolean fits = said.codePointCount(0, said.length()) + 2 <= MAX_SAY
                 && said.codePoints().noneMatch(Character::isISOControl);
-        List<String> groups = Stream.of(said.split("\\p{IsWhite_Space}+"))
+        List<String> groups = groups(said);
+        return fits && !groups.isEmpty() && groups.stream().allMatch(inventory::splits);
+    }
+
+    /** The runs of a reading without whitespace. */
+    static List<String> groups(String said) {
+        return Stream.of(said.split("\\p{IsWhite_Space}+"))
                 .filter(group -> !group.isEmpty())
                 .toList();
-        return fits && !groups.isEmpty() && groups.stream().allMatch(inventory::splits);
     }
 
     private boolean isWord(String text) {
@@ -108,7 +122,44 @@ record WordRules(PackInventory inventory, Optional<String> alphabet, Map<Integer
      * it to.
      */
     String key(PackEntry.Spelling spelling) {
-        String written = spelling.exampleWritten();
+        return key(spelling.exampleWritten());
+    }
+
+    /** Whether the manifest has this sound, or this letter rule without a context. */
+    boolean holds(HandRule rule) {
+        HandRule compared = comparable(rule);
+        return switch (compared) {
+            case HandRule.Phoneme _ -> HandRules.sounds(inventory).contains(compared);
+            case HandRule.Letters _ -> letterRules.contains(compared);
+        };
+    }
+
+    /** The form in which two rules are equal when eDeng reads them as one: any case, the sounds joined, in NFC. */
+    static HandRule comparable(HandRule rule) {
+        return switch (rule) {
+            case HandRule.Phoneme(String symbol, SoundClass soundClass) ->
+                new HandRule.Phoneme(nfc(symbol), soundClass);
+            case HandRule.Letters(String letters, List<String> sounds) -> letterRule(letters, String.join("", sounds));
+        };
+    }
+
+    private static HandRule letterRule(String letters, String sounds) {
+        return new HandRule.Letters(lower(letters), List.of(nfc(sounds)));
+    }
+
+    private static Set<HandRule> letterRules(JsonNode manifest) {
+        return manifest.path("pass")
+                .valueStream()
+                .filter(pass -> string(pass.path("type")).equals(Optional.of("letters")))
+                .flatMap(pass -> pass.path("rule").valueStream())
+                .filter(rule -> !rule.has("left") && !rule.has("right") && !rule.has("scope"))
+                .map(rule -> letterRule(
+                        string(rule.path("match")).orElse(""),
+                        string(rule.path("sounds")).orElse("")))
+                .collect(Collectors.toSet());
+    }
+
+    String key(String written) {
         return written.codePoints().anyMatch(Character::isUpperCase)
                 ? "exact:" + exact(written)
                 : "folded:" + fold(written);

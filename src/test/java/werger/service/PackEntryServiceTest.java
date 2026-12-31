@@ -574,8 +574,23 @@ class PackEntryServiceTest {
     }
 
     private PackEntryService checking(LandingCheck landing) {
+        return checking(landing, _ -> Optional.of(false));
+    }
+
+    private PackEntryService checking(LandingCheck landing, HandCheck byHand) {
         return new PackEntryService(
-                entries, NoTransactions.accounts(), Clock.fixed(NOW, ZoneOffset.UTC), language -> {}, landing);
+                entries, NoTransactions.accounts(), Clock.fixed(NOW, ZoneOffset.UTC), language -> {}, landing, byHand);
+    }
+
+    @Test
+    void an_entry_that_a_hand_edited_file_holds_or_may_hold_is_not_withdrawn() {
+        PackEntry waiting = saved(SPEAKER, "ç");
+        entries.set(waiting.id(), PackEntryStatus.APPROVED);
+
+        assertThat(checking(_ -> true, _ -> Optional.of(true)).withdraw(SPEAKER, waiting.id()))
+                .isEqualTo(Result.err(new EntryError.HeldByHand()));
+        assertThat(checking(_ -> true, _ -> Optional.empty()).withdraw(SPEAKER, waiting.id()))
+                .isEqualTo(Result.err(new EntryError.PackUnchecked()));
     }
 
     @Test
@@ -588,6 +603,43 @@ class PackEntryServiceTest {
                 .withdraw(SPEAKER, waiting.id());
 
         assertThat(result).isInstanceOf(Result.Ok.class);
+    }
+
+    @Test
+    void a_rejected_first_round_entry_that_is_listed_by_hand_is_withdrawn() {
+        var sound = new PackEntry.Sound(
+                UUID.randomUUID(),
+                "kmr",
+                UUID.randomUUID(),
+                Instant.EPOCH,
+                Optional.empty(),
+                "a",
+                SoundClass.VOWEL,
+                "av");
+        service.save(SPEAKER, sound);
+        UUID soundId = entries.rows.keySet().iterator().next();
+        PackEntry spelling = saved(SPEAKER, "ç");
+        entries.set(soundId, PackEntryStatus.REJECTED);
+        entries.set(spelling.id(), PackEntryStatus.REJECTED);
+        PackEntryService listedByHand = checking(
+                language -> {
+                    throw new AssertionError("no pull request ever held this entry");
+                },
+                _ -> Optional.of(true));
+
+        for (UUID id : List.of(soundId, spelling.id())) {
+            assertThat(listedByHand.withdraw(SPEAKER, id)).isInstanceOf(Result.Ok.class);
+        }
+    }
+
+    @Test
+    void a_rejected_second_round_entry_is_still_refused_while_it_is_listed_by_hand() {
+        PackEntry rejected = saved(SPEAKER, "ç");
+        entries.set(rejected.id(), PackEntryStatus.REJECTED);
+        entries.rounds.put(rejected.id(), 2);
+
+        assertThat(checking(_ -> true, _ -> Optional.of(true)).withdraw(SPEAKER, rejected.id()))
+                .isEqualTo(Result.err(new EntryError.HeldByHand()));
     }
 
     @Test

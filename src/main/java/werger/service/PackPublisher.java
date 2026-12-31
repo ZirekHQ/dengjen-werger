@@ -1,11 +1,14 @@
 package werger.service;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -17,6 +20,7 @@ import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Contributor;
 import werger.domain.Credit;
+import werger.domain.HandRule;
 import werger.domain.PackEntry;
 import werger.domain.PackRow;
 import werger.ports.PackLock;
@@ -87,6 +91,11 @@ public class PackPublisher {
         }
     }
 
+    /** As {@link HandCheck#holds}: whether a file a maintainer edited still holds {@code entry}. */
+    public Optional<Boolean> heldByHand(PackEntry entry) {
+        return new HandEdits(target, entries).holds(entry);
+    }
+
     private boolean recordLocked(String language) {
         return settleFromMain(language)
                 .fold(
@@ -104,7 +113,10 @@ public class PackPublisher {
 
     private Result<SourceError, PackPublication> proposeFrom(String language, Main main, BooleanSupplier held) {
         return switch (main) {
-            case Main.Foreign(String file) -> nothingToPropose(language, new PackPublication.Foreign(file), held);
+            case Main.Foreign(String file) -> {
+                recordLeftOut(language, Map.of());
+                yield nothingToPropose(language, new PackPublication.Foreign(file), held);
+            }
             case Main.Words found -> proposeWords(language, found.words(), found.rules(), held);
             case Main.Manifest manifest -> {
                 handRules.clear(language);
@@ -181,22 +193,41 @@ public class PackPublisher {
 
     private Result<SourceError, PackPublication> proposeWords(
             String language, PackTarget.Snapshot words, WordRules rules, BooleanSupplier held) {
-        WordList list = listHandRules(language, rules);
+        return target.beside(words, HandList.NAME)
+                .<Result<SourceError, PackPublication>>fold(
+                        Result::err,
+                        file -> proposeWords(language, words, rules, HandList.of(file.content(), rules), held));
+    }
+
+    private Result<SourceError, PackPublication> proposeWords(
+            String language, PackTarget.Snapshot words, WordRules rules, HandList hand, BooleanSupplier held) {
+        Listed listed = listHandRules(language, rules);
+        HandList.Split split = hand.applied(listed.list(), rules);
+        WordList list = split.list();
+        recordLeftOut(language, leftOutOfWords(list, rules));
         if (words.content().equals(Optional.of(list.content()))) {
             return nothingToPropose(language, new PackPublication.UpToDate(), held);
         }
         String description = PackDescription.ofWords(
-                list.rows(), list.leftOut(), contributorsOf(language, list.written()), borrowedVoice(language, words));
+                split, listed.removals(), contributorsOf(language, list.written()), borrowedVoice(language, words));
         return send(language, words, list.content(), description, list.waiting(), held);
     }
 
+    private static Map<UUID, UUID> leftOutOfWords(WordList list, WordRules rules) {
+        List<PackEntry> ruled = list.ruled().stream().map(PackRow::entry).toList();
+        return LeftOut.of(list.rows(), ruled, rules::takes, rules::key, WordFile::row);
+    }
+
+    private record Listed(WordList list, List<HandRule> removals) {}
+
     /** The word list of the stored entries, with the rules it cannot hold brought up to date from the same read. */
-    private WordList listHandRules(String language, WordRules rules) {
+    private Listed listHandRules(String language, WordRules rules) {
         return Objects.requireNonNull(transactions.execute(status -> {
             List<PackRow> stored = entries.packRows(language);
             WordList list = WordList.of(stored, rules);
-            HandRules.of(stored, list.ruled(), rules.inventory()).update(language, handRules);
-            return list;
+            HandRules hand = HandRules.of(stored, list.ruled(), rules);
+            hand.update(language, handRules);
+            return new Listed(list, hand.removable(language, handRules));
         }));
     }
 
@@ -204,6 +235,7 @@ public class PackPublisher {
             String language, PackTarget.Snapshot snapshot, Optional<ExistingPack> existing, BooleanSupplier held) {
         List<PackRow> inPack = PackRows.inPack(entries.packRows(language));
         List<PackEntry> kept = PackFile.kept(entriesOf(inPack));
+        recordLeftOut(language, leftOutOfManifest(inPack, kept));
         if (!PackFile.hasRule(kept)) {
             return nothingToPropose(language, new PackPublication.NoSpelling(), held);
         }
@@ -220,6 +252,31 @@ public class PackPublisher {
                 .filter(row -> existing.map(pack -> pack.holds(row.entry())).orElse(false))
                 .toList();
         return propose(language, snapshot, existing, rows, dropped, held);
+    }
+
+    private static Map<UUID, UUID> leftOutOfManifest(List<PackRow> inPack, List<PackEntry> kept) {
+        PackInventory inventory = PackInventory.of(entriesOf(inPack));
+        Function<PackEntry.Spelling, String> letters =
+                spelling -> spelling.letters().toLowerCase(Locale.ROOT);
+        return LeftOut.of(
+                inPack,
+                kept,
+                spelling -> PackFile.keeps(inventory, spelling),
+                letters,
+                spelling -> letters.apply(spelling)
+                        + spelling.sounds()
+                        + spelling.exampleWritten()
+                        + spelling.exampleSaid());
+    }
+
+    private void recordLeftOut(String language, Map<UUID, UUID> inFavor) {
+        if (entries.leftOut(language).equals(inFavor)) {
+            return;
+        }
+        transactions.executeWithoutResult(status -> {
+            entries.lockRows(language);
+            entries.storeLeftOut(language, inFavor);
+        });
     }
 
     private boolean upToDate(String language, ExistingPack pack, List<PackEntry> kept, List<PackRow> rows) {
@@ -247,7 +304,8 @@ public class PackPublisher {
             List<PackRow> dropped,
             BooleanSupplier held) {
         List<Contributor> people = contributorsOf(language, rows);
-        String content = PackFile.render(language, entriesOf(rows), header(existing, people));
+        Optional<ExistingPack> versioned = existing.map(pack -> pack.versionedFor(entriesOf(rows)));
+        String content = PackFile.render(language, entriesOf(rows), header(versioned, people));
         String description = PackDescription.of(rows, dropped, people, borrowedVoice(language, snapshot));
         List<UUID> waiting = rows.stream()
                 .filter(row -> !row.state().landed())
