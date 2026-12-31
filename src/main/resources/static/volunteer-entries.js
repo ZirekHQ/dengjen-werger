@@ -101,11 +101,23 @@ function reset(view) {
   resetReview(view);
 }
 
+// What the page says about consonants needs the module, also while the entries load or after they failed to.
+async function learnModule(view) {
+  const signedOut = view.ctx.signOutCheck();
+  const code = view.book.code;
+  const module = await view.ctx.soundModule();
+  if (!signedOut() && view.book.code === code) {
+    view.book.module = module;
+    draw(view);
+  }
+}
+
 function open(view, code) {
   if (view.book.code !== code) {
     reset(view);
     view.book.code = code;
     markLanguage(view.ctx, code);
+    void learnModule(view);
   }
   for (const kind of KINDS) {
     view.ctx.$(`${kind}-content`).hidden = !code;
