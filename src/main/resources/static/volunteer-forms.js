@@ -79,8 +79,10 @@ const path = (code, id) => `/languages/${code}/entries${id ? `/${id}` : ""}`;
 const written = (form, anyReading) => JSON.stringify(anyReading ? { ...form, exampleSaid: undefined } : form);
 
 /** Whether the form still holds what `request` took from it. A reading that nobody typed is the page's to fill. */
-export const unchanged = ({ $ }, book, { kind, editing, form }) => book.editing[kind] === editing
-  && written(form, !book.saidTyped) === written(typedForm($, kind), !book.saidTyped);
+export function unchanged({ $ }, book, { kind, editing, form, saidTyped }) {
+  const pageFills = !saidTyped && !book.saidTyped;
+  return book.editing[kind] === editing && written(form, pageFills) === written(typedForm($, kind), pageFills);
+}
 
 const withSaid = (request, said) =>
   (said === undefined ? request : { ...request, form: { ...request.form, exampleSaid: soundList(said) } });
@@ -97,7 +99,8 @@ async function post(ctx, book, request, signedOut) {
 /** Sends a checked form as a new entry, or in place of the one being changed. */
 export async function sendForm(ctx, book, kind) {
   const signedOut = ctx.signOutCheck();
-  const request = { code: book.code, kind, editing: book.editing[kind], form: typedForm(ctx.$, kind) };
+  const { code, saidTyped } = book;
+  const request = { code, kind, editing: book.editing[kind], form: typedForm(ctx.$, kind), saidTyped };
   const { problems, said } = await book.checked(request);
   if (signedOut() || book.code !== request.code) {
     return;

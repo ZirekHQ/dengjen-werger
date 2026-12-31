@@ -92,6 +92,48 @@ test("keeps a reading that is typed while the page fills it", async () => {
   assert.equal(p.element("spelling-said").value, "MINE");
 });
 
+/** Presses Save on a spelling with `said` as its typed reading, changes the field during the render. */
+async function changingTheReading(said, next) {
+  const slow = held();
+  const p = await zazaki({ [ENTRIES]: (init) => (init.method === undefined ? [200, [S]] : [201, {}]) });
+  fill(p, { ...SPELLING, "spelling-said": "" });
+  if (said) {
+    p.element("spelling-said").value = said;
+    await p.element("spelling-form").listeners.input({ target: p.element("spelling-said") });
+  }
+  p.routes[RENDER] = slow.route;
+  p.element("spelling-note").value = "n";
+  const pending = p.send("spelling-form");
+  await tick();
+  p.routes[RENDER] = rendered;
+  p.element("spelling-said").value = next;
+  const typing = p.element("spelling-form").listeners.input({ target: p.element("spelling-said") });
+  await settle();
+  slow.release([200, 'match = "x"\nsounds = "s"']);
+  await Promise.all([pending, typing]);
+  await settle();
+  return p;
+}
+
+for (const [how, said, next] of [["cleared", "s a", ""], ["typed", "", "s a"]]) {
+  test(`sends nothing when a reading is ${how} during the check of a save`, async () => {
+    const p = await changingTheReading(said, next);
+    assert.deepEqual(sent(p, ENTRIES), []);
+    assert.match(p.status(), /Nothing was sent: the form changed/);
+  });
+}
+
+test("refuses a draft whose rule does not load although its example needs a removed spelling", async () => {
+  const check = (pack) => JSON.stringify(["x", "y"].filter((rule) => pack.includes(`match = "${rule}"`)).slice(0, 1)
+    .map((rule) => ({ rule, message: `bad ${rule}` })));
+  const p = await zazaki({}, { edeng: edengWith({ check }), entries: [S, spellingEntry("3", "x", ["s"])] });
+  await type(p, "spelling", { ...SPELLING, "spelling-letters": "y", "spelling-example": "xy" });
+  assert.equal(p.element("spelling-problem").textContent, "bad y");
+  await p.send("spelling-form");
+  await settle();
+  assert.deepEqual(sent(p, ENTRIES), []);
+});
+
 test("keeps the reading when a later check cannot run", async () => {
   const p = await zazaki({}, { entries: [S] });
   await type(p, "spelling", { ...SPELLING, "spelling-said": "" });

@@ -28,28 +28,37 @@ const exampleFailures = ({ check_examples }, pack) =>
 const rowsNamed = (rows, rule) =>
   rows.filter(({ form }) => form.kind === "spelling" && lower(form.letters) === lower(rule));
 
-/** The spelling that left the pack and whose letters this row's example word needs. */
-const neededBy = ({ form }, removed) => form.kind === "spelling" && removed.find((gone) =>
-  gone.form.kind === "spelling" && lower(form.exampleWritten).includes(lower(gone.form.letters)));
+const spelled = (rows) => rows.filter(({ form }) => form.kind === "spelling");
 
-// A failure that only a removed spelling causes says so, and says nothing on the form's row.
-function explained(row, message, report) {
-  const gone = neededBy(row, report.removed);
-  if (!gone) {
-    return message;
-  }
-  const letters = gone.form.letters;
-  return row.isDraft ? undefined : `The example cannot be read until the spelling "${letters}" is corrected.`;
+// A longer spelling of the pack that holds the letters reads them, so they are not needed there.
+const needs = (word, letters, held) => held.filter((other) => other.includes(letters))
+  .reduce((rest, other) => rest.replaceAll(other, " "), lower(word)).includes(letters);
+
+/** For a pack, the letters of a spelling that it lacks and that a row's example word needs, or nothing. */
+function lacking(rows, pack, removed) {
+  const held = spelled(rows).filter(({ form }) => holds(pack, form)).map(({ form }) => lower(form.letters));
+  const gone = spelled([...removed, ...rows]).map(({ form }) => form.letters)
+    .filter((letters) => !held.includes(lower(letters)));
+  return ({ form }) => gone.find((letters) => needs(form.exampleWritten, lower(letters), held));
 }
 
-/** Puts each message under the rows of its rule, and answers those rows. */
-function blame(rows, found, report) {
+const cannotRead = (letters) => `The example cannot be read until the spelling "${letters}" is corrected.`;
+
+/** Says it under each row of the pack whose example cannot be read, and answers those rows. */
+function markUnread(rows, pack, report) {
+  const missing = lacking(rows, pack, report.removed);
+  const unread = spelled(rows).filter((row) => holds(pack, row.form) && missing(row));
+  unread.forEach((row) => add(report, row, cannotRead(missing(row))));
+  return new Set(unread);
+}
+
+/** Puts each message under the rows of its rule, unless `unread` holds the row, and answers those rows. */
+function blame(rows, found, report, unread = new Set()) {
   const blamed = new Set();
   for (const { rule, message } of found) {
     for (const row of rule ? rowsNamed(rows, rule) : []) {
-      const said = explained(row, message, report);
-      if (said && !report.problems.get(row.id)?.includes(said)) {
-        add(report, row, said);
+      if (!unread.has(row) && !report.problems.get(row.id)?.includes(message)) {
+        add(report, row, message);
       }
       blamed.add(row);
     }
@@ -124,7 +133,8 @@ async function oneRound(rows, tools, report) {
 // A pack that loads keeps every rule, so that one wrong reading does not spoil the examples of other rows.
 async function judgeExamples(rows, pack, tools, report) {
   const found = exampleFailures(tools.edeng, pack);
-  if (found.length && !blame(rows, found, report).length) {
+  const unread = markUnread(rows, pack, report);
+  if (found.length && !blame(rows, found, report, unread).length) {
     return unnamed(rows, found, tools, report);
   }
   report.pack = pack;
@@ -201,11 +211,19 @@ function phonemized({ edeng }, pack, word) {
   }
 }
 
-function standInAnswer(tools, rendered, forms) {
+// eDeng skips letters that no rule reads, so its answer would be short of a sound.
+function readFrom(tools, pack, forms, removed) {
   const standIn = forms.at(-1);
+  if (!holds(pack, standIn)) {
+    return { unread: OMITTED.spelling };
+  }
+  const letters = lacking(forms.map((form) => ({ form })), pack, removed)({ form: standIn });
+  return letters ? { unread: cannotRead(letters) } : phonemized(tools, pack, standIn.exampleWritten);
+}
+
+function standInAnswer(tools, rendered, forms, removed) {
   if (rendered.pack) {
-    return holds(rendered.pack, standIn)
-      ? phonemized(tools, rendered.pack, standIn.exampleWritten) : { unread: OMITTED.spelling };
+    return readFrom(tools, rendered.pack, forms, removed);
   }
   if (rendered.invalid === forms.length - 1) {
     return { unread: rendered.detail };
@@ -223,7 +241,7 @@ export async function readExample(rows, draft, tools) {
   const standIn = { ...draft.form, exampleSaid: draft.form.sounds };
   const forms = [...without(rest, removed).map((row) => row.form), standIn];
   try {
-    return standInAnswer(tools, await tools.render(forms), forms);
+    return standInAnswer(tools, await tools.render(forms), forms, removed);
   } catch (error) {
     tools.failed(error);
     return { unavailable: true };

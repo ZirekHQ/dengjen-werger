@@ -102,6 +102,45 @@ test("does not send a draft whose own example fails", async () => {
   assert.match(p.status(), /^Not sent: "a" is read "a", not "t"/);
 });
 
+/** Like `fromRequest`, and like /packs/render it leaves out a spelling of a sound that is not listed. */
+const leavingOut = (init) => {
+  const { entries } = JSON.parse(init.body);
+  const listed = entries.filter((entry) => entry.kind === "sound").map((entry) => entry.symbol);
+  const known = entries.filter((entry) => entry.kind !== "spelling" || entry.sounds.every((s) => listed.includes(s)));
+  return fromRequest({ body: JSON.stringify({ entries: known }) });
+};
+const LEFT_OUT = spelt("7", "s", "x", "a", ["a"]);
+const T = spelt("5", "t", "t", "ta", ["t", "a"]);
+const CANNOT_READ = 'The example cannot be read until the spelling "s" is corrected.';
+const pageLeavingOut = (entries) => zazaki({ ...VOICES, [RENDER]: leavingOut,
+  [SAVE]: (init) => (init.method === undefined ? [200, entries] : [201, {}]) }, { edeng: module });
+
+test("says that a stored example cannot be read while the server leaves out a spelling it needs", async () => {
+  const p = await pageLeavingOut([...SOUNDS, A, spelt("5", "t", "t", "tas", ["t", "a", "ʃ"]), LEFT_OUT]);
+  assert.equal(problemRows(p).length, 2);
+  assert.match(problemRows(p)[0], new RegExp(CANNOT_READ));
+  assert.doesNotMatch(problemRows(p).join(" "), /is read/);
+});
+
+for (const [how, said] of [["a typed reading", "t a ʃ"], ["no typed reading", ""]]) {
+  test(`does not send a draft with ${how} whose example needs a left-out spelling`, async () => {
+    const p = await pageLeavingOut([...SOUNDS, A, LEFT_OUT]);
+    await type(p, "spelling",
+      { "spelling-letters": "t", "spelling-sounds": "t", "spelling-example": "tas", "spelling-said": said });
+    assert.equal(p.element("spelling-problem").textContent, CANNOT_READ);
+    await p.send("spelling-form");
+    await settle();
+    assert.deepEqual(sent(p, SAVE), []);
+    assert.equal(p.status(), `Not sent: ${CANNOT_READ}`);
+  });
+}
+
+test("reads an example whose left-out letters belong to a longer spelling of the pack", async () => {
+  const p = await pageLeavingOut([...SOUNDS, A, T, spelt("8", "as", "a", "tas", ["t", "a"]), LEFT_OUT]);
+  assert.equal(problemRows(p).length, 1);
+  assert.doesNotMatch(problemRows(p)[0], /cannot be read/);
+});
+
 test("fills the reading with eDeng's own answer", async () => {
   const p = await zazaki({ [RENDER]: render }, { edeng: module, entries: ENTRIES });
   await type(p, "spelling", { "spelling-letters": "ş", "spelling-sounds": "ʃ", "spelling-example": "şat" });
