@@ -54,7 +54,7 @@ export async function settle() {
 }
 
 /** A signed-in volunteer who chose Zazaki, with the entries and the voice on screen. */
-export async function zazaki(changes, { edeng = edengWith(), role = "volunteer", entries = [] } = {}) {
+export async function zazaki(changes, { edeng = edengWith(), role = "volunteer", entries = [], clipboard } = {}) {
   const p = await load({
     "/me": role === "volunteer" ? ME : [200, { role }],
     "/listening/sentences": NO_SENTENCES,
@@ -66,7 +66,7 @@ export async function zazaki(changes, { edeng = edengWith(), role = "volunteer",
     [RENDER]: rendered,
     [SPEECH]: [200, ""],
     ...changes,
-  }, undefined, undefined, { edeng });
+  }, undefined, undefined, { edeng, clipboard });
   await p.send("language-form");
   await settle();
   return p;

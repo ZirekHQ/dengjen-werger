@@ -1,6 +1,6 @@
 // The volunteer's page. It reads no browser global: app.js passes in everything it touches.
 import { createEntries } from "./volunteer-entries.js";
-import { acceptInvite, forgetInvite } from "./volunteer-invite.js";
+import { acceptInvite, clearLink, forgetInvite, wireInvite } from "./volunteer-invite.js";
 import { NO_MODULE, clearVoices, currentVoice, reloadVoices, wireVoice } from "./volunteer-voice.js";
 
 export { hasInvite, takeInvite } from "./volunteer-invite.js";
@@ -163,12 +163,19 @@ function languageOption(create, { code, name, speaker }) {
   return option;
 }
 
+const speaks = (state) => Boolean(state.languages.find((language) => language.code === state.code)?.speaker);
+
+function offerInvite({ $, state }) {
+  $("invite").hidden = !speaks(state);
+}
+
 async function reloadLanguages({ $, state, create, load }) {
   const answer = await load("/languages", "Languages not loaded");
   if (answer) {
     state.languages = orderedLanguages(answer.value);
     $("language-choice").replaceChildren(...state.languages.map((language) => languageOption(create, language)));
     $("language-choice").value = state.code ?? state.languages[0]?.code ?? "";
+    offerInvite({ $, state });
   }
   return Boolean(answer);
 }
@@ -296,7 +303,7 @@ function contextOf(deps) {
     listeners: [],
     busy: busyGuard(deps.$),
     soundModule: soundModuleOf(deps),
-    speaker: () => Boolean(ctx.state.languages.find((language) => language.code === ctx.state.code)?.speaker),
+    speaker: () => speaks(ctx.state),
     refreshSpeaker: () => reloadLanguages(ctx),
     load:(path, what, isStale) => load(ctx, path, what, isStale),
     sayNotSaved: (answer, advice) => sayNotSaved(ctx, answer, advice),
@@ -323,6 +330,15 @@ function forgetAccount({ storage, account }) {
   storage.removeItem(languageKey(account()));
 }
 
+// A link belongs to the language it was made for.
+function wireInvitations(ctx) {
+  wireInvite(ctx);
+  ctx.listeners.push(() => {
+    clearLink(ctx);
+    offerInvite(ctx);
+  });
+}
+
 function wireEntries(ctx) {
   const entries = createEntries(ctx);
   ctx.listeners.push(entries.open);
@@ -333,12 +349,13 @@ function wireEntries(ctx) {
  * The volunteer's part of the signed-in page.
  *
  * `deps`: `$`, `create`, `api`, `send`, `say`, `play`, `signOutCheck`, `focusIfNotMoved`, `focused`, `delay`,
- * `isMaintainer`, `storage`, `account`, `loadModule` and `failures` (`unanswered`, `problem`, `problemBody`,
- * `explain`, `reason`, `sayProblem`, `sayUnsaved`).
+ * `isMaintainer`, `storage`, `account`, `clipboard`, `loadModule` and `failures` (`unanswered`, `problem`,
+ * `problemBody`, `explain`, `reason`, `sayProblem`, `sayUnsaved`).
  */
 export function createVolunteer(deps) {
   const ctx = contextOf(deps);
   wireEntries(ctx);
+  wireInvitations(ctx);
   wireTerms(ctx);
   wireLanguage(ctx);
   wireVoice(ctx);

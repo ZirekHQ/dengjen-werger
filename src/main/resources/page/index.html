@@ -38,6 +38,15 @@
         <button type="button" id="terms-change" hidden>Change your terms</button>
         <button type="button" id="language-change" hidden>Change language</button>
       </p>
+      <div id="invite" hidden>
+        <p id="invite-help">An invitation link makes one other volunteer a speaker of this language. It works once and
+          for 14 days.</p>
+        <p><button type="button" id="invite-create" aria-describedby="invite-help">Invite a speaker</button></p>
+        <p id="invite-manual" hidden>
+          <label for="invite-link">Invitation link</label>
+          <input id="invite-link" readonly>
+        </p>
+      </div>
 
       <fieldset id="terms-step" aria-describedby="terms-cc0" hidden>
         <legend id="terms-legend">Your terms</legend>

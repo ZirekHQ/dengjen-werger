@@ -1,4 +1,5 @@
-// An invitation from its link to its acceptance. The token waits in storage while the volunteer signs in.
+// Invitations: making a link, and one from its link to its acceptance. A received token waits in storage while the
+// volunteer signs in; a link that is made is kept nowhere.
 const INVITE_KEY = "werger.invite";
 const INVITE = /^[\w-]{16,128}$/;
 const STALE_LINK = new Set(["invite-unknown", "invite-used", "invite-expired"]);
@@ -57,6 +58,77 @@ function settle(ctx, answer) {
     sayUnclear(ctx.say, ctx.failures.reason(answer.error));
   }
   return undefined;
+}
+
+const LASTS = "It works once and for 14 days.";
+
+async function requestLink({ api, failures }, code) {
+  const response = await api(`/languages/${code}/invites`, { method: "POST" });
+  if (response.ok) {
+    return { link: (await response.json()).link };
+  }
+  const body = await failures.problemBody(response);
+  return { status: response.status, why: failures.explain(body, response.status) };
+}
+
+function sayNoLink({ say, failures }, { status, why, error }) {
+  if (status && status < 500) {
+    say(`No invitation link: ${why}.`);
+  } else {
+    say(`It is not clear if a link was made: ${why ?? failures.reason(error)}. You can try again.`);
+  }
+}
+
+// The reason is not logged, since it could carry the link.
+const copy = async ({ clipboard }, link) => {
+  try {
+    await clipboard.writeText(link);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+function showLink({ $, say }, link) {
+  const field = $("invite-link");
+  $("invite-manual").hidden = false;
+  field.value = link;
+  field.focus();
+  field.select();
+  say(`The page could not copy the link. Copy it from the field. ${LASTS}`);
+}
+
+export function clearLink({ $ }) {
+  $("invite-manual").hidden = true;
+  $("invite-link").value = "";
+}
+
+async function createLink(ctx) {
+  const code = ctx.state.code;
+  const signedOut = ctx.signOutCheck();
+  const left = () => signedOut() || ctx.state.code !== code;
+  clearLink(ctx);
+  const answer = await requestLink(ctx, code).catch(ctx.failures.unanswered);
+  if (left()) {
+    return;
+  }
+  if (!answer.link) {
+    sayNoLink(ctx, answer);
+    return;
+  }
+  const copied = await copy(ctx, answer.link);
+  if (left()) {
+    return;
+  }
+  if (copied) {
+    ctx.say(`Invitation link copied. ${LASTS}`);
+  } else {
+    showLink(ctx, answer.link);
+  }
+}
+
+export function wireInvite(ctx) {
+  ctx.$("invite-create").addEventListener("click", () => ctx.busy("invite-create", () => createLink(ctx)));
 }
 
 /** The language joined, or nothing when no invitation waits or none was accepted. */

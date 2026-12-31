@@ -951,7 +951,8 @@ const volunteer = createVolunteer({
   loadModule,
   storage: localStorage,
   account: () => account,
-  failures: { unanswered, problem, problemBody, explain, reason, sayProblem, sayUnsaved },
+  clipboard: navigator.clipboard,
+  failures:{ unanswered, problem, problemBody, explain, reason, sayProblem, sayUnsaved },
 });
 
 async function openSession() {

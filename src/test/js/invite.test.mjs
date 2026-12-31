@@ -1,0 +1,143 @@
+// A speaker invites another speaker with a link.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ENTRIES, settle, voice, zazaki } from "./entries.mjs";
+import { held } from "./page.mjs";
+
+const INVITES = "/languages/zza/invites";
+const LINK = "https://werger.example/?invite=abcdefghijklmnop";
+const MADE = [201, { link: LINK }];
+
+function clipboard(writeText = async () => {}) {
+  const written = [];
+  return { written, writeText: async (link) => { await writeText(); written.push(link); } };
+}
+
+const refusing = () => clipboard(async () => { throw new Error("denied"); });
+
+const speaker = (changes = {}, options = {}) => zazaki({ [INVITES]: MADE, ...changes }, options);
+
+async function invite(p) {
+  await p.press("invite-create");
+  await settle();
+}
+
+const manual = (p) => [p.element("invite-manual").hidden, p.element("invite-link").value];
+
+test("offers the invitation to speakers only", async () => {
+  assert.equal((await speaker()).element("invite").hidden, false);
+  const other = await speaker({ "/languages": [200, [{ code: "zza", name: "Zazaki", speaker: false }]] });
+  assert.equal(other.element("invite").hidden, true);
+});
+
+test("copies the link, says how long it works, and keeps it nowhere", async () => {
+  const copied = clipboard();
+  const p = await speaker({}, { clipboard: copied });
+  await invite(p);
+  assert.deepEqual(copied.written, [LINK]);
+  assert.equal(p.status(), "Invitation link copied. It works once and for 14 days.");
+  assert.deepEqual(manual(p), [true, ""]);
+  assert.equal(p.storage.getItem("werger.invite"), null);
+  assert.deepEqual(p.errors, []);
+});
+
+test("shows the link selected in a field when the clipboard refuses", async () => {
+  const p = await speaker({}, { clipboard: refusing() });
+  await invite(p);
+  assert.deepEqual(manual(p), [false, LINK]);
+  assert.equal(p.focused(), p.element("invite-link"));
+  assert.equal(p.element("invite-link").selected, true);
+  assert.equal(p.status(), "The page could not copy the link. Copy it from the field. It works once and for 14 days.");
+  assert.deepEqual(p.errors, []);
+});
+
+test("takes the link away when another language is chosen", async () => {
+  const p = await speaker({
+    "/languages": [200, [
+      { code: "zza", name: "Zazaki", speaker: true }, { code: "zul", name: "Zulu", speaker: true },
+    ]],
+    "/languages/zul/base-voices": [200, [voice("other", ["a"])]],
+    "/languages/zul/entries": [200, []],
+  }, { clipboard: refusing() });
+  await invite(p);
+  p.element("language-choice").value = "zul";
+  await p.send("language-form");
+  await settle();
+  assert.deepEqual(manual(p), [true, ""]);
+});
+
+test("shows the server's text at the limit of open links", async () => {
+  const detail = "you have 5 open invitation links for this language, which is the limit";
+  const p = await speaker({ [INVITES]: [409, { error: "too-many-invites", detail }] });
+  await invite(p);
+  assert.equal(p.status(), `No invitation link: ${detail}.`);
+});
+
+test("does not call a server failure a refusal", async () => {
+  const p = await speaker({ [INVITES]: [500, { detail: "broken" }] });
+  await invite(p);
+  assert.equal(p.status(), "It is not clear if a link was made: broken. You can try again.");
+});
+
+test("says when no answer comes", async () => {
+  const p = await speaker({ [INVITES]: "offline" });
+  await invite(p);
+  assert.match(p.status(), /^It is not clear if a link was made: the server could not be reached\./);
+});
+
+test("makes one link for two presses", async () => {
+  const slow = held();
+  const p = await speaker({ [INVITES]: slow.route });
+  const presses = [p.press("invite-create"), p.press("invite-create")];
+  await settle();
+  slow.release(MADE);
+  await Promise.all(presses);
+  assert.equal(p.sent(INVITES), 1);
+});
+
+test("copies and shows nothing for a link that comes after sign-out", async () => {
+  const slow = held();
+  const copied = clipboard();
+  const p = await speaker({ [INVITES]: slow.route, supabase: [204, ""] }, { clipboard: copied });
+  const pressed = p.press("invite-create");
+  await settle();
+  await p.press("sign-out");
+  await settle();
+  const said = p.status();
+  slow.release(MADE);
+  await pressed;
+  assert.deepEqual(copied.written, []);
+  assert.equal(p.status(), said);
+  assert.equal(p.element("invite").hidden, true);
+});
+
+test("shows no link when the clipboard refuses after sign-out", async () => {
+  const slow = held();
+  const p = await speaker({ supabase: [204, ""] }, {
+    clipboard: clipboard(async () => {
+      await slow.route();
+      throw new Error("denied");
+    }),
+  });
+  const pressed = p.press("invite-create");
+  await settle();
+  await p.press("sign-out");
+  await settle();
+  slow.release();
+  await pressed;
+  assert.deepEqual(manual(p), [true, ""]);
+});
+
+test("offers the invitation after the first entry of a language made its sender a speaker", async () => {
+  let asked = 0;
+  const p = await speaker({
+    "/languages": () => [200, [{ code: "zza", name: "Zazaki", speaker: asked++ > 0 }]],
+    [ENTRIES]: (init) => (init.method === "POST" ? [201, {}] : [200, []]),
+  });
+  p.element("sound-symbol").value = "s";
+  p.element("sound-letters").value = "s";
+  p.element("sound-example").value = "sa";
+  await p.send("sound-form");
+  await settle();
+  assert.equal(p.element("invite").hidden, false);
+});

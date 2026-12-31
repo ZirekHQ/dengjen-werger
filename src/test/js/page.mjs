@@ -41,7 +41,7 @@ export const HIDDEN_AT_START = [
   "voice-step", "voice-form", "voice-none", "accent-notice",
   "sound-content", "spelling-content", "audio-note", "check-note", "table-problem", "sound-none", "sound-cancel",
   "sound-problem", "spelling-cancel", "spelling-problem", "sound-changes", "spelling-changes", "said-filled",
-  "entry-speakers-only", "entry-next", "entry-under-review",
+  "entry-speakers-only", "entry-next", "entry-under-review", "invite", "invite-manual",
 ];
 
 // A signed-in page asks for these; a test about the first visit or the entries replaces them.
@@ -104,6 +104,7 @@ function fakeElement(id, log, find, focus) {
       delete this[name];
     },
     pause() { this.paused = true; },
+    select() { this.selected = true; },
     load() {},
     focus() { focus.last = this; },
     contains(node) { return node === this || this.children.some((child) => child.contains(node)); },
@@ -205,7 +206,9 @@ const pageLocation = () => ({ hash: "", search: "", pathname: "/", origin: "http
 
 const pageUrl = (revoked) => ({ createObjectURL: () => "blob:x", revokeObjectURL: (url) => revoked.push(url) });
 
-const pageGlobals = ({ element, create, routes, storage, errors, focus, addresses, revoked, edeng, made }) => ({
+const pageGlobals = (parts) => {
+  const { element, create, routes, storage, errors, focus, addresses, revoked, edeng, clipboard, made } = parts;
+  return {
   ...recording(made),
   importModule: async (path) => edeng(path),
   console: { error: (error) => errors.push(error) },
@@ -216,15 +219,17 @@ const pageGlobals = ({ element, create, routes, storage, errors, focus, addresse
   URLSearchParams,
   setTimeout: (done) => setImmediate(done),
   URL: pageUrl(revoked),
-});
+  navigator: { clipboard },
+  };
+};
 
-function browser(given, stored, { edeng = () => fakeEdeng }) {
+function browser(given, stored, { edeng = () => fakeEdeng, clipboard = { writeText: async () => {} } }) {
   const routes = { ...FIRST_VISIT, ...given };
   const [log, errors, calls, addresses, revoked, focus, made] = [[], [], [], [], [], {}, {}];
   const element = fakeElements(log, focus);
   const create = (tag) => fakeElement(tag, log, element, focus);
   const storage = fakeStorage(stored);
-  const parts = { element, create, routes, storage, errors, focus, addresses, revoked, edeng, made };
+  const parts = { element, create, routes, storage, errors, focus, addresses, revoked, edeng, clipboard, made };
   const context = vm.createContext(pageGlobals(parts));
   context.fetch = fakeFetch(routes, calls, context);
   return { routes, log, errors, calls, element, storage, context, addresses, revoked, made, focused: () => focus.last };
