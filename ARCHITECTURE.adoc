@@ -94,6 +94,11 @@ it's enforced by convention and PR review only.
  a verified risk, not a hypothetical — `DbConfig.jdbcUrl()` sets
  `prepareThreshold=0` to stop pgjdbc from ever creating one; check it
  before changing pooling or statement behavior.
+* *The database server is checked.* `DbConfig.jdbcUrl()` sets
+ `sslmode=verify-full` with the certificate authority from
+ `DB_SSL_ROOT_CERT`, because pgjdbc's default accepts any server and falls
+ back to no encryption. `DB_SSL=off` is accepted only for a database on the
+ same machine.
 * *One `TranslationSource` port, one implementation (`CrowdinSource`,
  in progress).* The trait's shape is set by Crowdin's real API, not
  speculative multi-backend support — see the port doc comment.
