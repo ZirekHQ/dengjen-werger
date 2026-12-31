@@ -29,7 +29,7 @@ async function fetchJson({ api, failures }, path, what) {
 }
 
 /** One GET whose late, failed or stale answer gives nothing. */
-async function load(ctx, path, what, isStale = () => false) {
+async function load(ctx, path, what, isStale = () => false, tell = ctx.failures.sayProblem) {
   const signedOut = ctx.signOutCheck();
   const answer = await fetchJson(ctx, path, what).catch(ctx.failures.unanswered);
   if (signedOut() || isStale()) {
@@ -38,7 +38,7 @@ async function load(ctx, path, what, isStale = () => false) {
   if ("value" in answer) {
     return answer;
   }
-  ctx.failures.sayProblem(what, answer, RELOAD);
+  tell(what, answer, RELOAD);
   return undefined;
 }
 
@@ -178,8 +178,8 @@ function offerInvite({ $, state }) {
   $("invite").hidden = !speaks(state);
 }
 
-async function reloadLanguages({ $, state, create, load }) {
-  const answer = await load("/languages", "Languages not loaded");
+async function reloadLanguages({ $, state, create, load }, tell) {
+  const answer = await load("/languages", "Languages not loaded", undefined, tell);
   if (answer) {
     state.languages = orderedLanguages(answer.value);
     listLanguages({ $, state, create });
@@ -196,13 +196,13 @@ function listLanguages({ $, state, create }) {
   $("language-choice").value = listed ? chosen : state.code ?? state.languages[0]?.code ?? "";
 }
 
-// A reload that follows a save must not hide what was just said.
-async function refreshSpeaker(ctx) {
-  const news = ctx.$("status").textContent;
-  const signedOut = ctx.signOutCheck();
-  if (!await reloadLanguages(ctx) && !signedOut()) {
+// A reload that follows a save must not hide what is on show when its failure is told.
+function refreshSpeaker(ctx) {
+  return reloadLanguages(ctx, (what, answer, advice) => {
+    const news = ctx.$("status").textContent;
+    ctx.failures.sayProblem(what, answer, advice);
     sayBefore(ctx, news);
-  }
+  });
 }
 
 // A field is cleared only while it still holds the added value: the volunteer may already type the next language.
@@ -344,7 +344,7 @@ function contextOf(deps) {
     soundModule: soundModuleOf(deps),
     speaker: () => speaks(ctx.state),
     refreshSpeaker: () => refreshSpeaker(ctx),
-    load: (path, what, isStale) => load(ctx, path, what, isStale),
+    load: (path, what, isStale, tell) => load(ctx, path, what, isStale, tell),
     sayNotSaved: (answer, advice) => sayNotSaved(ctx, answer, advice),
   };
   return ctx;

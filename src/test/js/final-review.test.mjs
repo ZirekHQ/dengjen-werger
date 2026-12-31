@@ -286,6 +286,17 @@ test("says that the entry was saved although the languages are not loaded", asyn
   assert.match(p.status(), /^Saved\. Your sound now waits for a second speaker\. Languages not loaded/);
 });
 
+test("still announces the filled spelling form when the languages then fail to load", async () => {
+  const slow = held();
+  let reads = 0;
+  const p = await zazaki({ [ENTRIES]: stores, "/languages": () => (reads++ ? slow.route() : NEWCOMER) });
+  await send(p, "sound", { ...SOUND, "sound-letters": "s" });
+  assert.match(p.status(), /the spelling form below now holds your letters/);
+  slow.release([500, {}]);
+  await settle();
+  assert.match(p.status(), /the spelling form below now holds your letters.*Languages not loaded/);
+});
+
 test("says nothing of a save when the languages fail after a sign-out", async () => {
   const slow = held();
   let reads = 0;
