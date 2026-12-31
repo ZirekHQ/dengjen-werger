@@ -178,7 +178,7 @@ function sayFailedSave({ say, failures }, { rejected, unclear, error }) {
   } else if (unclear) {
     say(`${UNSURE_SAVED}: ${unclear}.`);
   } else {
-    failures.sayUnsaved(error, "Not saved", UNSURE_SAVED, "");
+    failures.sayUnsaved(error, "Not saved", UNSURE_SAVED, "", true);
   }
 }
 
@@ -218,7 +218,7 @@ async function sent(ctx, book, request, answer) {
 const UNSURE_WITHDRAWN = "It is not clear if it was withdrawn";
 const CHECK_TABLE = "Check the table, then try again.";
 
-function sayWithdrawal({ say, failures }, { done, rejected, unclear, error }, name, { advised, check }) {
+function sayWithdrawal({ say, failures }, { done, rejected, unclear, error }, name, { advised, check, elsewhere }) {
   if (done) {
     say(`Withdrawn: ${name}.`);
   } else if (rejected) {
@@ -226,7 +226,7 @@ function sayWithdrawal({ say, failures }, { done, rejected, unclear, error }, na
   } else if (unclear) {
     say(`${UNSURE_WITHDRAWN}: ${unclear}. ${check}`.trim());
   } else {
-    failures.sayUnsaved(error, "Not withdrawn", UNSURE_WITHDRAWN, ` ${check}`.trimEnd());
+    failures.sayUnsaved(error, "Not withdrawn", UNSURE_WITHDRAWN, ` ${check}`.trimEnd(), elsewhere);
   }
 }
 
@@ -236,7 +236,7 @@ function sayWithdrawnAway(ctx, code, answer, name) {
     ctx.say(`Withdrawn from ${language}: ${name}. Choose ${language} to see its entries.`);
     return;
   }
-  sayWithdrawal(ctx, answer, name, { advised: "", check: "" });
+  sayWithdrawal(ctx, answer, name, { advised: "", check: "", elsewhere: true });
   sayAway(ctx, name, answer, language);
 }
 

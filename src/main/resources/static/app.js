@@ -269,9 +269,10 @@ function sayProblem(what, { message, error }, advice) {
   }
 }
 
-function sayUnsaved(error, notSent, unclear, advice) {
+// `elsewhere`: the caller says where to try again, so a plain "Try again." is left out.
+function sayUnsaved(error, notSent, unclear, advice, elsewhere) {
   if (error instanceof NotSent) {
-    sayFailure(notSent, error);
+    sayFailure(notSent, error, elsewhere && error instanceof NotRenewed ? "" : undefined);
   } else {
     sayFailure(unclear, error, advice);
   }

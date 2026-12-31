@@ -4,7 +4,7 @@ import { test } from "node:test";
 import {
   ENTRIES, RENDER, edengWith, fill, named, rendered, sent, settle, soundEntry, spellingEntry, text, type, zazaki,
 } from "./entries.mjs";
-import { held, tick } from "./page.mjs";
+import { expired, held, session, tick } from "./page.mjs";
 
 const S = soundEntry("1", "s", { mine: true });
 const M = soundEntry("2", "m", { mine: true });
@@ -223,6 +223,28 @@ const withdraw = async (p) => {
   await named(p, "sound", "Withdraw s").listeners.click();
   return named(p, "sound", "Yes, withdraw s").listeners.click();
 };
+/** Withdraws while the session is being renewed, so the held answer is the renewal's and no DELETE leaves. */
+const withdrawUnsent = async (p) => {
+  await named(p, "sound", "Withdraw s").listeners.click();
+  p.routes.supabase = p.routes[`${ENTRIES}/1`];
+  p.store(expired());
+  const pressed = named(p, "sound", "Yes, withdraw s").listeners.click();
+  // The change of language must not wait for that renewal.
+  p.store(session());
+  return pressed;
+};
+/** Saves a sound whose session runs out during the check, so the renewal is held and no POST leaves. */
+const saveUnsent = async (p) => {
+  p.routes.supabase = p.routes[`${ENTRIES}/1`];
+  p.routes[RENDER] = (init) => {
+    p.store(expired());
+    return rendered(init);
+  };
+  const pending = saveSound(p);
+  await settle();
+  p.store(session());
+  return pending;
+};
 
 for (const [name, act, answer, message] of [
   ["a save", saveSound, [201, {}],
@@ -241,6 +263,10 @@ for (const [name, act, answer, message] of [
     + "the server could not be reached. Choose Zazaki, check the table, then try again."],
   ["a withdrawal lost on the network", withdraw, "offline", "s for Zazaki: It is not clear if it was withdrawn: "
     + "the server could not be reached. Choose Zazaki, check the table, then try again."],
+  ["a save that was not sent", saveUnsent, "offline", "Your sound “z” for Zazaki: Not saved: your session could not "
+    + "be renewed, because the server could not be reached. Choose Zazaki to try again."],
+  ["a withdrawal that was not sent", withdrawUnsent, "offline", "s for Zazaki: Not withdrawn: your session could not "
+    + "be renewed, because the server could not be reached. Choose Zazaki to try again."],
   ["an unclear withdrawal", withdraw, [500, { detail: "down" }],
     "s for Zazaki: It is not clear if it was withdrawn: down. Choose Zazaki, check the table, then try again."],
 ]) {
