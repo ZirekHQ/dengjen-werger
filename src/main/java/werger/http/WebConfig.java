@@ -1,15 +1,7 @@
 package werger.http;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
@@ -23,7 +15,6 @@ import werger.service.SignInService;
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
     private final SignInService signIns;
-    private final Map<String, String> entityTags = new ConcurrentHashMap<>();
 
     /**
      * Resolves users through {@code signIns}.
@@ -56,22 +47,6 @@ public class WebConfig implements WebMvcConfigurer {
                 .addResourceLocations("classpath:/static/vendor/")
                 .setCacheControl(CacheControl.noCache())
                 .setUseLastModified(false)
-                .setEtagGenerator(this::entityTag);
-    }
-
-    private String entityTag(Resource resource) {
-        return entityTags.computeIfAbsent(resource.getDescription(), described -> weakDigest(resource));
-    }
-
-    // Weak, because Tomcat leaves an answer with a strong entity tag uncompressed.
-    private static String weakDigest(Resource resource) {
-        try {
-            var digest = MessageDigest.getInstance("SHA-256").digest(resource.getContentAsByteArray());
-            return "W/\"" + HexFormat.of().formatHex(digest) + "\"";
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("every Java platform has SHA-256", e);
-        }
+                .setEtagGenerator(new ContentTags()::of);
     }
 }

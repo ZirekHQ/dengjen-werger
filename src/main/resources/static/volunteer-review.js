@@ -220,7 +220,7 @@ async function decide(view, verdict) {
 }
 
 async function settleVerdict(view, id, answer) {
-  const { ctx, book } = view;
+  const { book } = view;
   const over = answer.done || OVER.has(answer.code);
   if (over && book.reviewed === id) {
     close(view);

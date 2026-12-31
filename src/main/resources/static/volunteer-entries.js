@@ -32,7 +32,7 @@ const LANGUAGE_INPUTS = ["sound-letters", "sound-example", "spelling-letters", "
 const FIRST_FIELD = { sound: "sound-letters", spelling: "spelling-letters" };
 
 function markLanguage({ $ }, code) {
-  for (const input of LANGUAGE_INPUTS.map($)) {
+  for (const input of LANGUAGE_INPUTS.map((id) => $(id))) {
     if (code) {
       input.setAttribute("lang", code);
       input.setAttribute("dir", "auto");
@@ -220,7 +220,7 @@ async function refuse(view, kind, problems) {
 function recountIfSoundsChanged({ ctx, book }) {
   const sounds = JSON.stringify(book.entries.filter((entry) => entry.kind === "sound"));
   if (book.sounds !== undefined && book.sounds !== sounds) {
-    recountVoices(ctx);
+    void recountVoices(ctx);
   }
   book.sounds = sounds;
 }

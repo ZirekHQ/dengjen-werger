@@ -27,12 +27,14 @@ function reading(entry, { report, module }) {
   return { text: entry.exampleSaid.join(" ") };
 }
 
+const wordsOf = (sound, text) => (sound ? [[unstressed(text)]] : spokenWords(text));
+
 /** What one row says, apart from its buttons. */
 export function viewOf(entry, book, audio) {
   const bad = book.report.problems.has(entry.id);
   const { text, unread } = bad ? { text: NO_READING } : reading(entry, book);
   const sound = entry.kind === "sound";
-  const words = text === NO_READING ? [] : sound ? [[unstressed(text)]] : spokenWords(text);
+  const words = text === NO_READING ? [] : wordsOf(sound, text);
   const heard = words.length ? audio.hearing(words, book.module) : undefined;
   return {
     entry, text, words, bad: bad || Boolean(unread), unread,

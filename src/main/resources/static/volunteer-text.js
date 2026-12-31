@@ -32,9 +32,17 @@ export function statusWords({ status, oneSpeaker, waitingForMaintainer }) {
 
 export const normal = (text) => text.normalize("NFC").trim();
 
+function withoutStops(text) {
+  let end = text.length;
+  while (text[end - 1] === ".") {
+    end--;
+  }
+  return text.slice(0, end);
+}
+
 /** A message with a capital first letter, unless it starts with a quote or a symbol, and one full stop at its end. */
 export function sentence(message) {
-  const text = String(message).trim().replace(/\.+$/, "").replace(/^[a-z](?![A-Z])/, (first) => first.toUpperCase());
+  const text = withoutStops(String(message).trim()).replace(/^[a-z](?![A-Z])/, (first) => first.toUpperCase());
   return /[?!]$/.test(text) ? text : `${text}.`;
 }
 
@@ -52,5 +60,7 @@ const spells = (entry, symbol) =>
 export const lettersFor = (symbol, entries) => entries.find((entry) => spells(entry, symbol))?.letters ?? symbol;
 
 /** The pairs of a nearest-sound answer in words that a screen reader reads. */
-export const approximateWords = (pairs) =>
-  pairs.length ? `approximate: ${pairs.map(([from, to]) => `${from} plays as ${to}`).join(", ")}` : "";
+export const approximateWords = (pairs) => {
+  const plays = pairs.map(([from, to]) => `${from} plays as ${to}`).join(", ");
+  return pairs.length ? `approximate: ${plays}` : "";
+};
