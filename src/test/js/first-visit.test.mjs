@@ -46,6 +46,28 @@ test("asks a new volunteer for the terms first", async () => {
   assert.deepEqual(p.log, []);
 });
 
+const entryFormsShown = (p) => ["sound-content", "spelling-content"].filter((id) => !p.element(id).hidden);
+
+test("keeps the entry forms of a remembered language closed until the terms are saved", async () => {
+  const p = page({ "/me": ME, "/listening/sentences": NO_SENTENCES, [TERMS]: [204, ""], "/languages": LANGUAGES,
+    [VOICES]: VOICE_LIST });
+  p.storage.setItem(KEY, "zza");
+  await p.run();
+  assert.deepEqual(entryFormsShown(p), []);
+  assert.equal(p.element("language-current").hidden, false);
+  await p.send("terms-form");
+  assert.deepEqual(entryFormsShown(p), ["sound-content", "spelling-content"]);
+});
+
+test("keeps the entry forms open while accepted terms are changed", async () => {
+  const p = await chosen({ [TERMS]: (init) => (init.method === "PUT" ? [204, ""] : ACCEPTED) });
+  p.press("terms-change");
+  assert.deepEqual(entryFormsShown(p), ["sound-content", "spelling-content"]);
+  await p.send("terms-form");
+  assert.deepEqual(entryFormsShown(p), ["sound-content", "spelling-content"]);
+  assert.equal(p.sent(ENTRIES), 1);
+});
+
 test("saves the terms and goes on to the language", async () => {
   const p = await visit({ [TERMS]: (init) => (init.method === "PUT" ? [204, ""] : [204, ""]) });
   p.element("sources").value = "  my family ";

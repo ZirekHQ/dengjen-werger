@@ -123,10 +123,15 @@ function open(view, code) {
     markLanguage(view.ctx, code);
     void learnModule(view);
   }
-  for (const kind of KINDS) {
-    view.ctx.$(`${kind}-content`).hidden = !code;
-  }
+  showContent(view);
   return code ? reload(view) : undefined;
+}
+
+// The server refuses a save without accepted terms. Reviewing needs none, so the entries load all the same.
+function showContent({ ctx, book }) {
+  for (const kind of KINDS) {
+    ctx.$(`${kind}-content`).hidden = !(book.code && ctx.state.accepted);
+  }
 }
 
 const actionsOf = (view) => ({
@@ -170,7 +175,10 @@ function viewOf(ctx) {
   return view;
 }
 
-/** The Sounds and Spelling tables with their forms. `open` takes the language, or nothing at sign-out. */
+/**
+ * The Sounds and Spelling tables with their forms. `open` takes the language, or nothing at sign-out, and
+ * `termsAccepted` shows them once the terms are saved.
+ */
 export function createEntries(ctx) {
   const view = viewOf(ctx);
   KINDS.forEach((kind) => wireForm(view, kind));
@@ -181,5 +189,5 @@ export function createEntries(ctx) {
     view.picker.reset();
     draw(view);
   };
-  return { open: (code) => open(view, code), voiceChanged };
+  return { open: (code) => open(view, code), termsAccepted: () => showContent(view), voiceChanged };
 }

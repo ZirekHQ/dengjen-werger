@@ -376,7 +376,9 @@ because the file names none.
  `static/volunteer.js` and its `volunteer-*.js` files take the document, the API
  calls and the storage as arguments from `app.js`. A first visit asks for the
  terms, then the language, then the base voice, and each voice can be heard before
- it is chosen. A voice the server refuses to store, because the volunteer does not
+ it is chosen. Until the terms are saved, the Sound and Spelling tables and forms
+ stay hidden, also for a remembered or invited language; reviewing needs no terms.
+ A voice the server refuses to store, because the volunteer does not
  speak the language yet, is used for that visit only. The browser keeps the last
  language per account. The shared-sound counts of the voice list are read again
  after a Sound changes; only the words of the list change, so the focus and a

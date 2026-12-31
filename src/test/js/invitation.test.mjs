@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { A, DOWN, ME, NO_SENTENCES, held, load, newer, page, tick } from "./page.mjs";
+import { ENTRIES, RENDER, edengWith, rendered, rowsOf, settle, soundEntry } from "./entries.mjs";
 
 const TOKEN = "abcDEF0123456789_-abcDEF0123456789_-abcDEFg";
 const ACCEPT = `/invites/${TOKEN}/accept`;
@@ -161,3 +162,31 @@ for (const [how, leave] of [
     assert.equal(p.element("voice-step").hidden, true);
   });
 }
+
+const entryFormsShown = (p) => ["sound-content", "spelling-content"].filter((id) => !p.element(id).hidden);
+
+/** An invited speaker who has accepted no terms yet, in a language with another speaker's sound. */
+async function invitedWithoutTerms() {
+  const p = page(routes({
+    "/volunteer/terms": [204, ""], [ENTRIES]: [200, [soundEntry("1", "s")]], [RENDER]: rendered,
+  }), undefined, { edeng: edengWith() });
+  p.context.location.search = `?invite=${TOKEN}`;
+  await p.run();
+  await settle();
+  return p;
+}
+
+test("keeps the entry forms closed to an invited speaker until the terms are saved", async () => {
+  const p = await invitedWithoutTerms();
+  assert.deepEqual(entryFormsShown(p), []);
+  assert.equal(p.element("language-current").hidden, false);
+  assert.equal(p.status(), "Invitation accepted: you are now a speaker of Zazaki.");
+  await p.send("terms-form");
+  assert.deepEqual(entryFormsShown(p), ["sound-content", "spelling-content"]);
+  assert.equal(rowsOf(p, "sound").length, 1);
+});
+
+test("lets an invited speaker without terms review, which needs none", async () => {
+  const p = await invitedWithoutTerms();
+  assert.equal(p.element("entry-next").hidden, false);
+});

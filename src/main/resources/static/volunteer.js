@@ -119,6 +119,7 @@ async function saveTerms(ctx) {
     return;
   }
   ctx.state.accepted = true;
+  ctx.termsAccepted();
   ctx.say("Terms saved.");
   goTo(ctx, stepAfterTerms(ctx.state), ctx.$("terms-step"));
 }
@@ -383,6 +384,7 @@ function wireEntries(ctx) {
   const entries = createEntries(ctx);
   ctx.listeners.push(entries.open);
   ctx.voiceChanged = entries.voiceChanged;
+  ctx.termsAccepted = entries.termsAccepted;
 }
 
 /**
