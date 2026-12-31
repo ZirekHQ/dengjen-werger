@@ -30,26 +30,69 @@ const rowsNamed = (rows, rule) =>
 
 const spelled = (rows) => rows.filter(({ form }) => form.kind === "spelling");
 
-// A longer spelling of the pack that holds the letters reads them, so they are not needed there.
-const needs = (word, letters, held) => held.filter((other) => other.includes(letters))
-  .reduce((rest, other) => rest.replaceAll(other, " "), lower(word)).includes(letters);
+const unmarked = (char) => char.normalize("NFD").match(/^[a-z]/)?.[0] ?? char;
 
-/** For a pack, the letters of a spelling that it lacks and that a row's example word needs, or nothing. */
+// As eDeng folds a word: lowercase, composed, and a letter that no spelling has loses its mark.
+const folded = (word, alphabet) => [...[...word].map((char) => char.toLowerCase()).join("").normalize("NFC")]
+  .map((char) => (alphabet.has(char) ? char : unmarked(char))).join("");
+
+/**
+ * Reads `word` from left to right as eDeng does. Each step is at a position `at` of the folded `text`, and has the
+ * longest of the `spellings` that starts there, or no `letters`.
+ */
+function walk(word, spellings) {
+  const alphabet = new Set(spellings.flatMap((letters) => [...lower(letters)]));
+  const text = folded(word, alphabet);
+  const longest = spellings.filter(lower).sort((one, other) => lower(other).length - lower(one).length);
+  const steps = [];
+  for (let at = 0; at < text.length;) {
+    const letters = longest.find((spelling) => text.startsWith(lower(spelling), at));
+    steps.push({ at, letters });
+    at += letters ? lower(letters).length : String.fromCodePoint(text.codePointAt(at)).length;
+  }
+  return { text, alphabet, steps };
+}
+
+const covers = (text, part, at) =>
+  [...part].some((_, back) => back <= at && text.startsWith(part, at - back));
+
+const usedOf = (word, held, gone) =>
+  walk(word, [...held, ...gone]).steps.find(({ letters }) => gone.includes(letters))?.letters;
+
+/** The first of `gone` that would read a letter of `word` that none of `held` reads. */
+function neededOf(word, held, gone) {
+  const { text, alphabet, steps } = walk(word, held);
+  return steps.filter(({ letters }) => !letters)
+    .map(({ at }) => gone.find((letters) => covers(text, folded(letters, alphabet), at)))
+    .find(Boolean);
+}
+
+/**
+ * For a pack, the spelling that it lacks and that stands in the way of a row's example word, or nothing. An example
+ * that `failed` is read with the lacking spellings too, because one of them may be why.
+ */
 function lacking(rows, pack, removed) {
   const held = spelled(rows).filter(({ form }) => holds(pack, form)).map(({ form }) => lower(form.letters));
   const gone = spelled([...removed, ...rows]).map(({ form }) => form.letters)
     .filter((letters) => !held.includes(lower(letters)));
-  return ({ form }) => gone.find((letters) => needs(form.exampleWritten, lower(letters), held));
+  return ({ form }, failed) => (failed ? usedOf : neededOf)(form.exampleWritten, held, gone);
 }
 
 const cannotRead = (letters) => `The example cannot be read until the spelling "${letters}" is corrected.`;
 
 /** Says it under each row of the pack whose example cannot be read, and answers those rows. */
-function markUnread(rows, pack, report) {
+function markUnread(rows, pack, found, report) {
   const missing = lacking(rows, pack, report.removed);
-  const unread = spelled(rows).filter((row) => holds(pack, row.form) && missing(row));
-  unread.forEach((row) => add(report, row, cannotRead(missing(row))));
-  return new Set(unread);
+  const failed = new Set(found.flatMap(({ rule }) => (rule ? rowsNamed(rows, rule) : [])));
+  const unread = new Set();
+  for (const row of spelled(rows).filter(({ form }) => holds(pack, form))) {
+    const letters = missing(row, failed.has(row));
+    if (letters) {
+      add(report, row, cannotRead(letters));
+      unread.add(row);
+    }
+  }
+  return unread;
 }
 
 /** Puts each message under the rows of its rule, unless `unread` holds the row, and answers those rows. */
@@ -133,7 +176,7 @@ async function oneRound(rows, tools, report) {
 // A pack that loads keeps every rule, so that one wrong reading does not spoil the examples of other rows.
 async function judgeExamples(rows, pack, tools, report) {
   const found = exampleFailures(tools.edeng, pack);
-  const unread = markUnread(rows, pack, report);
+  const unread = markUnread(rows, pack, found, report);
   if (found.length && !blame(rows, found, report, unread).length) {
     return unnamed(rows, found, tools, report);
   }
@@ -211,13 +254,13 @@ function phonemized({ edeng }, pack, word) {
   }
 }
 
-// eDeng skips letters that no rule reads, so its answer would be short of a sound.
+// eDeng does not name the spelling to correct, so it is looked for before eDeng reads.
 function readFrom(tools, pack, forms, removed) {
   const standIn = forms.at(-1);
   if (!holds(pack, standIn)) {
     return { unread: OMITTED.spelling };
   }
-  const letters = lacking(forms.map((form) => ({ form })), pack, removed)({ form: standIn });
+  const letters = lacking(forms.map((form) => ({ form })), pack, removed)({ form: standIn }, false);
   return letters ? { unread: cannotRead(letters) } : phonemized(tools, pack, standIn.exampleWritten);
 }
 

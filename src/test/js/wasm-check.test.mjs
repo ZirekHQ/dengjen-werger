@@ -52,11 +52,21 @@ test("blames only the bad row between two good ones", async () => {
   assert.equal(text(rows.at(-1).children[2]), edeng.phonemize(PACK, "şa"));
 });
 
-/** The fixture's inventory with one rule for each spelling of the request. */
-const fromRequest = (init) => [200, PACK.split("[[pass.rule]]")[0] + JSON.parse(init.body).entries
-  .filter((entry) => entry.kind === "spelling")
-  .map((entry) => RULE_OF(entry.exampleWritten, entry.letters, entry.sounds.join(""), entry.exampleSaid.join("")))
-  .join("")];
+/** The fixture with the request's inventory and alphabet and one rule for each of its spellings. */
+const fromRequest = (init) => {
+  const { entries } = JSON.parse(init.body);
+  const sounds = (soundClass) =>
+    JSON.stringify(entries.filter((entry) => entry.soundClass === soundClass).map((entry) => entry.symbol));
+  const spellings = entries.filter((entry) => entry.kind === "spelling");
+  const alphabet = [...new Set(spellings.flatMap((entry) => [...entry.letters.toLowerCase()]))].join("");
+  const head = PACK.split("[[pass.rule]]")[0]
+    .replace(/^vowels = .*$/m, `vowels = ${sounds("VOWEL")}`)
+    .replace(/^consonants = .*$/m, `consonants = ${sounds("CONSONANT")}`)
+    .replace(/^alphabet = .*$/m, `alphabet = ${JSON.stringify(alphabet)}`);
+  return [200, head + spellings
+    .map((entry) => RULE_OF(entry.exampleWritten, entry.letters, entry.sounds.join(""), entry.exampleSaid.join("")))
+    .join("")];
+};
 const RULE_OF = (word, match, sounds, said) =>
   `\n[[pass.rule]]\nmatch = "${match}"\nsounds = "${sounds}"\nexamples = [["${word}", "${said}"]]\n`;
 
@@ -139,6 +149,64 @@ test("reads an example whose left-out letters belong to a longer spelling of the
   const p = await pageLeavingOut([...SOUNDS, A, T, spelt("8", "as", "a", "tas", ["t", "a"]), LEFT_OUT]);
   assert.equal(problemRows(p).length, 1);
   assert.doesNotMatch(problemRows(p)[0], /cannot be read/);
+});
+
+const WALK_SOUNDS = [...SOUNDS, soundEntry("s", "s", { exampleWord: "sa" }),
+  soundEntry("h", "h", { exampleWord: "ha" })];
+const WALK_VOICES = { ...VOICES, "/languages/zza/base-voices": [200, [voice("first", ["a", "t", "ʃ", "s", "h"])]] };
+const walkPage = (entries) => zazaki({ ...WALK_VOICES, [RENDER]: leavingOut,
+  [SAVE]: (init) => (init.method === undefined ? [200, entries] : [201, {}]) }, { edeng: module });
+const rule = (letters, sound, word, said) => spelt(`w-${letters}`, letters, sound, word, said.split(" "));
+// The server leaves these out, because nobody listed the sound `x`.
+const gone = (letters) => rule(letters, "x", "a", "a");
+const S = rule("s", "s", "sa", "s a");
+const H = rule("h", "h", "ha", "h a");
+const names = (letters) => new RegExp(`cannot be read until the spelling "${letters}" is corrected`);
+
+const WALKS = [
+  ["that shorter spellings read", [S, H, A], rule("t", "t", "tsha", "t s h a"), gone("sh"), null],
+  ["expected as the left-out spelling reads it", [S, H, A], rule("t", "t", "tsha", "t ʃ a"), gone("sh"), names("sh")],
+  ["where the longest spelling leaves a left-out letter", [A, rule("as", "a", "as", "a")],
+    rule("ta", "t", "tas", "t a"), gone("s"), names("s")],
+  ["where a left-out spelling starts before the unread letter", [A], rule("t", "t", "tsa", "t a"), gone("ts"),
+    names("ts")],
+  ["in capitals with a letter that no held spelling reads", [A], rule("t", "t", "TSA", "t a"), gone("s"), names("s")],
+  ["written with a combining mark", [S, A], rule("t", "t", "ts\u0327a", "t ʃ a"), gone("ş"), names("ş")],
+  ["whose marked letter no held spelling reads", [A], rule("t", "t", "tşa", "t a"), gone("ş"), names("ş")],
+  ["that the longer of two spellings reads", [rule("ab", "t", "ab", "t")],
+    rule("abb", "a", "abb", "a"), gone("b"), null],
+  ["that the longer spelling reads differently", [rule("ab", "t", "ab", "t")],
+    rule("abb", "a", "abb", "t"), gone("b"), /"abb" is read "a", not "t"/],
+  ["in capitals with a mark that eDeng drops", [S, A], rule("t", "t", "TS\u0327A", "t s a"), gone("ş"), null],
+  ["whose marked letter eDeng reads without the mark", [S, A], rule("t", "t", "tşa", "t ʃ a"), gone("ş"), names("ş")],
+];
+
+for (const [what, held, row, left, problem] of WALKS) {
+  test(`judges a stored example ${what}`, async () => {
+    const p = await walkPage([...WALK_SOUNDS, ...held, row, left]);
+    const told = problemRows(p).join(" ");
+    assert.equal(problemRows(p).length, problem ? 2 : 1, told);
+    assert.match(told, problem ?? /./);
+    assert.equal(/is read/.test(told), Boolean(problem?.source.includes("is read")), told);
+  });
+
+  test(`judges a draft example ${what}`, async () => {
+    const p = await walkPage([...WALK_SOUNDS, ...held, left]);
+    await type(p, "spelling", { "spelling-letters": row.letters, "spelling-sounds": row.sounds.join(" "),
+      "spelling-example": row.exampleWritten, "spelling-said": row.exampleSaid.join(" ") });
+    await p.send("spelling-form");
+    await settle();
+    assert.equal(sent(p, SAVE).length, problem ? 0 : 1, p.status());
+    assert.match(p.element("spelling-problem").textContent, problem ?? /^$/);
+  });
+}
+
+test("does not list a word as changed by a left-out draft when its shorter spellings read it", async () => {
+  const p = await walkPage([...WALK_SOUNDS, S, H, A, rule("t", "t", "tsha", "t s h a")]);
+  await type(p, "spelling",
+    { "spelling-letters": "sh", "spelling-sounds": "x", "spelling-example": "sha", "spelling-said": "ʃ a" });
+  assert.equal(p.element("spelling-changes").textContent, "");
+  assert.equal(problemRows(p).length, 0);
 });
 
 test("fills the reading with eDeng's own answer", async () => {
