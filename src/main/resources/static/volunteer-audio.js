@@ -4,7 +4,7 @@ import { NO_MODULE, currentVoice, playable } from "./volunteer-voice.js";
 // The server's limit for one speech request.
 const MAX_PHONEMES = 300;
 
-const unique =(items) => [...new Map(items.map((item) => [String(item), item])).values()];
+const unique = (items) => [...new Map(items.map((item) => [String(item), item])).values()];
 
 /** Words of sounds as the voice plays them, with a space between words, and what it had to replace or lacks. */
 export function mapping(words, soundSet, mapTo) {

@@ -212,9 +212,11 @@ test("leaves another entry open when the answer for the first one comes", async 
 test("says nothing and lists nothing for a verdict answered after sign-out", async () => {
   const slow = held();
   const p = await shown({ [verdictOf("2")]: slow.route, supabase: [204, ""] });
+  p.element("entry-comment").value = "my words";
   const pressed = p.press("entry-approve");
   await settle();
   await press(p, "sign-out");
+  assert.equal(p.element("entry-comment").value, "");
   const [before, said] = [listReads(p), p.status()];
   slow.release([204, ""]);
   await pressed;
@@ -225,25 +227,63 @@ test("says nothing and lists nothing for a verdict answered after sign-out", asy
   assert.equal(p.element("entry-speakers-only").hidden, true);
 });
 
-test("drops a next entry answered after another language was chosen", async () => {
-  const slow = held();
-  const p = await review({
-    [NEXT]: slow.route,
-    "/languages": [200, [
-      { code: "zza", name: "Zazaki", speaker: true }, { code: "zul", name: "Zulu", speaker: true },
-    ]],
-    "/languages/zul/base-voices": [200, [voice("other", ["a", "s"])]],
-    "/languages/zul/entries": [200, []],
-  });
-  const pressed = p.press("entry-next");
-  await settle();
+const OTHER_ENTRIES = "/languages/zul/entries";
+const TWO_LANGUAGES = {
+  "/languages": [200, [
+    { code: "zza", name: "Zazaki", speaker: true }, { code: "zul", name: "Zulu", speaker: true },
+  ]],
+  "/languages/zul/base-voices": [200, [voice("other", ["a", "s"])]],
+  [OTHER_ENTRIES]: [200, []],
+};
+
+// Chooses the other language, then lets the held call answer: nothing more may be read or said.
+async function answeredAfterTheChange(p, slow, answer, pressed) {
   p.element("language-choice").value = "zul";
   await p.send("language-form");
   await settle();
-  slow.release([200, SPELLING]);
+  const said = p.status();
+  slow.release(answer);
   await pressed;
   await settle();
+  assert.equal(p.status().startsWith("That entry"), false);
+  assert.equal(p.sent(OTHER_ENTRIES), 1);
   assert.equal(panel(p).hidden, true);
+  return said;
+}
+
+test("drops a next entry answered after another language was chosen", async () => {
+  const slow = held();
+  const p = await review({ ...TWO_LANGUAGES, [NEXT]: slow.route });
+  const pressed = p.press("entry-next");
+  await settle();
+  const said = await answeredAfterTheChange(p, slow, [200, SPELLING], pressed);
+  assert.equal(p.status(), said);
+});
+
+test("drops a next entry whose list comes after another language was chosen", async () => {
+  const slow = held();
+  const p = await review({ ...TWO_LANGUAGES, [NEXT]: [200, spellingEntry("9", "s", ["s"])] });
+  p.routes[ENTRIES] = slow.route;
+  const pressed = p.press("entry-next");
+  await settle();
+  const said = await answeredAfterTheChange(p, slow, [200, ENTRIES_ON_SCREEN], pressed);
+  assert.equal(p.status(), said);
+});
+
+test("lists nothing for a verdict answered after another language was chosen", async () => {
+  const slow = held();
+  const p = await shown({ ...TWO_LANGUAGES, [verdictOf("2")]: slow.route });
+  const pressed = p.press("entry-approve");
+  await settle();
+  await answeredAfterTheChange(p, slow, [204, ""], pressed);
+});
+
+test("lists nothing for a confirmation answered after another language was chosen", async () => {
+  const slow = held();
+  const p = await asked({ ...TWO_LANGUAGES, [overrideOf("2")]: slow.route });
+  const pressed = named(p, "spelling", "Yes, confirm s alone").listeners.click();
+  await settle();
+  await answeredAfterTheChange(p, slow, [204, ""], pressed);
 });
 
 test("asks for the next entry once for two presses", async () => {

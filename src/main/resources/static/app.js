@@ -952,7 +952,7 @@ const volunteer = createVolunteer({
   storage: localStorage,
   account: () => account,
   clipboard: navigator.clipboard,
-  failures:{ unanswered, problem, problemBody, explain, reason, sayProblem, sayUnsaved },
+  failures: {unanswered, problem, problemBody, explain, reason, sayProblem, sayUnsaved },
 });
 
 async function openSession() {

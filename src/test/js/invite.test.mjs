@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ENTRIES, settle, voice, zazaki } from "./entries.mjs";
 import { held } from "./page.mjs";
+import { wireInvite } from "../../main/resources/static/volunteer-invite.js";
 
 const INVITES = "/languages/zza/invites";
 const LINK = "https://werger.example/?invite=abcdefghijklmnop";
@@ -109,6 +110,45 @@ test("copies and shows nothing for a link that comes after sign-out", async () =
   assert.deepEqual(copied.written, []);
   assert.equal(p.status(), said);
   assert.equal(p.element("invite").hidden, true);
+});
+
+// A sign-in after the sign-out can choose the same language, so the language alone does not show that he left.
+test("copies no link after a sign-out although the same language is chosen", async () => {
+  const [slow, copied, listeners, session] = [held(), clipboard(), {}, { over: false }];
+  const fields = new Map();
+  wireInvite({
+    $: (id) => fields.get(id) ?? fields.set(id, { addEventListener: (type, run) => { listeners[id] = run; } }).get(id),
+    state: { code: "zza" }, say: () => {}, busy: (id, action) => action(), signOutCheck: () => () => session.over,
+    api: slow.route, failures: {}, clipboard: copied,
+  });
+  const pressed = listeners["invite-create"]();
+  session.over = true;
+  slow.release({ ok: true, json: async () => ({ link: LINK }) });
+  await pressed;
+  assert.deepEqual(copied.written, []);
+});
+
+test("copies and says nothing for a link that comes after another language was chosen", async () => {
+  const slow = held();
+  const copied = clipboard();
+  const p = await speaker({
+    [INVITES]: slow.route,
+    "/languages": [200, [
+      { code: "zza", name: "Zazaki", speaker: true }, { code: "zul", name: "Zulu", speaker: true },
+    ]],
+    "/languages/zul/base-voices": [200, [voice("other", ["a"])]],
+    "/languages/zul/entries": [200, []],
+  }, { clipboard: copied });
+  const pressed = p.press("invite-create");
+  await settle();
+  p.element("language-choice").value = "zul";
+  await p.send("language-form");
+  await settle();
+  const said = p.status();
+  slow.release(MADE);
+  await pressed;
+  assert.deepEqual(copied.written, []);
+  assert.equal(p.status(), said);
 });
 
 test("shows no link when the clipboard refuses after sign-out", async () => {

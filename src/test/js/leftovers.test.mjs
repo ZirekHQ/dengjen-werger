@@ -33,6 +33,13 @@ const tryWord = async (p, word) => {
   await p.send("try-form");
 };
 
+test("blames no twin that the pack lacks for a failure that names no example of a row", async () => {
+  const twin = (id, sounds) => spellingEntry(id, "s", sounds, { exampleWritten: "sa", exampleSaid: ["s", "a"] });
+  const p = await zazaki({}, { entries: [SOUND, VOWEL, twin("4", ["s"]), twin("5", ["q"])],
+    edeng: failing("s", "zz") });
+  assert.equal(notes(p, "spelling").filter((note) => note.includes('is read "')).length, 1);
+});
+
 test("says that the check stopped when there are more bad rows than rounds", async () => {
   const bad = Array.from({ length: 11 }, (_, at) => spellingEntry(`b${at}`, `x${at}`, ["s"]));
   const check = (pack) => {

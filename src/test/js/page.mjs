@@ -209,17 +209,17 @@ const pageUrl = (revoked) => ({ createObjectURL: () => "blob:x", revokeObjectURL
 const pageGlobals = (parts) => {
   const { element, create, routes, storage, errors, focus, addresses, revoked, edeng, clipboard, made } = parts;
   return {
-  ...recording(made),
-  importModule: async (path) => edeng(path),
-  console: { error: (error) => errors.push(error) },
-  document: fakeDocument(element, routes, create, focus),
-  localStorage: storage,
-  location: pageLocation(),
-  history: { replaceState: (state, title, address) => addresses.push(address) },
-  URLSearchParams,
-  setTimeout: (done) => setImmediate(done),
-  URL: pageUrl(revoked),
-  navigator: { clipboard },
+    ...recording(made),
+    importModule: async (path) => edeng(path),
+    console: { error: (error) => errors.push(error) },
+    document: fakeDocument(element, routes, create, focus),
+    localStorage: storage,
+    location: pageLocation(),
+    history: { replaceState: (state, title, address) => addresses.push(address) },
+    URLSearchParams,
+    setTimeout: (done) => setImmediate(done),
+    URL: pageUrl(revoked),
+    navigator: { clipboard },
   };
 };
 

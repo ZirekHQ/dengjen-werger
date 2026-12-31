@@ -305,7 +305,7 @@ function contextOf(deps) {
     soundModule: soundModuleOf(deps),
     speaker: () => speaks(ctx.state),
     refreshSpeaker: () => reloadLanguages(ctx),
-    load:(path, what, isStale) => load(ctx, path, what, isStale),
+    load: (path, what, isStale) => load(ctx, path, what, isStale),
     sayNotSaved: (answer, advice) => sayNotSaved(ctx, answer, advice),
   };
   return ctx;
