@@ -207,15 +207,29 @@ test("leaves the form alone when the language changes during the check", async (
   assert.doesNotMatch(p.status(), /now holds the letters/);
 });
 
+// The filled word has no reading here, so the page asks for one and sends the typed one.
+async function savesOnlyWithAReading(p) {
+  const posts = () => sent(p, ENTRIES).length;
+  const before = posts();
+  await p.send("spelling-form");
+  await settle();
+  assert.equal(p.status(), FILL_SAID);
+  assert.equal(posts(), before);
+  await sendSpelling(p, { "spelling-said": "s a s" });
+  assert.equal(posts(), before + 1);
+}
+
 test("keeps the filled word when the render is not available", async () => {
   const p = await firstSpelling({ [RENDER]: [503, {}] });
   assert.equal(example(p), "sas");
   assert.equal(p.element("check-note").hidden, false);
+  await savesOnlyWithAReading(p);
 });
 
 test("keeps the filled word when the module is not available", async () => {
   const p = await firstSpelling({}, () => { throw new Error("no module"); });
   assert.equal(example(p), "sas");
+  await savesOnlyWithAReading(p);
 });
 
 test("keeps the refusal of a typed word and names the way out", async () => {

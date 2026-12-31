@@ -131,10 +131,25 @@ function fakeElements(log, focus) {
   return find;
 }
 
+// The fake page makes any element it is asked for, so only a hook can fail a lookup that the real page cannot answer.
+const PAGE_IDS = new Set(readFileSync(new URL("../../main/resources/page/index.html", import.meta.url), "utf8")
+  .matchAll(/\sid="([^"]+)"/g).map(([, id]) => id));
+const unknownIds = new Set();
+afterEach(() => {
+  const unknown = [...unknownIds];
+  unknownIds.clear();
+  assert.deepEqual(unknown, [], "ids that page/index.html does not have");
+});
+
+const lookUp = (element) => (id) => {
+  if (!PAGE_IDS.has(id)) unknownIds.add(id);
+  return element(id);
+};
+
 const fakeDocument = (element, routes, create, focus) => ({
   get activeElement() { return focus.last; },
   set activeElement(element) { focus.last = element; },
-  getElementById: element,
+  getElementById: lookUp(element),
   createElement: create,
   querySelector: (selector) => {
     const name = /^meta\[name="(.+)"\]$/.exec(selector)?.[1];
