@@ -44,9 +44,10 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 class SupabaseAuthTest {
     private static final String ISSUER = "https://test-project.supabase.co/auth/v1";
-    private static final String POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
-            + "media-src blob:; connect-src 'self' https://test-project.supabase.co; base-uri 'none'; "
-            + "form-action 'none'; frame-ancestors 'none'";
+    private static final String POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
+            + "style-src 'self'; img-src 'self'; media-src blob:; "
+            + "connect-src 'self' https://test-project.supabase.co; base-uri 'none'; form-action 'none'; "
+            + "frame-ancestors 'none'";
 
     @Autowired
     private MockMvc mvc;
@@ -80,6 +81,24 @@ class SupabaseAuthTest {
     void thePagesFilesNeedNoToken() throws Exception {
         mvc.perform(get("/app.js")).andExpect(status().isOk());
         mvc.perform(get("/app.css")).andExpect(status().isOk());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/vendor/edeng_wasm.js", "/vendor/SOURCE.txt"})
+    void theVolunteerPagesFilesNeedNoToken(String path) throws Exception {
+        mvc.perform(get(path)).andExpect(status().isOk());
+    }
+
+    @Test
+    void theWasmModuleIsServedAsOne() throws Exception {
+        mvc.perform(get("/vendor/edeng_wasm_bg.wasm"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("application/wasm"));
+    }
+
+    @Test
+    void anUnlistedFileBelowVendorNeedsAToken() throws Exception {
+        mvc.perform(get("/vendor/other.js")).andExpect(status().isUnauthorized());
     }
 
     @ParameterizedTest

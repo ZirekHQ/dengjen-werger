@@ -32,7 +32,16 @@ public class SupabaseAuth {
     private static final Pattern PROJECT_URL = Pattern.compile("https://[a-z0-9-]+\\.supabase\\.co");
 
     /** Paths served without a token. */
-    static final String[] PUBLIC_PATHS = {"/healthz", "/", "/index.html", "/app.js", "/app.css"};
+    static final String[] PUBLIC_PATHS = {
+        "/healthz",
+        "/",
+        "/index.html",
+        "/app.js",
+        "/app.css",
+        "/vendor/edeng_wasm.js",
+        "/vendor/edeng_wasm_bg.wasm",
+        "/vendor/SOURCE.txt"
+    };
 
     /**
      * Every route needs a valid token except the health check, which the platform probes without one, and the page
@@ -114,7 +123,9 @@ public class SupabaseAuth {
     }
 
     private static String contentSecurityPolicy(String supabaseUrl) {
-        return "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob:; "
+        // 'wasm-unsafe-eval' lets the page compile eDeng's module; it allows no eval of script.
+        return "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; "
+                + "media-src blob:; "
                 + "connect-src 'self' " + supabaseUrl + "; base-uri 'none'; form-action 'none'; "
                 + "frame-ancestors 'none'";
     }

@@ -1,0 +1,2 @@
+# Released files of eDeng, checked against SOURCE.txt: git must not convert them.
+src/main/resources/static/vendor/edeng_wasm* -text
