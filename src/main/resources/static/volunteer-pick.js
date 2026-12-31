@@ -1,0 +1,92 @@
+// Pick by ear: finds a sound's symbol by listening to candidates from the chosen voice.
+import { NO_MODULE, currentVoice } from "./volunteer-voice.js";
+
+const PAGE = 5;
+const START = { VOWEL: "a", CONSONANT: "t" };
+
+/** The typed letter when eDeng knows it as a sound of the class, else a common sound of the class. */
+function startOf(letter, soundClass, nearest) {
+  const common = START[soundClass];
+  try {
+    // nearest answers nothing when the letter is not of the class of the one sound in the set.
+    return letter && JSON.parse(nearest(letter, JSON.stringify([common]), 1)).length ? letter : common;
+  } catch {
+    return common;
+  }
+}
+
+function candidateButton({ ctx }, text, label, press) {
+  const button = ctx.create("button");
+  Object.assign(button, { type: "button", textContent: text });
+  button.setAttribute("aria-label", label);
+  button.addEventListener("click", press);
+  return button;
+}
+
+function candidate(picker, symbol) {
+  const { ctx, audio, chose } = picker;
+  const item = ctx.create("li");
+  const name = ctx.create("span");
+  name.textContent = symbol;
+  item.append(
+    name,
+    candidateButton(picker, "Listen", `Listen to ${symbol}`, () => audio.speak([[symbol]])),
+    candidateButton(picker, "This one", `This one: ${symbol}`, () => chose(symbol)),
+  );
+  return item;
+}
+
+function showPage(picker) {
+  const { ctx, found, from } = picker;
+  ctx.$("sound-candidates").replaceChildren(
+    ...found.slice(from, from + PAGE).map((symbol) => candidate(picker, symbol)),
+  );
+  ctx.$("sound-none").hidden = !found.length;
+}
+
+function search({ ctx }, { nearest }, voice) {
+  const letter = ctx.$("sound-letters").value.trim();
+  const start = startOf(letter, ctx.$("sound-class").value, nearest);
+  return JSON.parse(nearest(start, JSON.stringify(voice.soundSet), voice.soundSet.length));
+}
+
+async function pick(picker) {
+  const { ctx } = picker;
+  const signedOut = ctx.signOutCheck();
+  const code = ctx.state.code;
+  const module = await ctx.soundModule();
+  if (signedOut() || ctx.state.code !== code) {
+    return;
+  }
+  const voice = currentVoice(ctx.state);
+  if (!module.nearest || !voice) {
+    ctx.say(module.nearest ? "Choose a base voice first, or type the symbol yourself." : `No sounds: ${NO_MODULE}`);
+    return;
+  }
+  Object.assign(picker, { found: search(picker, module, voice), from: 0 });
+  showPage(picker);
+  ctx.say(picker.found.length ? "" : "This voice has no such sound. Type the symbol yourself.");
+}
+
+function next(picker) {
+  if (picker.from + PAGE >= picker.found.length) {
+    picker.ctx.say("There are no more sounds. Type the symbol yourself, or change vowel or consonant.");
+    return;
+  }
+  picker.from += PAGE;
+  showPage(picker);
+  picker.ctx.say("");
+}
+
+export function createPicker(ctx, audio, chose) {
+  const picker = { ctx, audio, chose, found: [], from: 0 };
+  const reset = () => {
+    Object.assign(picker, { found: [], from: 0 });
+    showPage(picker);
+  };
+  ctx.$("sound-pick").addEventListener("click", () => ctx.busy("sound-pick", () => pick(picker)));
+  ctx.$("sound-none").addEventListener("click", () => next(picker));
+  ctx.$("sound-letters").addEventListener("input", reset);
+  ctx.$("sound-class").addEventListener("input", reset);
+  return { reset };
+}

@@ -1,0 +1,44 @@
+// Entries and phoneme text, without the page.
+export const LIVE = new Set(["pending_review", "approved", "one_speaker", "landed"]);
+
+export const unstressed = (sound) => sound.replace(/[ˈˌ]/g, "").trim();
+
+/** The sounds of a text typed or read by eDeng: sounds end at spaces, words at `|`. */
+export const soundList = (text) => text.split(/[\s|]+/).filter(Boolean);
+
+/** The same text as words of sounds to play, without stress marks. */
+export const spokenWords = (text) =>
+  text.split("|").map((word) => soundList(word).map(unstressed).filter(Boolean)).filter((word) => word.length);
+
+/** The form that the server takes, from a stored entry. */
+export function formOf(entry) {
+  const { kind, note } = entry;
+  const fields = kind === "sound"
+    ? ["symbol", "soundClass", "exampleWord"] : ["letters", "sounds", "exampleWritten", "exampleSaid"];
+  return { kind, note, ...Object.fromEntries(fields.map((field) => [field, entry[field]])) };
+}
+
+const STATUS = { pending_review: "waiting for a second speaker", approved: "approved", rejected: "rejected by a speaker" };
+
+export function statusWords({ status, oneSpeaker, waitingForMaintainer }) {
+  const alone = oneSpeaker || status === "one_speaker";
+  const facts = [status === "landed" && "in eDeng", alone && "one speaker"].filter(Boolean);
+  const words = facts.length ? facts : [STATUS[status] ?? status];
+  if (waitingForMaintainer) {
+    words.push("a maintainer still has to add the rule by hand");
+  }
+  return words.join(", ");
+}
+
+export const normal = (text) => text.normalize("NFC").trim();
+
+const spells = (entry, symbol) =>
+  entry.kind === "spelling" && LIVE.has(entry.status) && entry.sounds.length === 1
+  && unstressed(entry.sounds[0]) === symbol;
+
+/** The letters that write exactly this sound, or else the sound's symbol. */
+export const lettersFor = (symbol, entries) => entries.find((entry) => spells(entry, symbol))?.letters ?? symbol;
+
+/** The pairs of a nearest-sound answer in words that a screen reader reads. */
+export const approximateWords = (pairs) =>
+  pairs.length ? `approximate: ${pairs.map(([from, to]) => `${from} plays as ${to}`).join(", ")}` : "";

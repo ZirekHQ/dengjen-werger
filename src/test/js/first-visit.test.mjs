@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { A, DOWN, ME, NO_SENTENCES, held, load, newer, page, tick } from "./page.mjs";
+import { soundEntry, spellingEntry } from "./entries.mjs";
 
 const KEY = `werger.language.${A}`;
 const TERMS = "/volunteer/terms";
@@ -278,9 +279,9 @@ test("leaves the focus on a control that stays", async () => {
 });
 
 const TWO_SOUNDS = [200, [
-  { kind: "sound", status: "approved", symbol: "x" },
-  { kind: "spelling", status: "pending_review", sounds: ["ˈy", "x"] },
-  { kind: "sound", status: "rejected", symbol: "z" },
+  soundEntry("1", "x", { status: "approved" }),
+  spellingEntry("2", "yx", ["ˈy", "x"]),
+  soundEntry("3", "z", { status: "rejected" }),
 ]];
 
 test("names no missing sound when the volunteer signed out as the audio started", async () => {
@@ -374,13 +375,15 @@ test("asks for nothing when the module arrives for Listen after sign-out", async
   await tick();
   p.element("language-choice").value = "zza";
   await p.send("language-form");
+  // The tables load the entries when the language is chosen.
+  const asked = p.sent(ENTRIES);
   const pending = listen(p, 0).listeners.click();
   await tick();
   p.press("sign-out");
   slow.resolve({ default: async () => {}, map_to: () => "{}" });
   await Promise.all([pending, running]);
   assert.equal(p.status(), "Signed out.");
-  assert.equal(p.sent(ENTRIES), 0);
+  assert.equal(p.sent(ENTRIES), asked);
   assert.equal(p.element("module-missing").hidden, true);
 });
 

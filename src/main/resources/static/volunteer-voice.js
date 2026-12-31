@@ -1,5 +1,6 @@
 // The base voice: the list, the choice, and listening to a voice before choosing it.
-const LIVE = new Set(["pending_review", "approved", "one_speaker", "landed"]);
+import { LIVE, unstressed } from "./volunteer-text.js";
+
 const PREVIEW_SOUNDS = 5;
 const FALLBACK_SOUNDS = ["a", "m", "i"];
 const NO_VOICE = "No voice is installed, so there is no audio. You can still enter and save your sounds and spellings.";
@@ -11,7 +12,7 @@ export function previewSounds(entries) {
   const typed = entries
     .filter((entry) => LIVE.has(entry.status))
     .flatMap((entry) => (entry.kind === "sound" ? [entry.symbol] : entry.sounds));
-  const sounds = typed.map((sound) => sound.replace(/[ˈˌ]/g, "").trim()).filter((sound) => sound && sound !== "|");
+  const sounds = typed.map((sound) => unstressed(sound).trim()).filter((sound) => sound && sound !== "|");
   const first = [...new Set(sounds)].slice(0, PREVIEW_SOUNDS);
   return first.length ? first : FALLBACK_SOUNDS;
 }
@@ -20,15 +21,18 @@ export function previewSounds(entries) {
 export function playable(sounds, soundSet, mapTo) {
   const set = JSON.stringify(soundSet);
   const phonemes = [];
+  const approximate = [];
   const missing = [];
   for (const sound of sounds) {
     try {
-      phonemes.push(...JSON.parse(mapTo(JSON.stringify([sound]), set)).phonemes);
+      const mapped = JSON.parse(mapTo(JSON.stringify([sound]), set));
+      phonemes.push(...mapped.phonemes);
+      approximate.push(...mapped.approximate);
     } catch (error) {
       missing.push(String(error));
     }
   }
-  return { phonemes, missing };
+  return { phonemes, approximate, missing };
 }
 
 const spaced = (phonemes) => phonemes.flatMap((phoneme, at) => (at ? [" ", phoneme] : [phoneme]));
@@ -119,18 +123,21 @@ export async function reloadVoices(ctx) {
   const { state, counts, load } = ctx;
   const mine = ++counts.voiceLoads;
   state.voices = [];
+  state.voicesLoaded = false;
   state.selected = undefined;
   clearVoices(ctx);
   const stale = () => mine !== counts.voiceLoads;
   const answer = await load(`/languages/${state.code}/base-voices`, "Voices not loaded", stale);
   if (answer) {
     state.voices = answer.value;
+    state.voicesLoaded = true;
     state.selected = answer.value.find((voice) => voice.selected)?.key;
     showVoices(ctx, state.voices, chosenKey(state));
+    ctx.voiceChanged();
   }
 }
 
-function chosen({ $, state, say, sayNotSaved }, key, answer) {
+function chosen({ $, state, say, sayNotSaved, voiceChanged }, key, answer) {
   if (answer.done) {
     state.visit.delete(state.code);
     say(`Voice ${key} chosen.`);
@@ -144,6 +151,7 @@ function chosen({ $, state, say, sayNotSaved }, key, answer) {
   }
   state.selected = key;
   hideNoticeIfChosen($, state.voices, key);
+  voiceChanged();
 }
 
 // The volunteer moved on to another language: only a choice that may be lost still needs saying.

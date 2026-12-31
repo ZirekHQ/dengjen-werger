@@ -1,0 +1,149 @@
+// The two entry forms: what they hold, and sending or withdrawing an entry.
+import { normal, soundList } from "./volunteer-text.js";
+
+export const KINDS = ["sound", "spelling"];
+const NOUN = { sound: "sound", spelling: "spelling" };
+
+const value = ($, id) => $(id).value.trim();
+
+/** The form of a kind as the server takes it. */
+export function typedForm($, kind) {
+  const note = value($, `${kind}-note`) || null;
+  if (kind === "sound") {
+    const symbol = value($, "sound-symbol");
+    return { kind, symbol, soundClass: $("sound-class").value, exampleWord: value($, "sound-example"), note };
+  }
+  return {
+    kind,
+    letters: value($, "spelling-letters"),
+    sounds: soundList(value($, "spelling-sounds")),
+    exampleWritten: value($, "spelling-example"),
+    exampleSaid: soundList(value($, "spelling-said")),
+    note,
+  };
+}
+
+/** Whether all that a draft check needs is filled in; the reading of a spelling may still be missing. */
+export function complete(form) {
+  return form.kind === "sound"
+    ? Boolean(form.symbol && form.exampleWord)
+    : Boolean(form.letters && form.sounds.length && form.exampleWritten);
+}
+
+function setFields($, fields) {
+  for (const [id, text] of Object.entries(fields)) {
+    $(id).value = text;
+  }
+}
+
+export function fillForm($, kind, { symbol, soundClass, exampleWord, letters, sounds, exampleWritten, note }) {
+  if (kind === "sound") {
+    setFields($, {
+      "sound-letters": "", "sound-symbol": symbol, "sound-class": soundClass, "sound-example": exampleWord,
+    });
+  } else {
+    setFields($, {
+      "spelling-letters": letters, "spelling-sounds": sounds.join(" "), "spelling-example": exampleWritten,
+    });
+  }
+  setFields($, { [`${kind}-note`]: note ?? "" });
+}
+
+export function clearForm($, kind) {
+  const ids = kind === "sound"
+    ? ["sound-letters", "sound-symbol", "sound-example", "sound-note"]
+    : ["spelling-letters", "spelling-sounds", "spelling-example", "spelling-said", "spelling-note"];
+  setFields($, Object.fromEntries(ids.map((id) => [id, ""])));
+  if (kind === "sound") {
+    $("sound-class").value = "VOWEL";
+  }
+  $(`${kind}-cancel`).hidden = true;
+}
+
+const ADVICE = {
+  "conflict": "The entries are loaded again: change the one that holds this, or choose another.",
+  "key-taken": "Change or withdraw the entry that holds it first, or ask a maintainer.",
+  "rejected-by-speaker": "Ask a maintainer to save a corrected one.",
+  "pack-unchecked": "Nothing was changed. Try again later.",
+  "terms-missing": "Use Change your terms above, accept them, and try again.",
+  "not-a-speaker": "Ask a speaker of this language for an invitation link.",
+  "not-yours": "Ask its author or a maintainer.",
+};
+
+const advice = (code) => ADVICE[code] ?? "Change the fields and try again.";
+
+// The server changes nothing when it cannot check the pack, although it answers with a 5xx status.
+const settled = (answer) => (answer.code === "pack-unchecked" && answer.unclear
+  ? { rejected: answer.unclear, code: answer.code } : answer);
+
+const path = (code, id) => `/languages/${code}/entries${id ? `/${id}` : ""}`;
+
+/** Sends a checked form as a new entry, or in place of the one being changed. */
+export async function sendForm(ctx, book, kind) {
+  const signedOut = ctx.signOutCheck();
+  const code = book.code;
+  const editing = book.editing[kind];
+  const form = await book.checked(kind);
+  if (!form || signedOut() || book.code !== code) {
+    return;
+  }
+  const method = editing ? "PUT" : "POST";
+  const answer = await ctx.send(path(code, editing), form, 201, method).catch(ctx.failures.unanswered);
+  if (!signedOut()) {
+    await sent(ctx, book, { code, kind, form, editing }, settled(answer));
+  }
+}
+
+async function sent(ctx, book, request, answer) {
+  if (answer.done) {
+    ctx.say(`Saved. Your ${NOUN[request.kind]} now waits for a second speaker.`);
+    if (book.code === request.code) {
+      book.saved(request);
+    }
+  } else {
+    ctx.sayNotSaved(answer, advice(answer.code));
+  }
+  if (book.code === request.code && (answer.done || answer.unclear || answer.code === "conflict")) {
+    await book.reload();
+  }
+}
+
+function sayNotWithdrawn({ say, failures }, { rejected, unclear, error, code }) {
+  const unsure = "It is not clear if it was withdrawn";
+  if (rejected) {
+    say(`Not withdrawn: ${rejected}. ${advice(code)}`);
+  } else if (unclear) {
+    say(`${unsure}: ${unclear}. Check the table, then try again.`);
+  } else {
+    failures.sayUnsaved(error, "Not withdrawn", unsure, " Check the table, then try again.");
+  }
+}
+
+export async function withdrawEntry(ctx, book, entry, name) {
+  const signedOut = ctx.signOutCheck();
+  const code = book.code;
+  const answer = await ctx.send(path(code, entry.id), undefined, 204, "DELETE").catch(ctx.failures.unanswered);
+  if (signedOut()) {
+    return;
+  }
+  if (answer.done) {
+    ctx.say(`Withdrawn: ${name}.`);
+  } else {
+    sayNotWithdrawn(ctx, settled(answer));
+  }
+  if (book.code === code) {
+    await book.reload();
+  }
+}
+
+/** Puts the letter, the new sound and the example word into an empty spelling form. */
+export function offerSpelling($, { symbol, exampleWord }) {
+  const letters = normal(value($, "sound-letters"));
+  if (!letters || value($, "spelling-letters")) {
+    return false;
+  }
+  setFields($, {
+    "spelling-letters": letters, "spelling-sounds": symbol, "spelling-example": exampleWord, "spelling-said": "",
+  });
+  return true;
+}

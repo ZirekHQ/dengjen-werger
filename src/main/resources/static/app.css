@@ -8,6 +8,11 @@ button { font: inherit; margin-top: 0.75rem; padding: 0.4rem 0.9rem; }
 dt { font-weight: 600; }
 dd { margin: 0 0 0.5rem 0; }
 #sentence { font-size: 1.25rem; }
+.table { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+caption { text-align: start; font-weight: 600; }
+th, td { text-align: start; vertical-align: top; padding: 0.4rem; border-bottom: 1px solid; }
+td p { margin: 0; }
 audio { width: 100%; }
 fieldset { margin-top: 0.75rem; }
 #delete-confirm { margin: 0; border: 0; padding: 0; min-width: 0; }

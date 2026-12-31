@@ -89,6 +89,13 @@ class SupabaseAuthTest {
                 "/volunteer.js",
                 "/volunteer-invite.js",
                 "/volunteer-voice.js",
+                "/volunteer-audio.js",
+                "/volunteer-check.js",
+                "/volunteer-entries.js",
+                "/volunteer-forms.js",
+                "/volunteer-pick.js",
+                "/volunteer-tables.js",
+                "/volunteer-text.js",
                 "/vendor/edeng_wasm.js",
                 "/vendor/SOURCE.txt"
             })

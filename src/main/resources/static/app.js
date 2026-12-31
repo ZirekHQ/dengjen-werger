@@ -371,7 +371,10 @@ function showUnchecked(answer) {
   }
 }
 
+let role;
+
 async function showAccount(me) {
+  role = me.role;
   $("who").textContent = `Signed in as a ${me.role}.`;
   for (const id of SIGNED_IN) {
     $(id).hidden = false;
@@ -388,7 +391,7 @@ async function showAccount(me) {
 async function fetchAudio(path, init) {
   const response = await api(path, init);
   if (!response.ok) {
-    return { message: `No audio: ${await problem(response)}.` };
+    return { message: `No audio: ${await problem(response)}.`, status: response.status };
   }
   return { audio: await response.blob() };
 }
@@ -397,7 +400,7 @@ let playRequests = 0;
 
 // Plays audio the API returns, or says why there is none.
 // isStale says whether the page moved on while the audio loaded, so old audio is never played over a new sentence.
-async function play(path, init, isStale = () => false) {
+async function play(path, init, isStale = () => false, refused = () => {}) {
   const request = ++playRequests;
   const signedOut = signOutCheck();
   const answer = await fetchAudio(path, init).catch(unanswered);
@@ -406,6 +409,7 @@ async function play(path, init, isStale = () => false) {
   }
   if (!answer.audio) {
     sayProblem("No audio", answer);
+    refused(answer.status);
     return false;
   }
   const player = $("player");
@@ -587,7 +591,8 @@ async function send(path, body, accepted, method = "POST") {
     return { decided: true };
   }
   const why = explain(refusal, response.status);
-  return response.status < 500 ? { rejected: why, status: response.status, code: refusal.error } : { unclear: why };
+  return response.status < 500
+    ? { rejected: why, status: response.status, code: refusal.error } : { unclear: why, code: refusal.error };
 }
 
 const typedSuggestion = () => ({
@@ -940,6 +945,9 @@ const volunteer = createVolunteer({
   play,
   signOutCheck,
   focusIfNotMoved,
+  focused: () => document.activeElement,
+  delay: () => new Promise((done) => setTimeout(done, 400)),
+  isMaintainer: () => role === "maintainer",
   loadModule,
   storage: localStorage,
   account: () => account,

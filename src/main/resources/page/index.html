@@ -93,10 +93,86 @@
 
     <section id="sounds" aria-labelledby="sounds-heading" hidden>
       <h2 id="sounds-heading">Sounds of your language</h2>
+      <div id="sound-content" hidden>
+        <p id="audio-note" hidden></p>
+        <p id="check-note" hidden>The check of your entries is not available right now. You can still save them.</p>
+        <p id="table-problem" hidden></p>
+        <div class="table">
+          <table>
+            <caption>The sounds of your language</caption>
+            <thead>
+              <tr>
+                <th scope="col">Letters</th><th scope="col">Sounds like</th><th scope="col">Sounds text</th>
+                <th scope="col">Listen</th><th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody id="sound-rows"></tbody>
+          </table>
+        </div>
+        <form id="sound-form">
+          <h3>Add or change a sound</h3>
+          <label for="sound-letters">Letter or letters that write it</label>
+          <input id="sound-letters" autocomplete="off" aria-describedby="sound-problem">
+          <label for="sound-example">Example word</label>
+          <input id="sound-example" required autocomplete="off" aria-describedby="sound-problem">
+          <label for="sound-class">Vowel or consonant</label>
+          <select id="sound-class">
+            <option value="VOWEL">Vowel</option>
+            <option value="CONSONANT">Consonant</option>
+          </select>
+          <button type="button" id="sound-pick">Pick the sound by ear</button>
+          <ul id="sound-candidates"></ul>
+          <button type="button" id="sound-none" hidden>None of these</button>
+          <label for="sound-symbol">Symbol of the sound</label>
+          <input id="sound-symbol" required autocomplete="off" aria-describedby="sound-problem">
+          <label for="sound-note">Sounds like (optional)</label>
+          <input id="sound-note" autocomplete="off">
+          <p id="sound-problem" hidden></p>
+          <button type="submit" id="sound-save">Save the sound</button>
+          <button type="button" id="sound-cancel" hidden>Cancel the change</button>
+        </form>
+      </div>
     </section>
 
     <section id="spelling" aria-labelledby="spelling-heading" hidden>
       <h2 id="spelling-heading">How sounds are written</h2>
+      <div id="spelling-content" hidden>
+        <div class="table">
+          <table>
+            <caption>How the sounds of your language are written</caption>
+            <thead>
+              <tr>
+                <th scope="col">Letters</th><th scope="col">Sounds like</th><th scope="col">Sounds text</th>
+                <th scope="col">Listen</th><th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody id="spelling-rows"></tbody>
+          </table>
+        </div>
+        <form id="try-form">
+          <label for="try-word">Try a word</label>
+          <input id="try-word" required autocomplete="off">
+          <button type="submit">Show and play its sounds</button>
+          <p><output id="try-sounds" aria-live="polite"></output></p>
+        </form>
+        <form id="spelling-form">
+          <h3>Add or change a spelling</h3>
+          <label for="spelling-letters">Letter or letters</label>
+          <input id="spelling-letters" required autocomplete="off" aria-describedby="spelling-problem">
+          <label for="spelling-sounds">Their sounds, with a space between two</label>
+          <input id="spelling-sounds" required autocomplete="off" aria-describedby="spelling-problem">
+          <label for="spelling-example">Example word</label>
+          <input id="spelling-example" required autocomplete="off" aria-describedby="spelling-problem">
+          <label for="spelling-said">How the example word sounds, filled in for you</label>
+          <input id="spelling-said" required autocomplete="off" aria-describedby="spelling-problem">
+          <button type="button" id="spelling-listen">Listen to the example word</button>
+          <label for="spelling-note">Sounds like (optional)</label>
+          <input id="spelling-note" autocomplete="off">
+          <p id="spelling-problem" hidden></p>
+          <button type="submit" id="spelling-save">Save the spelling</button>
+          <button type="button" id="spelling-cancel" hidden>Cancel the change</button>
+        </form>
+      </div>
     </section>
 
     <section id="review-entries" aria-labelledby="review-entries-heading" hidden>

@@ -39,10 +39,15 @@ export const HIDDEN_AT_START = [
   "hand-rules", "hand-rules-empty", "language", "sounds", "spelling", "review-entries", "language-current",
   "module-missing", "terms-step", "terms-close", "terms-change", "language-step", "language-change",
   "voice-step", "voice-form", "voice-none", "accent-notice",
+  "sound-content", "spelling-content", "audio-note", "check-note", "table-problem", "sound-none", "sound-cancel",
+  "sound-problem", "spelling-cancel", "spelling-problem",
 ];
 
-// A signed-in page asks for these; a test about the first visit replaces them.
-const FIRST_VISIT = { "/volunteer/terms": [204, ""], "/languages": [200, []] };
+// A signed-in page asks for these; a test about the first visit or the entries replaces them.
+const FIRST_VISIT = {
+  "/volunteer/terms": [204, ""], "/languages": [200, []],
+  "/languages/kmr/entries": [200, []], "/languages/zza/entries": [200, []],
+};
 
 // Stands in for eDeng's module: every sound is one the voice has.
 const fakeEdeng = {
@@ -164,6 +169,7 @@ function reply(context, status, body) {
     ok: status >= 200 && status < 300,
     json: () => read(() => parsed(context, body)),
     blob: () => read(() => ({})),
+    text: () => read(() => body),
     clone: () => {
       assertUnread();
       return reply(context, status, body);
@@ -207,6 +213,7 @@ const pageGlobals = ({ element, create, routes, storage, errors, focus, addresse
   location: pageLocation(),
   history: { replaceState: (state, title, address) => addresses.push(address) },
   URLSearchParams,
+  setTimeout: (done) => setImmediate(done),
   URL: pageUrl(revoked),
 });
 

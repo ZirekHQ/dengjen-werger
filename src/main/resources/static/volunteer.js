@@ -1,4 +1,5 @@
 // The volunteer's page. It reads no browser global: app.js passes in everything it touches.
+import { createEntries } from "./volunteer-entries.js";
 import { acceptInvite, forgetInvite } from "./volunteer-invite.js";
 import { NO_MODULE, clearVoices, currentVoice, reloadVoices, wireVoice } from "./volunteer-voice.js";
 
@@ -321,12 +322,15 @@ function forgetAccount({ storage, account }) {
 /**
  * The volunteer's part of the signed-in page.
  *
- * `deps`: `$`, `create`, `api`, `send`, `say`, `play`, `signOutCheck`, `focusIfNotMoved`, `storage`, `account`,
- * `loadModule` and `failures` (`unanswered`, `problem`, `problemBody`, `explain`, `reason`, `sayProblem`,
- * `sayUnsaved`).
+ * `deps`: `$`, `create`, `api`, `send`, `say`, `play`, `signOutCheck`, `focusIfNotMoved`, `focused`, `delay`,
+ * `isMaintainer`, `storage`, `account`, `loadModule` and `failures` (`unanswered`, `problem`, `problemBody`,
+ * `explain`, `reason`, `sayProblem`, `sayUnsaved`).
  */
 export function createVolunteer(deps) {
   const ctx = contextOf(deps);
+  const entries = createEntries(ctx);
+  ctx.listeners.push(entries.open);
+  ctx.voiceChanged = entries.voiceChanged;
   wireTerms(ctx);
   wireLanguage(ctx);
   wireVoice(ctx);
