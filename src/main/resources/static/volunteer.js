@@ -332,6 +332,7 @@ async function checkModule(ctx) {
 
 const freshState = () => ({
   accepted: false, languages: [], voices: [], radios: [], visit: new Map(), code: undefined, selected: undefined,
+  stored: undefined,
 });
 
 function contextOf(deps) {

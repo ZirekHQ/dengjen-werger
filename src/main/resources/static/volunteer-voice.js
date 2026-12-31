@@ -178,15 +178,15 @@ export async function reloadVoices(ctx) {
   const stale = () => mine !== counts.voiceLoads;
   const answer = await load(`/languages/${state.code}/base-voices`, "Voices not loaded", stale);
   if (answer) {
-    voicesArrived(ctx, answer.value);
+    voicesArrived(ctx, answer.value, mine);
   }
 }
 
-function voicesArrived(ctx, voices) {
+function voicesArrived(ctx, voices, list) {
   const { state } = ctx;
   state.voices = voices;
   state.voicesLoaded = true;
-  state.selected = voices.find((voice) => voice.selected)?.key;
+  state.selected = state.stored?.list === list ? state.stored.key : voices.find((voice) => voice.selected)?.key;
   showVoices(ctx, voices, chosenKey(state));
   ctx.voiceChanged();
 }
@@ -228,9 +228,9 @@ function answeredAfterReload(ctx, key, answer) {
     moveCheck(ctx.state, key);
   }
   chosen(ctx, key, answer);
-  // A list asked for before the save may still arrive and name the old voice.
+  // The list asked for before this answer may still arrive and name the old voice.
   if (answer.done) {
-    ctx.state.visit.set(ctx.state.code, key);
+    ctx.state.stored = { list: ctx.counts.voiceLoads, key };
   }
 }
 

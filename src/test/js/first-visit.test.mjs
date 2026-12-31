@@ -498,6 +498,27 @@ test("keeps the saved voice checked when the list asked for before the save arri
   assert.deepEqual(checked(p), [false, true, false]);
 });
 
+/** Leaves Zazaki and comes back to a list in which the server has the third voice selected. */
+async function returnToLaterChoice(p) {
+  p.routes[VOICES] = [200, [voice("first", false), voice("second", false), voice("third", true)]];
+  await switchLanguage(p, "kmr");
+  await switchLanguage(p, "zza");
+}
+
+test("lets a voice list asked for after the save was answered choose the voice", async () => {
+  const p = await savedAfterReturn();
+  await returnToLaterChoice(p);
+  assert.deepEqual(checked(p), [false, false, true]);
+  assert.equal(p.made.volunteer.voice().key, "third");
+});
+
+test("holds a voice that was refused after a return for the whole visit", async () => {
+  const p = await savedAfterReturn(undefined, [403, { error: "not-a-speaker", detail: "no" }]);
+  await returnToLaterChoice(p);
+  assert.deepEqual(checked(p), [false, true, false]);
+  assert.equal(p.made.volunteer.voice().key, "second");
+});
+
 /** Clicks the two Listen buttons in the given order while the module loads, then lets it load. */
 async function listenedWhileLoading(order) {
   const slow = slowModule();
