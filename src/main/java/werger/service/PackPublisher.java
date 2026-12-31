@@ -8,7 +8,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
-import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -256,17 +255,12 @@ public class PackPublisher {
 
     private static Map<UUID, UUID> leftOutOfManifest(List<PackRow> inPack, List<PackEntry> kept) {
         PackInventory inventory = PackInventory.of(entriesOf(inPack));
-        Function<PackEntry.Spelling, String> letters =
-                spelling -> spelling.letters().toLowerCase(Locale.ROOT);
         return LeftOut.of(
                 inPack,
                 kept,
                 spelling -> PackFile.keeps(inventory, spelling),
-                letters,
-                spelling -> letters.apply(spelling)
-                        + spelling.sounds()
-                        + spelling.exampleWritten()
-                        + spelling.exampleSaid());
+                spelling -> spelling.letters().toLowerCase(Locale.ROOT),
+                PackFile::rule);
     }
 
     private void recordLeftOut(String language, Map<UUID, UUID> inFavor) {

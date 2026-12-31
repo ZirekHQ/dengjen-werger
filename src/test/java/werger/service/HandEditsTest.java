@@ -158,6 +158,23 @@ class HandEditsTest {
     }
 
     @Test
+    void a_change_of_a_capital_letter_in_the_example_is_held_by_the_row_that_has_the_new_word() {
+        PackEntry.Spelling small = spelling("k", List.of("k"), "ka", List.of("k", "a"));
+        PackEntry.Spelling change = spelling("k", List.of("k"), "Ka", List.of("k", "a"));
+        List<PackRow> rows = replacing(small, true, change);
+        var own = Result.<SourceError, PackTarget.Snapshot>ok(handList(Optional.of("written\tsay\tnote\nka\t/ka/\n")));
+        var both = Result.<SourceError, PackTarget.Snapshot>ok(
+                handList(Optional.of("written\tsay\tnote\nka\t/ka/\nKa\t/ka/\n")));
+
+        assertThat(holdsBesideHandList(change, "[inventory]\n", own, rows)).contains(false);
+        assertThat(holdsBesideHandList(change, "[inventory]\n", both, rows)).contains(true);
+        assertThat(holds(change, "[inventory]\n", Optional.of("ka\t/ka/\n"), rows))
+                .contains(false);
+        assertThat(holds(change, "[inventory]\n", Optional.of("ka\t/ka/\nKa\t/ka/\n"), rows))
+                .contains(true);
+    }
+
+    @Test
     void the_hand_written_word_list_is_read_beside_a_manifest_werger_wrote() {
         List<PackEntry> known = List.of(consonant("ʃ"), vowel("a"), SH);
         String written = PackFile.render("zxx", known, PackFile.Header.fresh(List.of("mine")));

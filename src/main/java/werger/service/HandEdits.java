@@ -91,16 +91,29 @@ final class HandEdits implements HandCheck {
                 || rules.filter(r -> r.key(written).equals(r.key(spelling))).isPresent();
     }
 
-    /** A row that a withdrawal gives back to a landed entry does not count for the change that replaces it. */
+    /**
+     * A row that a withdrawal gives back to a landed entry does not count for the change that replaces it. A change of
+     * capital letters makes another word for eDeng, so a row that has the new word does count.
+     */
     private static Optional<Boolean> inWordsAsItsOwn(
             Stream<String> lines,
             PackEntry entry,
             List<PackRow> rows,
             BiPredicate<String, PackEntry.Spelling> sameWord) {
-        return replaced(entry, rows)
-                .filter(older -> sameExample(older, entry))
-                .map(_ -> false)
-                .or(() -> inWords(lines, entry, sameWord));
+        Optional<String> own =
+                replaced(entry, rows).filter(older -> sameExample(older, entry)).flatMap(HandEdits::example);
+        if (own.isPresent() && own.equals(example(entry))) {
+            return Optional.of(false);
+        }
+        return inWords(
+                lines,
+                entry,
+                sameWord.and((written, _) ->
+                        own.filter(PackEntry.storedForm(written)::equals).isEmpty()));
+    }
+
+    private static Optional<String> example(PackEntry entry) {
+        return entry instanceof PackEntry.Spelling spelling ? Optional.of(spelling.exampleWritten()) : Optional.empty();
     }
 
     private static boolean sameExample(PackEntry older, PackEntry entry) {

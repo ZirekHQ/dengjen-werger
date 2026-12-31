@@ -262,17 +262,7 @@ class PackPublisherTest {
     void a_spelling_left_out_of_the_manifest_is_stored_until_the_cause_is_gone() {
         base();
         PackEntry small = approved(spelling("q", "m"));
-        var other = spelling("Q", "m");
-        PackEntry capital = approved(new PackEntry.Spelling(
-                other.id(),
-                other.language(),
-                other.submitter(),
-                other.submittedAt().plusSeconds(60),
-                other.note(),
-                other.letters(),
-                other.sounds(),
-                other.exampleWritten(),
-                other.exampleSaid()));
+        PackEntry capital = approved(aMinuteLater(spelling("Q", "m")));
 
         publish();
 
@@ -284,6 +274,30 @@ class PackPublisherTest {
         entries.rows.removeIf(row -> row.entry().id().equals(capital.id()));
         publish();
         assertThat(entries.leftOut).isEmpty();
+    }
+
+    @Test
+    void a_spelling_that_differs_from_the_kept_one_only_in_a_capital_letter_is_left_out() {
+        base();
+        PackEntry small = approved(spelling("q", List.of("m"), "qa", List.of("m")));
+        PackEntry capital = approved(aMinuteLater(spelling("Q", List.of("m"), "qa", List.of("m"))));
+
+        publish();
+
+        assertThat(entries.leftOut).containsExactly(java.util.Map.entry(small.id(), capital.id()));
+    }
+
+    private static PackEntry aMinuteLater(PackEntry.Spelling entry) {
+        return new PackEntry.Spelling(
+                entry.id(),
+                entry.language(),
+                entry.submitter(),
+                entry.submittedAt().plusSeconds(60),
+                entry.note(),
+                entry.letters(),
+                entry.sounds(),
+                entry.exampleWritten(),
+                entry.exampleSaid());
     }
 
     /** The landed entries of {@link #base} stay in no file but the one the test gives. */
