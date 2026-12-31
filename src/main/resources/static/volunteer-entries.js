@@ -148,7 +148,7 @@ const senderOf = (view) => ({
   checked: (sending) => checked(view, sending),
   refuse: (kind, problems) => refuse(view, kind, problems),
   saved: (request) => saved(view, request),
-  withdrawn: (entry) => withdrawn(view, entry),
+  withdrawn: (entry, held) => withdrawn(view, entry, held),
   reload: () => reload(view),
 });
 

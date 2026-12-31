@@ -220,3 +220,58 @@ test("shows under a stored row why eDeng cannot read its example", async () => {
   assert.deepEqual(notes(p, "spelling"), [UNREAD_Q]);
   assert.equal(named(p, "spelling", "Listen to s").attributes["aria-disabled"], "true");
 });
+
+const WITHDRAWALS = [
+  { kind: "sound", entry: SOUND, field: "sound-note" },
+  { kind: "spelling", entry: SPELLING, field: "spelling-note" },
+];
+
+/** Confirms the withdrawal of the entry under s, and leaves its answer pending. */
+async function withdrawing({ kind, entry }, { change = true } = {}) {
+  const slow = held();
+  const p = await zazaki({ [`${ENTRIES}/${entry.id}`]: slow.route }, { entries: [SOUND, SPELLING] });
+  if (change) await named(p, kind, "Change s").listeners.click();
+  await named(p, kind, "Withdraw s").listeners.click();
+  const pressed = named(p, kind, "Yes, withdraw s").listeners.click();
+  await settle();
+  const answer = async () => {
+    slow.release([204, ""]);
+    await pressed;
+    await settle();
+  };
+  return { p, answer };
+}
+
+for (const withdrawal of WITHDRAWALS) {
+  const { kind, field } = withdrawal;
+
+  test(`keeps what was typed into the ${kind} form during a withdrawal, as a new entry`, async () => {
+    const { p, answer } = await withdrawing(withdrawal);
+    await type(p, kind, { [field]: "typed meanwhile" });
+    p.element(`${kind}-cancel`).focus();
+    await answer();
+    assert.equal(p.element(field).value, "typed meanwhile");
+    assert.equal(p.element(`${kind}-cancel`).hidden, true);
+    assert.equal(p.focused(), p.element(`${kind}-letters`));
+    p.routes[ENTRIES] = (init) => (init.method === "POST" ? [201, {}] : [200, []]);
+    await p.send(`${kind}-form`);
+    await settle();
+    assert.equal(sent(p, ENTRIES).at(-1).note, "typed meanwhile");
+  });
+
+  test(`clears the untouched ${kind} form when its entry is withdrawn`, async () => {
+    const { p, answer } = await withdrawing(withdrawal);
+    await answer();
+    assert.equal(p.element(`${kind}-example`).value, "");
+    assert.equal(p.element(`${kind}-cancel`).hidden, true);
+  });
+
+  test(`keeps the ${kind} form that Change filled after its withdrawal was sent`, async () => {
+    const { p, answer } = await withdrawing(withdrawal, { change: false });
+    await named(p, kind, "Change s").listeners.click();
+    const filled = p.element(`${kind}-example`).value;
+    await answer();
+    assert.equal(p.element(`${kind}-example`).value, filled);
+    assert.equal(p.element(`${kind}-cancel`).hidden, true);
+  });
+}

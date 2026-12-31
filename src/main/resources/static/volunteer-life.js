@@ -62,7 +62,7 @@ function leaveForm(view, kind) {
   clearForm(view.ctx.$, kind);
 }
 
-// What was typed during the send stays; it no longer changes the entry that was just replaced.
+// What was typed during the send stays; it no longer changes the entry that was just replaced or withdrawn.
 function keepForm(view, { kind, editing }) {
   if (editing && view.book.editing[kind] === editing) {
     focusOffCancel(view, kind);
@@ -71,9 +71,14 @@ function keepForm(view, { kind, editing }) {
   }
 }
 
-export function withdrawn(view, { id, kind }) {
-  if (view.book.editing[kind] === id) {
+export function withdrawn(view, { id, kind }, held) {
+  if (view.book.editing[kind] !== id) {
+    return;
+  }
+  if (unchanged(view.ctx, view.sender, held)) {
     leaveForm(view, kind);
+  } else {
+    keepForm(view, { kind, editing: id });
   }
 }
 

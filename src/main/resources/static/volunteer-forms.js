@@ -130,13 +130,17 @@ async function refuseForm(ctx, book, kind, from, verdict) {
   await book.refuse(kind, verdict.problems);
 }
 
+/** What a form holds now, so that `unchanged` can tell later whether it still does. */
+function taken({ $ }, { code, editing, saidTyped }, kind) {
+  const [form, letter] = [typedForm($, kind), letterOf($, kind)];
+  return { code, kind, editing: editing[kind], form, saidTyped, letter };
+}
+
 /** Sends a checked form as a new entry, or in place of the one being changed. */
 export async function sendForm(ctx, book, kind) {
   const signedOut = ctx.signOutCheck();
-  const { code, saidTyped } = book;
   const from = ctx.focused();
-  const [form, letter] = [typedForm(ctx.$, kind), letterOf(ctx.$, kind)];
-  const request = { code, kind, editing: book.editing[kind], form, saidTyped, letter };
+  const request = taken(ctx, book, kind);
   const verdict = await book.checked(request);
   if (signedOut() || book.code !== request.code) {
     return;
@@ -242,7 +246,7 @@ function sayWithdrawnAway(ctx, code, answer, name) {
 
 export async function withdrawEntry(ctx, book, entry, name) {
   const signedOut = ctx.signOutCheck();
-  const code = book.code;
+  const [code, held] = [book.code, taken(ctx, book, entry.kind)];
   const answer = await ctx.send(path(code, entry.id), undefined, 204, "DELETE").catch(ctx.failures.unanswered);
   if (signedOut()) {
     return;
@@ -253,7 +257,7 @@ export async function withdrawEntry(ctx, book, entry, name) {
   }
   sayWithdrawal(ctx, settled(answer), name, { advised: advice(answer.code), check: CHECK_TABLE });
   if (answer.done) {
-    book.withdrawn(entry);
+    book.withdrawn(entry, held);
   }
   await book.reload();
 }
