@@ -181,6 +181,21 @@
 
     <section id="review-entries" aria-labelledby="review-entries-heading" hidden>
       <h2 id="review-entries-heading">Review other speakers' entries</h2>
+      <p id="entry-speakers-only" hidden>Only speakers of this language review its entries. Ask a speaker for an
+        invitation link.</p>
+      <p><button type="button" id="entry-next" hidden>Show the next entry</button></p>
+      <div id="entry-under-review" hidden>
+        <h3 id="entry-title"></h3>
+        <dl id="entry-facts"></dl>
+        <p id="entry-problems"></p>
+        <p><button type="button" id="entry-listen">Listen to the entry</button></p>
+        <label for="entry-comment">Comment (optional)</label>
+        <textarea id="entry-comment" rows="2" maxlength="2000" dir="auto"></textarea>
+        <p>
+          <button type="button" id="entry-approve">Approve the entry</button>
+          <button type="button" id="entry-reject">Reject the entry</button>
+        </p>
+      </div>
     </section>
 
     <section id="listen" aria-labelledby="listen-heading" hidden>

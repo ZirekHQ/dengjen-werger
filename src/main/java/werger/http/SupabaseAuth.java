@@ -46,6 +46,7 @@ public class SupabaseAuth {
         "/volunteer-entries.js",
         "/volunteer-forms.js",
         "/volunteer-pick.js",
+        "/volunteer-review.js",
         "/volunteer-tables.js",
         "/volunteer-text.js",
         "/vendor/edeng_wasm.js",

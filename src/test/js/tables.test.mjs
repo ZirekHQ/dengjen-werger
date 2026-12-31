@@ -16,7 +16,7 @@ test("shows the letters, the sounds like, the sounds text and the status of each
   assert.deepEqual(columns(sh).slice(0, 3), ["ş", "as in shoe", "ʃ"]);
   assert.equal(columns(sh)[4], "approved");
   assert.deepEqual(columns(a).slice(0, 3), ["a", "av", "a"]);
-  assert.equal(columns(a)[4], "in eDeng, one speaker");
+  assert.equal(text(cells(a)[4].children[0]), "in eDeng, one speaker");
   assert.equal(cells(sh)[0].attributes.lang, "zza");
   const [spelling] = rowsOf(p, "spelling");
   assert.deepEqual(columns(spelling).slice(0, 3), ["ş", "şa", "ş a"]);

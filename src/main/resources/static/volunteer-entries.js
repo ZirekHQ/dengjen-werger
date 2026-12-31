@@ -5,6 +5,9 @@ import {
   KINDS, clearForm, complete, fillForm, offerSpelling, sendForm, typedForm, unchanged, withdrawEntry,
 } from "./volunteer-forms.js";
 import { createPicker } from "./volunteer-pick.js";
+import {
+  askAlone, confirmAlone, drawReview, keepWaiting, resetReview, showEntry, wireReview,
+} from "./volunteer-review.js";
 import { drawTable } from "./volunteer-tables.js";
 import { LIVE, approximateWords, formOf, normal, soundList, spokenWords } from "./volunteer-text.js";
 import { NO_MODULE } from "./volunteer-voice.js";
@@ -16,7 +19,7 @@ const draftId = ({ kind, editing }) => editing ?? `draft-${kind}`;
 const freshBook = () => ({
   code: undefined, entries: [], report: emptyReport(), module: undefined, draft: undefined, asking: undefined,
   editing: {}, saidTyped: false, buttons: { sound: new Map(), spelling: new Map() },
-  withdrawing: new Set(), announced: {},
+  withdrawing: new Set(), announced: {}, reviewed: undefined, confirming: undefined,
 });
 
 // The inputs that take text in the volunteer's language.
@@ -95,6 +98,7 @@ function draw(view) {
   }
   showMessages(ctx, book);
   audio.note();
+  drawReview(view);
 }
 
 const toolsOf = ({ ctx, renderer }, code, module, isStale) => ({
@@ -220,6 +224,7 @@ function reset(view) {
   ctx.$("try-word").value = ctx.$("try-sounds").textContent = ctx.$("spelling-approximate").textContent = "";
   showMessages(ctx, book);
   audio.reset();
+  resetReview(view);
 }
 
 function open(view, code) {
@@ -319,6 +324,10 @@ function offerNext(view, form) {
 
 function saved(view, request) {
   const { kind, form, editing } = request;
+  // A first entry in a language without speakers makes its sender one.
+  if (!view.ctx.speaker()) {
+    view.ctx.refreshSpeaker().then(() => draw(view));
+  }
   if (!unchanged(view.ctx, view.sender, request)) {
     keepForm(view, request);
     return;
@@ -462,6 +471,10 @@ const actionsOf = (view) => ({
   ask: (entry, name) => ask(view, entry, name),
   keep: (entry) => keep(view, entry),
   withdraw: (entry, name) => withdraw(view, entry, name),
+  review: (entry) => showEntry(view, entry, view.ctx.focused()),
+  askAlone: (entry, name) => askAlone(view, entry, name),
+  keepWaiting: (entry) => keepWaiting(view, entry),
+  confirmAlone: (entry, name) => confirmAlone(view, entry, name),
 });
 
 /** What sending needs of the entries. */
@@ -477,7 +490,10 @@ const senderOf = (view) => ({
 });
 
 function viewOf(ctx) {
-  const view = { ctx, book: freshBook(), checks: 0, loads: 0, edits: 0 };
+  const view = { ctx, book: freshBook(), checks: 0, loads: 0, edits: 0, reviews: 0 };
+  Object.assign(view, { deciding: new Set(), overriding: new Set() });
+  view.draw = () => draw(view);
+  view.reload = () => reload(view);
   view.audio = createAudio(ctx);
   view.renderer = createRenderer(ctx);
   view.actions = actionsOf(view);
@@ -494,6 +510,7 @@ export function createEntries(ctx) {
   const view = viewOf(ctx);
   KINDS.forEach((kind) => wireForm(view, kind));
   wireExtras(view);
+  wireReview(view);
   const voiceChanged = () => {
     ctx.$("spelling-approximate").textContent = "";
     view.picker.reset();

@@ -296,7 +296,9 @@ function contextOf(deps) {
     listeners: [],
     busy: busyGuard(deps.$),
     soundModule: soundModuleOf(deps),
-    load: (path, what, isStale) => load(ctx, path, what, isStale),
+    speaker: () => Boolean(ctx.state.languages.find((language) => language.code === ctx.state.code)?.speaker),
+    refreshSpeaker: () => reloadLanguages(ctx),
+    load:(path, what, isStale) => load(ctx, path, what, isStale),
     sayNotSaved: (answer, advice) => sayNotSaved(ctx, answer, advice),
   };
   return ctx;

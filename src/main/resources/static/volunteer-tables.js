@@ -124,10 +124,36 @@ function changeButtons(table, view) {
   return entry.status === "landed" ? [change] : [change, ...withdrawButtons(table, view)];
 }
 
+function reviewButtons(table, view) {
+  const { ctx, actions } = table;
+  const { entry, letters } = view;
+  return ctx.speaker() && entry.oneSpeaker && !entry.mine && LIVE.has(entry.status)
+    ? [button(table, view, "review",
+      { text: "Review", label: `Review ${letters}`, press: () => actions.review(entry) })]
+    : [];
+}
+
+function confirmButtons(table, view) {
+  const { ctx, book, actions } = table;
+  const { entry, letters } = view;
+  if (!ctx.isMaintainer() || entry.status !== "pending_review") {
+    return [];
+  }
+  if (book.confirming !== entry.id) {
+    return [button(table, view, "confirm",
+      { text: "Confirm alone", label: `Confirm ${letters} alone`, press: () => actions.askAlone(entry, letters) })];
+  }
+  const yes = button(table, view, "alone", { text: "Yes, confirm it", label: `Yes, confirm ${letters} alone`,
+    press: () => actions.confirmAlone(entry, letters) });
+  yes.setAttribute("aria-disabled", String(table.overriding.has(entry.id)));
+  return [yes, button(table, view, "wait", { text: "Keep it waiting", label: `Keep ${letters} waiting`,
+    press: () => actions.keepWaiting(entry) })];
+}
+
 function statusCell(table, view) {
   const holder = table.ctx.create("td");
   const words = cell(table.ctx, "span", statusWords(view.entry));
-  holder.append(words, ...changeButtons(table, view));
+  holder.append(words, ...reviewButtons(table, view), ...confirmButtons(table, view), ...changeButtons(table, view));
   return holder;
 }
 
