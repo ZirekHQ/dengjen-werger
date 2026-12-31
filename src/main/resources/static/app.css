@@ -14,7 +14,7 @@ caption { text-align: start; font-weight: 600; }
 th, td { text-align: start; vertical-align: baseline; padding: 0.4rem; border-bottom: 1px solid; }
 td p { margin: 0; }
 td span:first-child { margin-inline-end: 0.5rem; }
-td button { margin: 0 0.5rem 0.25rem 0; }
+td button { margin: 0.25rem 0.5rem 0 0; }
 audio { width: 100%; }
 fieldset { margin-top: 0.75rem; }
 #delete-confirm { margin: 0; border: 0; padding: 0; min-width: 0; }

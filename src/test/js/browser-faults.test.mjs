@@ -227,6 +227,74 @@ test("keeps the refusal of a typed word and names the way out", async () => {
     + "example.");
 });
 
+// The fake page does no native validation, so the markup is checked: `required` would stop the submit event.
+test("lets the page refuse an empty reading itself", () => {
+  const [field] = PAGE_FILE.match(/<input id="spelling-said"[^>]*>/);
+  assert.match(field, /aria-required="true"/);
+  assert.doesNotMatch(field, /(?<!aria-)required/);
+});
+
+const SPELLING = { "spelling-letters": "s", "spelling-sounds": "s", "spelling-example": "sasha", "spelling-said": "" };
+const FILL_SAID = 'Not sent: Fill in "How the example word sounds", because the page cannot read the example word now.';
+
+async function sendSpelling(p, fields = SPELLING) {
+  await type(p, "spelling", fields);
+  await p.send("spelling-form");
+  await settle();
+}
+
+test("refuses an unreadable word in its own words and goes to the example word", async () => {
+  const p = await zazaki({}, { entries: [S], edeng: edengWith({ phonemize: strictly }) });
+  await sendSpelling(p);
+  assert.match(p.status(), /^Not sent: The pack has no rule that reads `a`\. /);
+  assert.equal(p.focused(), p.element("spelling-example"));
+  assert.deepEqual(sent(p, ENTRIES), []);
+});
+
+for (const [missing, changes, edeng] of [
+  ["module", {}, () => { throw new Error("no module"); }],
+  ["render", { [RENDER]: [503, {}] }, edengWith()],
+]) {
+  test(`asks for the reading when the ${missing} is not available, and sends it once typed`, async () => {
+    const p = await zazaki({ [ENTRIES]: saving(), ...changes }, { edeng });
+    await sendSpelling(p);
+    assert.equal(p.status(), FILL_SAID);
+    assert.equal(p.focused(), p.element("spelling-said"));
+    assert.deepEqual(sent(p, ENTRIES), []);
+    await sendSpelling(p, { ...SPELLING, "spelling-said": "s a" });
+    assert.deepEqual(sent(p, ENTRIES).at(-1).exampleSaid, ["s", "a"]);
+  });
+}
+
+// The offer is for the check that follows the filling.
+
+/** Sends a check that nobody typed for. */
+async function checkAgain(p) {
+  await p.press("sound-cancel");
+  await settle();
+}
+
+test("keeps the example once the filled word was read, also if a later check cannot read it", async () => {
+  let lost = false;
+  const phonemize = (pack, word) => {
+    if (lost && word !== "s") throw "the pack has no rule that reads `a`";
+    return [...word].join(" ");
+  };
+  const p = await firstSpelling({}, edengWith({ phonemize }));
+  lost = true;
+  await checkAgain(p);
+  assert.equal(example(p), "sas");
+  assert.equal(p.element("spelling-said").value, "");
+});
+
+test("still replaces the example when the first check after filling got no answer", async () => {
+  let down = true;
+  const p = await firstSpelling({ [RENDER]: (init) => (down ? [503, {}] : rendered(init)) });
+  down = false;
+  await checkAgain(p);
+  assert.equal(example(p), "s");
+});
+
 wasm.initSync({
   module: readFileSync(new URL("../../main/resources/static/vendor/edeng_wasm_bg.wasm", import.meta.url)),
 });
@@ -307,7 +375,8 @@ test("reads the voices once at the start and again only for a Sound", async () =
     return [201, {}];
   };
   const p = await counting([S], { [ENTRIES]: entries });
-  await type(p, "spelling", { "spelling-letters": "s", "spelling-example": "s" });
+  await type(p, "spelling",
+    { "spelling-letters": "s", "spelling-sounds": "s", "spelling-example": "s", "spelling-said": "s" });
   await p.send("spelling-form");
   await settle();
   assert.equal(list.length, 2);

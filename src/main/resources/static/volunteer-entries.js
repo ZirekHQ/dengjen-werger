@@ -150,6 +150,10 @@ async function checkPack(view, tools, isStale) {
   const judged = await offeredExample(offer, draft, first, (other) => judge(view, other, tools));
   // Typing drops the offer before its own check starts.
   if (!isStale() && !(judged.instead && view.book.offer !== offer)) {
+    // The offer is for the check that follows the filling: a later one must not replace the example.
+    if (hasAnswer(judged.reading)) {
+      view.book.offer = undefined;
+    }
     showJudged(view, judged);
   }
 }

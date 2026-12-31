@@ -26,8 +26,7 @@ export async function offeredExample(offer, draft, judged, judge) {
 }
 
 /** Puts the letters in the example field and says why. */
-export function useLetters({ ctx, book }, { word, letters }) {
-  book.offer = undefined;
+export function useLetters({ ctx }, { word, letters }) {
   ctx.$("spelling-example").value = letters;
   ctx.say(`${ctx.$("status").textContent} The example word "${word}" needs letters that have no spelling yet, `
     + `so the example field now holds the letters "${letters}".`);

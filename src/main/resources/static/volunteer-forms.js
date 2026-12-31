@@ -96,6 +96,14 @@ async function post(ctx, book, request, signedOut) {
   }
 }
 
+const FILL_SAID = 'fill in "How the example word sounds", because the page cannot read the example word now';
+
+// An empty reading is never sent. eDeng's own reason, when there is one, is about the example word.
+async function refuseUnread(ctx, book, problems) {
+  ctx.$(problems ? "spelling-example" : "spelling-said").focus();
+  await book.refuse("spelling", problems ?? [FILL_SAID]);
+}
+
 /** Sends a checked form as a new entry, or in place of the one being changed. */
 export async function sendForm(ctx, book, kind) {
   const signedOut = ctx.signOutCheck();
@@ -105,12 +113,15 @@ export async function sendForm(ctx, book, kind) {
   if (signedOut() || book.code !== request.code) {
     return;
   }
+  const filled = withSaid(request, said);
   if (!unchanged(ctx, book, request)) {
     ctx.say("Nothing was sent: the form changed while it was checked. Press Save again.");
+  } else if (filled.form.exampleSaid?.length === 0) {
+    await refuseUnread(ctx, book, problems);
   } else if (problems) {
     await book.refuse(kind, problems);
   } else {
-    await post(ctx, book, withSaid(request, said), signedOut);
+    await post(ctx, book, filled, signedOut);
   }
 }
 

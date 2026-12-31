@@ -24,12 +24,16 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -83,25 +87,29 @@ class SupabaseAuthTest {
         mvc.perform(get("/app.css")).andExpect(status().isOk());
     }
 
+    // Listed from the directory, so that a new script or style sheet cannot be left out of the public paths.
     @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "/volunteer.js",
-                "/volunteer-invite.js",
-                "/volunteer-voice.js",
-                "/volunteer-audio.js",
-                "/volunteer-check.js",
-                "/volunteer-entries.js",
-                "/volunteer-forms.js",
-                "/volunteer-pick.js",
-                "/volunteer-review.js",
-                "/volunteer-tables.js",
-                "/volunteer-text.js",
-                "/vendor/edeng_wasm.js",
-                "/vendor/SOURCE.txt"
-            })
+    @MethodSource("pageFiles")
     void theVolunteerPagesFilesNeedNoToken(String path) throws Exception {
         mvc.perform(get(path)).andExpect(status().isOk());
+    }
+
+    @Test
+    void theVendorSourceNoteNeedsNoToken() throws Exception {
+        mvc.perform(get("/vendor/SOURCE.txt")).andExpect(status().isOk());
+    }
+
+    static List<String> pageFiles() throws IOException {
+        Path root = Path.of("src/main/resources/static");
+        try (Stream<Path> top = Files.list(root);
+                Stream<Path> vendor = Files.list(root.resolve("vendor"))) {
+            return Stream.concat(top, vendor)
+                    .filter(file ->
+                            file.toString().endsWith(".js") || file.toString().endsWith(".css"))
+                    .map(file -> "/" + root.relativize(file).toString().replace('\\', '/'))
+                    .sorted()
+                    .toList();
+        }
     }
 
     @Test

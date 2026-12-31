@@ -390,7 +390,8 @@ choice not yet saved stay. An `?invite=` token waits in browser storage through 
  again; a wrong example keeps its rule. An entry that the render leaves out is
  named under its row. Words that only the form's row makes fail are named at the
  form. Sending is refused only when the module is loaded and the problem belongs
- to the form's own row. A check that cannot run never blocks saving.
+ to the form's own row. A check that cannot run never blocks saving, except that
+a spelling is not sent with an empty reading: the volunteer types it instead.
 After a new Sound the page fills the Spelling form. When eDeng cannot read the
 filled example word and can read the spelling's letters, the page puts the
 letters in the example field and says why.

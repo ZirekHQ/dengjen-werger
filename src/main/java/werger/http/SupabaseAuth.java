@@ -45,6 +45,7 @@ public class SupabaseAuth {
         "/volunteer-check.js",
         "/volunteer-entries.js",
         "/volunteer-forms.js",
+        "/volunteer-offer.js",
         "/volunteer-pick.js",
         "/volunteer-review.js",
         "/volunteer-tables.js",
