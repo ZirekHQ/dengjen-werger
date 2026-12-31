@@ -352,7 +352,8 @@ public class AppWiring {
      *
      * @param channel the connection to the engine
      * @param voicesDir the engine's voice directory; blank leaves base voices unavailable
-     * @param deadline how long one call may take
+     * @param deadline how long one synthesis call may take, and how long the listing and the voice loads of one
+     *     request may take together
      * @return the voices
      */
     @Bean

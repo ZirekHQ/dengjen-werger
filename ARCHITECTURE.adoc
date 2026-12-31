@@ -391,9 +391,17 @@ the default branch.
  symbol is sent even if neighbouring symbols merge. The server holds no sound
  table and the engine gets no text.
  `DengjenBaseVoices` loads each installed voice once to read its sound set and
- keeps the descriptor. A voice that fails to load is logged and left out of the
- list, which fails only when nothing can be listed. No transaction is open
- during an engine call. While the
+ keeps the descriptor. One time limit covers a request's listing, its loads and
+ its wait for a load that another request runs. A voice that fails to load is
+ logged and left out of the list for one minute, after which the list tries it
+ again; a request that names the voice tries it at once. While that retry runs,
+ other lists leave the voice out and do not wait. A failure of the engine,
+ including a refusal for lack of a free slot, is not held against a voice.
+ Neither is a load that ran out of time after another voice used the request's
+ time, or that started with less than half of the limit left. The list fails
+ when the listing fails, or when no voice can be read and a load fails with a status other than `NOT_FOUND`. A voice that the engine answers with
+ `NOT_FOUND` is only left out, so the list can be empty when every installed
+ voice is broken. No transaction is open during an engine call. While the
  engine is down these calls answer 503 and entries still list and save.
 * *The Data API roles get nothing from the tables* (#178). Every table has row
  level security with no policy (`V13`), so a role that is neither the owner nor

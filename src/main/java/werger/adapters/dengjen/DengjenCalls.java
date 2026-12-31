@@ -13,24 +13,28 @@ import werger.domain.Speech;
 /** The engine calls, each with its own deadline. A failed call throws {@code StatusRuntimeException}. */
 record DengjenCalls(Channel channel, Duration deadline) {
     DengjenProto.Voice load(String configPath) {
-        return ClientCalls.blockingUnaryCall(channel, DengjenProto.LOAD_VOICE, options(), configPath);
+        return load(configPath, deadline);
     }
 
-    List<DengjenProto.Installed> installed() {
+    DengjenProto.Voice load(String configPath, Duration within) {
+        return ClientCalls.blockingUnaryCall(channel, DengjenProto.LOAD_VOICE, options(within), configPath);
+    }
+
+    List<DengjenProto.Installed> installed(Duration within) {
         return ClientCalls.blockingUnaryCall(
-                channel, DengjenProto.LIST_INSTALLED, options(), DengjenProto.Empty.INSTANCE);
+                channel, DengjenProto.LIST_INSTALLED, options(within), DengjenProto.Empty.INSTANCE);
     }
 
     /** Synthesizes with {@code voice}'s format and joins the streamed chunks. */
     Speech synthesize(DengjenProto.Voice voice, DengjenProto.Utterance utterance) {
         Iterator<byte[]> chunks =
-                ClientCalls.blockingServerStreamingCall(channel, DengjenProto.SYNTHESIZE, options(), utterance);
+                ClientCalls.blockingServerStreamingCall(channel, DengjenProto.SYNTHESIZE, options(deadline), utterance);
         ByteArrayOutputStream pcm = new ByteArrayOutputStream();
         chunks.forEachRemaining(pcm::writeBytes);
         return new Speech(pcm.toByteArray(), voice.sampleRate(), voice.channels(), voice.sampleWidth());
     }
 
-    private CallOptions options() {
-        return CallOptions.DEFAULT.withDeadlineAfter(deadline.toMillis(), TimeUnit.MILLISECONDS);
+    private static CallOptions options(Duration within) {
+        return CallOptions.DEFAULT.withDeadlineAfter(within.toNanos(), TimeUnit.NANOSECONDS);
     }
 }
