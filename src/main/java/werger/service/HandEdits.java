@@ -3,6 +3,7 @@ package werger.service;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
@@ -52,10 +53,11 @@ final class HandEdits implements HandCheck {
         boolean ours = ExistingPack.read(text, entry.language(), known).isPresent();
         Optional<Boolean> listed = ours ? Optional.of(false) : inManifestAsItsOwn(text, entry, rows);
         // A word file Werger wrote is settled only beside a hand-written manifest that names its sounds.
-        boolean settles = !ours && WordRules.of(text).isPresent();
+        Optional<WordRules> rules = WordRules.of(text);
+        boolean settles = !ours && rules.isPresent();
         Optional<Boolean> volunteers =
                 inVolunteers(manifest, entry, rows, content -> settles && WordFile.wrote(content, known));
-        return either(either(listed, volunteers), inHandList(manifest, entry, rows));
+        return either(either(listed, volunteers), inHandList(manifest, entry, rows, rules));
     }
 
     private Optional<Boolean> inVolunteers(
@@ -67,25 +69,38 @@ final class HandEdits implements HandCheck {
                                 words.content().filter(settled.negate()).stream()
                                         .flatMap(String::lines),
                                 entry,
-                                rows));
+                                rows,
+                                HandEdits::sameWord));
     }
 
-    private Optional<Boolean> inHandList(PackTarget.Snapshot manifest, PackEntry entry, List<PackRow> rows) {
+    private Optional<Boolean> inHandList(
+            PackTarget.Snapshot manifest, PackEntry entry, List<PackRow> rows, Optional<WordRules> rules) {
         if (!(entry instanceof PackEntry.Spelling)) {
             return Optional.of(false);
         }
         return target.beside(manifest, HandList.NAME)
                 .fold(
                         _ -> Optional.empty(),
-                        list -> inWordsAsItsOwn(list.content().stream().flatMap(HandList::rows), entry, rows));
+                        list -> inWordsAsItsOwn(
+                                list.content().stream().flatMap(HandList::rows), entry, rows, sameWordUnder(rules)));
+    }
+
+    /** Also the same word when the pack folds both to one key, as the publisher compares them. */
+    private static BiPredicate<String, PackEntry.Spelling> sameWordUnder(Optional<WordRules> rules) {
+        return (written, spelling) -> sameWord(written, spelling)
+                || rules.filter(r -> r.key(written).equals(r.key(spelling))).isPresent();
     }
 
     /** A row that a withdrawal gives back to a landed entry does not count for the change that replaces it. */
-    private static Optional<Boolean> inWordsAsItsOwn(Stream<String> lines, PackEntry entry, List<PackRow> rows) {
+    private static Optional<Boolean> inWordsAsItsOwn(
+            Stream<String> lines,
+            PackEntry entry,
+            List<PackRow> rows,
+            BiPredicate<String, PackEntry.Spelling> sameWord) {
         return replaced(entry, rows)
                 .filter(older -> sameExample(older, entry))
                 .map(_ -> false)
-                .or(() -> inWords(lines, entry));
+                .or(() -> inWords(lines, entry, sameWord));
     }
 
     private static boolean sameExample(PackEntry older, PackEntry entry) {
@@ -180,14 +195,16 @@ final class HandEdits implements HandCheck {
      * Sounds have no words to look for. A line without a tab is no row, so when it contains the example word the answer
      * is unknown.
      */
-    private static Optional<Boolean> inWords(Stream<String> lines, PackEntry entry) {
+    private static Optional<Boolean> inWords(
+            Stream<String> lines, PackEntry entry, BiPredicate<String, PackEntry.Spelling> sameWord) {
         if (!(entry instanceof PackEntry.Spelling spelling)) {
             return Optional.of(false);
         }
         List<String[]> rows = lines.filter(line -> !line.isBlank() && !line.startsWith("#"))
                 .map(line -> line.split("\t"))
                 .toList();
-        if (rows.stream().anyMatch(row -> row.length > 1 && sameRow(row[0], row[1], spelling))) {
+        if (rows.stream()
+                .anyMatch(row -> row.length > 1 && sameWord.test(row[0], spelling) && sameSaid(row[1], spelling))) {
             return Optional.of(true);
         }
         return rows.stream().anyMatch(row -> row.length == 1 && mayBe(row[0], spelling))
@@ -200,8 +217,15 @@ final class HandEdits implements HandCheck {
     }
 
     private static boolean sameRow(String written, String said, PackEntry.Spelling spelling) {
-        return lower(PackEntry.storedForm(written)).equals(lower(spelling.exampleWritten()))
-                && bare(said).equals(bare(String.join("", spelling.exampleSaid())));
+        return sameWord(written, spelling) && sameSaid(said, spelling);
+    }
+
+    private static boolean sameWord(String written, PackEntry.Spelling spelling) {
+        return lower(PackEntry.storedForm(written)).equals(lower(spelling.exampleWritten()));
+    }
+
+    private static boolean sameSaid(String said, PackEntry.Spelling spelling) {
+        return bare(said).equals(bare(String.join("", spelling.exampleSaid())));
     }
 
     private static String text(JsonNode node) {

@@ -150,8 +150,8 @@ it's enforced by convention and PR review only.
  After that check, `HandEdits` reads the manifest and the word file where the
  settlement did not: files that Werger did not write, and a `volunteers.tsv`
  beside a manifest that Werger wrote. It also reads `words.tsv`, which no
- settlement reads, for a row with the example word and the same reading, with or
- without a condition. While one of these files still holds the entry, the call
+ settlement reads, for a row with the example word, or a word that the pack folds
+ to the same one, and the same reading, with or without a condition. While one of these files still holds the entry, the call
  answers 409 `held-by-hand`; when none does and one cannot be read, 503
  `pack-unchecked`. A
  change that keeps the letters and sounds, or the sound and class, of the landed

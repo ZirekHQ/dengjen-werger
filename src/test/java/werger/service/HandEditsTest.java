@@ -98,6 +98,17 @@ class HandEditsTest {
     }
 
     @Test
+    void the_hand_written_word_list_holds_a_word_that_the_pack_folds_to_the_same_one() {
+        PackEntry.Spelling word = spelling("m", List.of("m"), "m'a", List.of("m", "a"));
+        String folding = "[inventory]\nvowels = ['a']\nconsonants = ['m']\n[fold.map]\n\"’\" = \"'\"\n";
+        var list =
+                Result.<SourceError, PackTarget.Snapshot>ok(handList(Optional.of("written\tsay\tnote\nm’a\t/ma/\t\n")));
+
+        assertThat(holdsBesideHandList(word, folding, list, List.of())).contains(true);
+        assertThat(holdsBesideHandList(word, "[inventory]\n", list, List.of())).contains(false);
+    }
+
+    @Test
     void a_row_with_a_condition_in_the_hand_written_word_list_holds_its_word() {
         assertThat(holdsBesideHandList(SH, "written\tsay\tnote\twhen\nSha\t/ʃu/\t\tprev=a\nSha\t/ʃa/\t\tnext=a\n"))
                 .contains(true);
