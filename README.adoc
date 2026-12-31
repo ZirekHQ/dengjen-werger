@@ -104,8 +104,9 @@ sends requests only to the server and to `SUPABASE_URL`.
 ----
 
 The database is opened on first use, so `/healthz` answers even while it is
-unreachable. Open `http://localhost:8080/` for the pronunciation page; every
-API route needs a Supabase sign-in token.
+unreachable. Open `http://localhost:8080/` for the pronunciation page. A
+volunteer saves, plays and reviews sounds and spellings there, and invites other
+speakers. Every API route needs a Supabase sign-in token.
 
 Confirm it's serving:
 

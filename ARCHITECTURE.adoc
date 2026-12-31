@@ -393,6 +393,20 @@ because the file names none.
  `static/vendor/` holds the release files unchanged, and `SOURCE.txt` there names
  the release, its licence and the checksums that a test compares. The page holds
  no text-to-phoneme rule. A failed download of the module leaves saving working.
+ The `'wasm-unsafe-eval'` source in `script-src` lets the browser compile it. To
+ update it, copy the release's `edeng_wasm.js` and `edeng_wasm_bg.wasm` over the
+ two files, and change the release, the URL, the source link and both checksums
+ in `SOURCE.txt`.
+* *The page plays an entry through the server's speech route* (#170). The module
+ reads the entry's sounds or its example word. It replaces the sounds that the
+ chosen base voice lacks, and the page sends the result to
+ `POST /languages/{code}/speech`. The page says when the audio is only
+ approximate. It asks for no audio above 300 phonemes, and says why an entry
+ cannot be played.
+* *The page reviews entries and invites speakers* (#170). A speaker reviews the
+ next entry that waits, or another person's row with the "one speaker" mark. A maintainer
+ confirms an entry that waits, alone, after a second press. A speaker creates an
+ invitation link; the page shows it to copy and does not store it.
 * *Deleting an account keeps a hash of the sign-in subject.* `DELETE /me`
  deletes the caller's own account through `AccountDeletionService`; the page
  asks for a confirmation first. A suspended person can send this request and no
