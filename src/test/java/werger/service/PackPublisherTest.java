@@ -3,6 +3,10 @@ package werger.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static werger.service.EarlyStops.BROKEN;
+import static werger.service.EarlyStops.DOWN;
+import static werger.service.EarlyStops.attempt;
+import static werger.service.EarlyStops.seededHandList;
 import static werger.service.PackEntries.consonant;
 import static werger.service.PackEntries.sound;
 import static werger.service.PackEntries.spelling;
@@ -19,6 +23,8 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.CannotCreateTransactionException;
@@ -26,6 +32,7 @@ import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.PackEntryRepo;
 import werger.domain.Contributor;
 import werger.domain.Credit;
+import werger.domain.ListedHandRule;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
 import werger.domain.PackRow;
@@ -337,6 +344,56 @@ class PackPublisherTest {
             }
         };
         return new PackPublisher(entries, mock(HandRuleRepo.class), target, NoTransactions.template(), failing);
+    }
+
+    private enum Stop {
+        LOCK_TAKEN,
+        LOCK_FAILS,
+        FILE_UNREADABLE,
+        SETTLEMENT_FAILS
+    }
+
+    private void arrange(Stop stop) {
+        switch (stop) {
+            case LOCK_TAKEN -> lock.taken = true;
+            case LOCK_FAILS -> lock.failure = Optional.of(BROKEN);
+            case FILE_UNREADABLE -> target.readFailure = Optional.of(DOWN);
+            case SETTLEMENT_FAILS -> entries.beforeLock = EarlyStops::breakDown;
+        }
+    }
+
+    private static Object outcomeOf(Stop stop) {
+        return switch (stop) {
+            case LOCK_TAKEN -> Result.ok(new PackPublication.Busy());
+            case FILE_UNREADABLE -> Result.err(DOWN);
+            case LOCK_FAILS, SETTLEMENT_FAILS -> BROKEN;
+        };
+    }
+
+    private PackPublisher publisherWith(StubHandRules rules) {
+        return new PackPublisher(entries, rules, target, NoTransactions.template(), lock);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void a_run_that_stops_early_leaves_the_hand_list_alone(Stop stop) {
+        base();
+        StubHandRules rules = seededHandList();
+        List<ListedHandRule> before = rules.stored("zxx");
+        arrange(stop);
+
+        assertThat(attempt(publisherWith(rules))).isEqualTo(outcomeOf(stop));
+        assertThat(rules.stored("zxx")).isEqualTo(before);
+    }
+
+    @Test
+    void a_run_that_does_not_stop_early_clears_the_hand_list() {
+        base();
+        StubHandRules rules = seededHandList();
+
+        attempt(publisherWith(rules));
+
+        assertThat(rules.stored("zxx")).isEmpty();
     }
 
     @Test

@@ -48,6 +48,8 @@ import werger.adapters.db.PackEntryRepo;
 import werger.adapters.db.UserRepo;
 import werger.domain.Contributor;
 import werger.domain.Credit;
+import werger.domain.HandRule;
+import werger.domain.ListedHandRule;
 import werger.domain.PackEntry;
 import werger.domain.PackEntryStatus;
 import werger.domain.PackRow;
@@ -824,6 +826,62 @@ class PackPublisherIT {
         } catch (InterruptedException e) {
             throw new AssertionError(e);
         }
+    }
+
+    private List<ListedHandRule> seedHandList() {
+        HandRuleRepo rules = new HandRuleRepo(fixture.jdbc());
+        rules.add(language, new HandRule.Letters("q", List.of("q")));
+        return rules.stored(language);
+    }
+
+    private List<ListedHandRule> storedRules() {
+        return new HandRuleRepo(fixture.jdbc()).stored(language);
+    }
+
+    @Test
+    void a_run_that_does_not_stop_early_clears_the_hand_list() {
+        seedHandList();
+
+        publish();
+
+        assertThat(storedRules()).isEmpty();
+    }
+
+    @Test
+    void a_run_that_cannot_read_the_file_leaves_the_hand_list_alone() {
+        List<ListedHandRule> before = seedHandList();
+        target.unreadable = true;
+
+        assertThat(publish()).isEqualTo(Result.err(new SourceError.Transient("down")));
+
+        assertThat(storedRules()).isEqualTo(before);
+    }
+
+    @Test
+    void a_run_that_fails_while_it_settles_leaves_the_hand_list_alone() {
+        List<ListedHandRule> before = seedHandList();
+        var broken = new PackEntryRepo(fixture.jdbc()) {
+            @Override
+            public List<PackRow> lockRows(String code) {
+                throw new IllegalStateException("broken");
+            }
+        };
+        var run = new PackPublisher(broken, new HandRuleRepo(fixture.jdbc()), target, fixture.transactions(), lock());
+
+        assertThatThrownBy(() -> run.publish(language)).hasMessage("broken");
+
+        assertThat(storedRules()).isEqualTo(before);
+    }
+
+    @Test
+    void a_run_that_finds_another_at_work_leaves_the_hand_list_alone() {
+        List<ListedHandRule> before = seedHandList();
+
+        var result = lock().holding(
+                        language, _ -> publisher(target, Duration.ofMillis(200)).publish(language));
+
+        assertThat(result).contains(Result.ok(new PackPublication.Busy()));
+        assertThat(storedRules()).isEqualTo(before);
     }
 
     @Test

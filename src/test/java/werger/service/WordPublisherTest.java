@@ -8,6 +8,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static werger.service.EarlyStops.BROKEN;
+import static werger.service.EarlyStops.DOWN;
+import static werger.service.EarlyStops.attempt;
+import static werger.service.EarlyStops.seededHandList;
 import static werger.service.PackEntries.spelling;
 import static werger.service.PackEntries.vowel;
 
@@ -24,6 +28,7 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import werger.adapters.db.HandRuleRepo;
@@ -53,6 +58,7 @@ class WordPublisherTest {
         final List<PackRow> rows = new ArrayList<>();
         final List<Contributor> contributors = new ArrayList<>();
         final List<UUID> settled = new ArrayList<>();
+        Runnable beforeLock = () -> {};
 
         StubEntries() {
             super(new JdbcTemplate());
@@ -83,6 +89,7 @@ class WordPublisherTest {
 
         @Override
         public List<PackRow> lockRows(String language) {
+            beforeLock.run();
             return List.copyOf(rows);
         }
 
@@ -110,6 +117,9 @@ class WordPublisherTest {
         String manifest = MANIFEST;
         Optional<String> handWords = Optional.empty();
         Optional<SourceError> wordsFailure = Optional.empty();
+        Optional<SourceError> manifestFailure = Optional.empty();
+        Optional<SourceError> handWordsFailure = Optional.empty();
+        Optional<SourceError> withdrawFailure = Optional.empty();
         final List<String> read = new ArrayList<>();
         final List<String> proposed = new ArrayList<>();
         final List<String> paths = new ArrayList<>();
@@ -118,14 +128,19 @@ class WordPublisherTest {
 
         @Override
         public Result<SourceError, Snapshot> current(String language) {
-            return Result.ok(new Snapshot(Optional.of(manifest), "main-sha", MANIFEST_PATH));
+            return manifestFailure
+                    .<Result<SourceError, Snapshot>>map(Result::err)
+                    .orElseGet(() -> Result.ok(new Snapshot(Optional.of(manifest), "main-sha", MANIFEST_PATH)));
         }
 
         @Override
         public Result<SourceError, Snapshot> beside(Snapshot base, String name) {
             read.add(name + "@" + base.revision());
             if (name.equals("words.tsv")) {
-                return Result.ok(new Snapshot(handWords, base.revision(), "crates/edeng-zxx/pack/words.tsv"));
+                return handWordsFailure
+                        .<Result<SourceError, Snapshot>>map(Result::err)
+                        .orElseGet(() ->
+                                Result.ok(new Snapshot(handWords, base.revision(), "crates/edeng-zxx/pack/words.tsv")));
             }
             return wordsFailure
                     .<Result<SourceError, Snapshot>>map(Result::err)
@@ -144,7 +159,7 @@ class WordPublisherTest {
         @Override
         public Result<SourceError, Void> withdraw(String language, BooleanSupplier held) {
             withdrawn.add(language);
-            return Result.ok(null);
+            return withdrawFailure.<Result<SourceError, Void>>map(Result::err).orElseGet(() -> Result.ok(null));
         }
 
         void merge() {
@@ -636,6 +651,75 @@ class WordPublisherTest {
         assertThat(target.proposed).isEmpty();
         assertThat(entries.settled).isEmpty();
         assertThat(stored(ka).state().landed()).isFalse();
+    }
+
+    private enum Stop {
+        LOCK_TAKEN,
+        LOCK_FAILS,
+        MANIFEST_UNREADABLE,
+        WORD_FILE_UNREADABLE,
+        HAND_WORDS_UNREADABLE,
+        FOREIGN_MANIFEST,
+        UNPARSED_MANIFEST,
+        FOREIGN_WORD_FILE,
+        FOREIGN_WITHDRAW_FAILS,
+        SETTLEMENT_FAILS
+    }
+
+    private void arrange(Stop stop, StubLock lock) {
+        switch (stop) {
+            case LOCK_TAKEN -> lock.taken = true;
+            case LOCK_FAILS -> lock.failure = Optional.of(BROKEN);
+            case MANIFEST_UNREADABLE -> target.manifestFailure = Optional.of(DOWN);
+            case WORD_FILE_UNREADABLE -> target.wordsFailure = Optional.of(DOWN);
+            case HAND_WORDS_UNREADABLE -> target.handWordsFailure = Optional.of(DOWN);
+            case FOREIGN_MANIFEST -> target.words = Optional.empty();
+            case UNPARSED_MANIFEST -> target.manifest = "[";
+            case FOREIGN_WORD_FILE -> target.words = Optional.of("written by a person\n");
+            case FOREIGN_WITHDRAW_FAILS -> foreignAndNotWithdrawn();
+            case SETTLEMENT_FAILS -> entries.beforeLock = EarlyStops::breakDown;
+        }
+    }
+
+    private void foreignAndNotWithdrawn() {
+        target.words = Optional.empty();
+        target.withdrawFailure = Optional.of(DOWN);
+    }
+
+    private static Object outcomeOf(Stop stop) {
+        return switch (stop) {
+            case LOCK_TAKEN -> Result.ok(new PackPublication.Busy());
+            case MANIFEST_UNREADABLE, WORD_FILE_UNREADABLE, HAND_WORDS_UNREADABLE, FOREIGN_WITHDRAW_FAILS ->
+                Result.err(DOWN);
+            case FOREIGN_MANIFEST, UNPARSED_MANIFEST -> Result.ok(new PackPublication.Foreign(MANIFEST_PATH));
+            case FOREIGN_WORD_FILE -> Result.ok(new PackPublication.Foreign(WORDS_PATH));
+            case LOCK_FAILS, SETTLEMENT_FAILS -> BROKEN;
+        };
+    }
+
+    private PackPublisher publisherWith(StubHandRules rules, StubLock lock) {
+        return new PackPublisher(entries, rules, target, NoTransactions.template(), lock);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void a_run_that_stops_early_leaves_the_hand_list_alone(Stop stop) {
+        StubHandRules rules = seededHandList();
+        StubLock lock = new StubLock();
+        List<ListedHandRule> before = rules.stored("zxx");
+        arrange(stop, lock);
+
+        assertThat(attempt(publisherWith(rules, lock))).isEqualTo(outcomeOf(stop));
+        assertThat(rules.stored("zxx")).isEqualTo(before);
+    }
+
+    @Test
+    void a_run_that_does_not_stop_early_drops_the_rule_no_entry_needs() {
+        StubHandRules rules = seededHandList();
+
+        attempt(publisherWith(rules, new StubLock()));
+
+        assertThat(rules.stored("zxx")).isEmpty();
     }
 
     @Test

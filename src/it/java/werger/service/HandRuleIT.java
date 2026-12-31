@@ -1,6 +1,7 @@
 package werger.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.URI;
 import java.time.Clock;
@@ -9,6 +10,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -23,6 +25,8 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import werger.adapters.db.AdvisoryPackLock;
 import werger.adapters.db.HandRuleRepo;
 import werger.adapters.db.ItFixture;
@@ -46,20 +50,28 @@ import werger.ports.SourceError;
 class HandRuleIT {
     private static final String MANIFEST = "# by hand\n[inventory]\nvowels = [\"a\", \"e\"]\nconsonants = [\"m\"]\n";
     private static final String WORDS = WordFile.HEADER + "om\t/m/\t\n";
+    private static final SourceError DOWN = new SourceError.Transient("down");
 
     private static final class HandWritten implements PackTarget {
         String manifest = MANIFEST;
         Optional<String> words = Optional.of(WordFile.HEADER);
         final AtomicReference<String> proposed = new AtomicReference<>();
         final AtomicReference<String> described = new AtomicReference<>("");
+        Optional<String> unreadable = Optional.empty();
 
         @Override
         public Result<SourceError, Snapshot> current(String language) {
+            if (unreadable.equals(Optional.of("language.toml"))) {
+                return Result.err(DOWN);
+            }
             return Result.ok(new Snapshot(Optional.of(manifest), "main-sha", "drafts/x/language.toml"));
         }
 
         @Override
         public Result<SourceError, Snapshot> beside(Snapshot pack, String name) {
+            if (unreadable.equals(Optional.of(name))) {
+                return Result.err(DOWN);
+            }
             Optional<String> content = name.equals(WordFile.NAME) ? words : Optional.empty();
             return Result.ok(new Snapshot(content, pack.revision(), "drafts/x/" + name));
         }
@@ -548,6 +560,106 @@ class HandRuleIT {
         publish();
 
         assertThat(waiting()).containsExactly(SH);
+    }
+
+    private enum Stop {
+        MANIFEST_UNREADABLE,
+        WORD_FILE_UNREADABLE,
+        HAND_WORDS_UNREADABLE,
+        FOREIGN_MANIFEST,
+        FOREIGN_WORD_FILE
+    }
+
+    private void arrange(Stop stop) {
+        switch (stop) {
+            case MANIFEST_UNREADABLE -> target.unreadable = Optional.of("language.toml");
+            case WORD_FILE_UNREADABLE -> target.unreadable = Optional.of(WordFile.NAME);
+            case HAND_WORDS_UNREADABLE -> target.unreadable = Optional.of(HandList.NAME);
+            case FOREIGN_MANIFEST -> target.words = Optional.empty();
+            case FOREIGN_WORD_FILE -> target.words = Optional.of("written by a person\n");
+        }
+    }
+
+    private static Result<SourceError, PackPublication> outcomeOf(Stop stop) {
+        return switch (stop) {
+            case MANIFEST_UNREADABLE, WORD_FILE_UNREADABLE, HAND_WORDS_UNREADABLE -> Result.err(DOWN);
+            case FOREIGN_MANIFEST -> Result.ok(new PackPublication.Foreign("drafts/x/language.toml"));
+            case FOREIGN_WORD_FILE -> Result.ok(new PackPublication.Foreign("drafts/x/" + WordFile.NAME));
+        };
+    }
+
+    /** One confirmed and one waiting rule that no entry needs, so a run that reaches the list changes it. */
+    private List<String> seedHandList() {
+        rules.add(language, SH);
+        confirmAll();
+        rules.add(language, X_IS_M);
+        return storedRows();
+    }
+
+    private List<String> storedRows() {
+        return fixture.jdbc()
+                .queryForList(
+                        "select r::text from pack_hand_rules r where language_code = ? order by id",
+                        String.class,
+                        language);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void a_run_that_stops_early_leaves_the_list_alone(Stop stop) {
+        List<String> before = seedHandList();
+        arrange(stop);
+
+        assertThat(publisher.publish(language)).isEqualTo(outcomeOf(stop));
+
+        assertThat(storedRows()).isEqualTo(before);
+    }
+
+    @Test
+    void a_run_that_does_not_stop_early_changes_the_list() {
+        List<String> before = seedHandList();
+
+        publish();
+
+        assertThat(storedRows()).isNotEqualTo(before);
+    }
+
+    @Test
+    void a_run_that_finds_another_at_work_leaves_the_list_alone() {
+        List<String> before = seedHandList();
+        var other = new AdvisoryPackLock(fixture.pool(), Duration.ofSeconds(1));
+        var impatient = publisherWith(rules, Duration.ofMillis(200));
+
+        var result = other.holding(language, _ -> impatient.publish(language));
+
+        assertThat(result).contains(Result.ok(new PackPublication.Busy()));
+        assertThat(storedRows()).isEqualTo(before);
+    }
+
+    private PackPublisher publisherWith(HandRuleRepo repo, Duration wait) {
+        return new PackPublisher(
+                entries, repo, target, fixture.transactions(), new AdvisoryPackLock(fixture.pool(), wait));
+    }
+
+    /** Fails after the run has changed the list, and before it commits. */
+    private HandRuleRepo failingAfterTheUpdate(List<String> before) {
+        return new HandRuleRepo(fixture.jdbc()) {
+            @Override
+            public Set<HandRule> waiting(String code) {
+                assertThat(storedRows()).isNotEqualTo(before);
+                throw new IllegalStateException("broken");
+            }
+        };
+    }
+
+    @Test
+    void a_run_that_fails_while_it_updates_the_list_leaves_it_alone() {
+        List<String> before = seedHandList();
+        var broken = publisherWith(failingAfterTheUpdate(before), Duration.ofSeconds(10));
+
+        assertThatThrownBy(() -> broken.publish(language)).hasMessage("broken");
+
+        assertThat(storedRows()).isEqualTo(before);
     }
 
     private <T> T onAnotherThread(Supplier<T> work) throws InterruptedException, ExecutionException, TimeoutException {
