@@ -328,18 +328,20 @@ async function withdraw(view, entry, name) {
   }
 }
 
+function typed(view, kind, target) {
+  if (target === view.ctx.$("spelling-said")) {
+    view.book.saidTyped = Boolean(target.value.trim());
+  }
+  return edited(view, kind);
+}
+
 function wireForm(view, kind) {
-  const { ctx, book } = view;
+  const { ctx } = view;
   ctx.$(`${kind}-form`).addEventListener("submit", (event) => {
     event.preventDefault();
     return ctx.busy(`${kind}-save`, () => sendForm(ctx, view.sender, kind));
   });
-  ctx.$(`${kind}-form`).addEventListener("input", (event) => {
-    if (event.target === ctx.$("spelling-said")) {
-      book.saidTyped = Boolean(event.target.value.trim());
-    }
-    return edited(view, kind);
-  });
+  ctx.$(`${kind}-form`).addEventListener("input", (event) => typed(view, kind, event.target));
   ctx.$(`${kind}-cancel`).addEventListener("click", () => {
     leaveForm(view, kind);
     return check(view);

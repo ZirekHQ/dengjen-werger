@@ -76,14 +76,23 @@ async function speak(ctx, audio, words) {
   const why = whyNot(ctx, module);
   if (why) {
     ctx.say(why);
-    return;
+  } else {
+    await playMapped(ctx, audio, mapping(words, currentVoice(ctx.state).soundSet, module.map_to));
   }
-  const { phonemes, missing } = mapping(words, currentVoice(ctx.state).soundSet, module.map_to);
+}
+
+async function playMapped(ctx, audio, { phonemes, missing }) {
   if (!phonemes.length) {
     ctx.say(`No audio: ${missing.join("; ") || "there is no sound to play."}`);
   } else if (await send(ctx, audio, phonemes) && missing.length) {
     ctx.say(`Not played: ${missing.join("; ")}.`);
   }
+}
+
+/** What a row shows about its words before anything is played. */
+function hearing({ state }, words, module) {
+  const voice = currentVoice(state);
+  return module?.map_to && voice ? mapping(words, voice.soundSet, module.map_to) : undefined;
 }
 
 /** The audio of entries, for the tables, the forms and a single entry anywhere else. */
@@ -92,11 +101,7 @@ export function createAudio(ctx) {
   return {
     speak: (words) => speak(ctx, audio, words),
     note: () => note(ctx, audio.engineDown),
-    /** What a row shows about its words before anything is played. */
-    hearing: (words, module) => {
-      const voice = currentVoice(ctx.state);
-      return module?.map_to && voice ? mapping(words, voice.soundSet, module.map_to) : undefined;
-    },
+    hearing: (words, module) => hearing(ctx, words, module),
     silent: (module) => Boolean(whyNot(ctx, module)),
     reset: () => {
       audio.engineDown = false;

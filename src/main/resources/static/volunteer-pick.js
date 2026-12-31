@@ -55,9 +55,13 @@ async function pick(picker) {
   const signedOut = ctx.signOutCheck();
   const code = ctx.state.code;
   const module = await ctx.soundModule();
-  if (signedOut() || ctx.state.code !== code) {
-    return;
+  if (!signedOut() && ctx.state.code === code) {
+    offer(picker, module);
   }
+}
+
+function offer(picker, module) {
+  const { ctx } = picker;
   const voice = currentVoice(ctx.state);
   if (!module.nearest || !voice) {
     ctx.say(module.nearest ? "Choose a base voice first, or type the symbol yourself." : `No sounds: ${NO_MODULE}`);

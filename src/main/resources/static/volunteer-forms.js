@@ -2,8 +2,6 @@
 import { normal, soundList } from "./volunteer-text.js";
 
 export const KINDS = ["sound", "spelling"];
-const NOUN = { sound: "sound", spelling: "spelling" };
-
 const value = ($, id) => $(id).value.trim();
 
 /** The form of a kind as the server takes it. */
@@ -84,7 +82,7 @@ const written = (form, anyReading) => JSON.stringify(anyReading ? { ...form, exa
 export const unchanged = ({ $ }, book, { kind, editing, form }) => book.editing[kind] === editing
   && written(form, !book.saidTyped) === written(typedForm($, kind), !book.saidTyped);
 
-const read = (request, said) =>
+const withSaid = (request, said) =>
   (said === undefined ? request : { ...request, form: { ...request.form, exampleSaid: soundList(said) } });
 
 async function post(ctx, book, request, signedOut) {
@@ -109,13 +107,13 @@ export async function sendForm(ctx, book, kind) {
   } else if (problems) {
     await book.refuse(kind, problems);
   } else {
-    await post(ctx, book, read(request, said), signedOut);
+    await post(ctx, book, withSaid(request, said), signedOut);
   }
 }
 
 async function sent(ctx, book, request, answer) {
   if (answer.done) {
-    ctx.say(`Saved. Your ${NOUN[request.kind]} now waits for a second speaker.`);
+    ctx.say(`Saved. Your ${request.kind} now waits for a second speaker.`);
     if (book.code === request.code) {
       book.saved(request);
     }
@@ -127,9 +125,11 @@ async function sent(ctx, book, request, answer) {
   }
 }
 
-function sayNotWithdrawn({ say, failures }, { rejected, unclear, error, code }) {
+function sayWithdrawal({ say, failures }, { done, rejected, unclear, error, code }, name) {
   const unsure = "It is not clear if it was withdrawn";
-  if (rejected) {
+  if (done) {
+    say(`Withdrawn: ${name}.`);
+  } else if (rejected) {
     say(`Not withdrawn: ${rejected}. ${advice(code)}`);
   } else if (unclear) {
     say(`${unsure}: ${unclear}. Check the table, then try again.`);
@@ -145,11 +145,7 @@ export async function withdrawEntry(ctx, book, entry, name) {
   if (signedOut()) {
     return;
   }
-  if (answer.done) {
-    ctx.say(`Withdrawn: ${name}.`);
-  } else {
-    sayNotWithdrawn(ctx, settled(answer));
-  }
+  sayWithdrawal(ctx, settled(answer), name);
   if (book.code === code) {
     await book.reload();
   }

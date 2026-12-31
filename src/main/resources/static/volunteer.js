@@ -319,6 +319,12 @@ function forgetAccount({ storage, account }) {
   storage.removeItem(languageKey(account()));
 }
 
+function wireEntries(ctx) {
+  const entries = createEntries(ctx);
+  ctx.listeners.push(entries.open);
+  ctx.voiceChanged = entries.voiceChanged;
+}
+
 /**
  * The volunteer's part of the signed-in page.
  *
@@ -328,9 +334,7 @@ function forgetAccount({ storage, account }) {
  */
 export function createVolunteer(deps) {
   const ctx = contextOf(deps);
-  const entries = createEntries(ctx);
-  ctx.listeners.push(entries.open);
-  ctx.voiceChanged = entries.voiceChanged;
+  wireEntries(ctx);
   wireTerms(ctx);
   wireLanguage(ctx);
   wireVoice(ctx);

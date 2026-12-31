@@ -129,12 +129,17 @@ export async function reloadVoices(ctx) {
   const stale = () => mine !== counts.voiceLoads;
   const answer = await load(`/languages/${state.code}/base-voices`, "Voices not loaded", stale);
   if (answer) {
-    state.voices = answer.value;
-    state.voicesLoaded = true;
-    state.selected = answer.value.find((voice) => voice.selected)?.key;
-    showVoices(ctx, state.voices, chosenKey(state));
-    ctx.voiceChanged();
+    voicesArrived(ctx, answer.value);
   }
+}
+
+function voicesArrived(ctx, voices) {
+  const { state } = ctx;
+  state.voices = voices;
+  state.voicesLoaded = true;
+  state.selected = voices.find((voice) => voice.selected)?.key;
+  showVoices(ctx, voices, chosenKey(state));
+  ctx.voiceChanged();
 }
 
 function chosen({ $, state, say, sayNotSaved, voiceChanged }, key, answer) {

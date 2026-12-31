@@ -15,8 +15,12 @@ function add(report, row, message) {
   report.problems.set(row.id, [...(report.problems.get(row.id) ?? []), message]);
 }
 
-const exampleMessage = ({ word, expected, got, fired }) =>
-  `"${word}" is read "${got}", not "${expected}".${fired ? "" : " This spelling is not used in that word."}`;
+const STRESS = /[ˈˌ]/;
+const UNUSED = " This spelling is not used in that word.";
+const DROP_STRESS = " Remove the stress marks (ˈ ˌ) from the reading: the rules do not produce them.";
+
+const exampleMessage = ({ word, expected, got, fired }) => `"${word}" is read "${got}", not "${expected}".`
+  + (fired ? "" : UNUSED) + (STRESS.test(expected) && !STRESS.test(got) ? DROP_STRESS : "");
 
 const exampleFailures = ({ check_examples }, pack) =>
   JSON.parse(check_examples(pack)).map((failure) => ({ rule: failure.rule, message: exampleMessage(failure) }));

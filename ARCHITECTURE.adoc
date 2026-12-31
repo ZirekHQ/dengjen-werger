@@ -384,10 +384,11 @@ because the file names none.
  tables come from `GET /languages/{code}/entries`. After each change the page
  sends the live entries and the form's row to `/packs/render` and runs eDeng's
  `check` and `check_examples` on the answer. A problem that names a rule is shown
- under its row, and the rest is checked again without that row. An entry that the
- render leaves out is named under its row. Sending is refused only when the
- module is loaded and the problem belongs to the form's own row. A check that
- cannot run never blocks saving.
+ under its row. A rule that does not load leaves the pack and the rest is checked
+ again; a wrong example keeps its rule. An entry that the render leaves out is
+ named under its row. Words that only the form's row makes fail are named at the
+ form. Sending is refused only when the module is loaded and the problem belongs
+ to the form's own row. A check that cannot run never blocks saving.
 * *The page maps sounds with eDeng's released wasm module* (#170).
  `static/vendor/` holds the release files unchanged, and `SOURCE.txt` there names
  the release, its licence and the checksums that a test compares. The page holds
