@@ -7,6 +7,11 @@ export { hasInvite, takeInvite } from "./volunteer-invite.js";
 const languageKey = (account) => `werger.language.${account}`;
 const STEPS = ["terms", "language", "voice"];
 const RELOAD = " Reload the page to try again.";
+const MODULE_NOTICE = "Listening to voices, sounds and spellings and checking your entries are not available: "
+  + "the sound module did not load. Your entries can still be saved." + RELOAD;
+
+// Puts news in front of what the page just said, so that neither is lost.
+const sayBefore = ({ $, say }, news) => say(`${news} ${$("status").textContent}`);
 
 export const orderedLanguages = (languages) =>
   [...languages].sort((a, b) => Number(b.speaker) - Number(a.speaker) || a.name.localeCompare(b.name));
@@ -168,10 +173,13 @@ async function reloadLanguages({ $, state, create, load }) {
 }
 
 async function languageAdded(ctx, { code, name }) {
+  const signedOut = ctx.signOutCheck();
   if (await reloadLanguages(ctx)) {
     ctx.say(`Added ${name}.`);
     ctx.$("new-code").value = ctx.$("new-name").value = "";
     await chooseLanguage(ctx, code, ctx.$("add-language-form"));
+  } else if (!signedOut()) {
+    sayBefore(ctx, `Added ${name}.`);
   }
 }
 
@@ -208,13 +216,15 @@ function wireLanguage(ctx) {
   $("language-change").addEventListener("click", () => goTo(ctx, "language", $("language-change")));
 }
 
+const accepted = (state, code) => `Invitation accepted: you are now a speaker of ${nameOf(state, code)}.`;
+
 async function restore(ctx, invited) {
   const { state, storage, account, say } = ctx;
   const code = invited ?? storage.getItem(languageKey(account()));
   const listed = state.languages.some((language) => language.code === code);
   const voices = listed ? chooseLanguage(ctx, code) : undefined;
   if (invited) {
-    say(`Invitation accepted: you are now a speaker of ${nameOf(state, invited)}.`);
+    say(accepted(state, invited));
   }
   showStep(ctx, state.accepted ? stepAfterTerms(state) : "terms");
   await voices;
@@ -236,6 +246,10 @@ async function firstVisit(ctx) {
   }
   const terms = await ctx.load("/volunteer/terms", "Terms not loaded");
   if (!terms || !await reloadLanguages(ctx)) {
+    // The token is gone, so no reload would say this again.
+    if (invited && !signedOut()) {
+      sayBefore(ctx, accepted(ctx.state, invited));
+    }
     return;
   }
   ctx.state.accepted = terms.value !== null;
@@ -261,8 +275,9 @@ async function checkModule(ctx) {
   const signedOut = ctx.signOutCheck();
   const module = await ctx.soundModule();
   if (!module.map_to && !signedOut()) {
+    ctx.$("module-missing").textContent = MODULE_NOTICE;
     ctx.$("module-missing").hidden = false;
-    ctx.say(`Checks and audio are not available: ${NO_MODULE}`);
+    ctx.say(`${ctx.$("status").textContent} ${MODULE_NOTICE}`.trim());
   }
 }
 
@@ -293,6 +308,7 @@ function reset(ctx) {
   fillTerms($, { sources: "", credit: "named" });
   $("language-choice").replaceChildren();
   $("new-code").value = $("new-name").value = "";
+  $("language-current").textContent = "";
   $("module-missing").hidden = true;
   tellListeners(ctx);
 }

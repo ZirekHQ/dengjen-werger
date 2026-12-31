@@ -87,8 +87,11 @@ function voiceItem(ctx, voice, at, checked) {
   return { line, radio };
 }
 
+// Never shows the notice: while the voices load, the list is empty.
 function hideNoticeIfChosen($, voices, key) {
-  $("voice-none").hidden = voices.some((voice) => voice.key === key);
+  if (voices.some((voice) => voice.key === key)) {
+    $("voice-none").hidden = true;
+  }
 }
 
 function showVoices(ctx, voices, chosen) {
@@ -97,6 +100,7 @@ function showVoices(ctx, voices, chosen) {
   state.radios = items.map(({ radio }) => radio);
   $("voice-list").replaceChildren(...items.map(({ line }) => line));
   $("voice-none").textContent = voices.length ? NOT_CHOSEN : NO_VOICE;
+  $("voice-none").hidden = false;
   hideNoticeIfChosen($, voices, chosen);
   $("voice-form").hidden = $("accent-notice").hidden = !voices.length;
 }
@@ -142,6 +146,16 @@ function chosen({ $, state, say, sayNotSaved }, key, answer) {
   hideNoticeIfChosen($, state.voices, key);
 }
 
+// The volunteer moved on to another language: only a choice that may be lost still needs saying.
+function lostChoice({ $, state, say, sayNotSaved }, { key, code }, answer) {
+  if (answer.done) {
+    return;
+  }
+  sayNotSaved(answer, "Choose that language to try again.");
+  const name = state.languages.find((language) => language.code === code)?.name ?? code;
+  say(`Voice ${key} for ${name}: ${$("status").textContent}`);
+}
+
 async function saveVoice(ctx) {
   const { state, send, say, signOutCheck, failures } = ctx;
   const code = state.code;
@@ -152,8 +166,13 @@ async function saveVoice(ctx) {
   }
   const signedOut = signOutCheck();
   const answer = await send(`/languages/${code}/base-voice`, { key }, 204, "PUT").catch(failures.unanswered);
-  if (!signedOut() && state.code === code) {
+  if (signedOut()) {
+    return;
+  }
+  if (state.code === code) {
     chosen(ctx, key, answer);
+  } else {
+    lostChoice(ctx, { key, code }, answer);
   }
 }
 

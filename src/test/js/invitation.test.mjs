@@ -97,6 +97,16 @@ for (const [name, answer, why] of [
   });
 }
 
+for (const [what, path, failure] of [
+  ["terms", "/volunteer/terms", "Terms not loaded"], ["languages", "/languages", "Languages not loaded"],
+]) {
+  test(`still says that the invitation was accepted when the ${what} then fail to load`, async () => {
+    const p = await invited({ [path]: [500, { detail: "database is down" }] });
+    assert.equal(p.status(), "Invitation accepted: you are now a speaker of zza. "
+      + `${failure}: database is down. Reload the page to try again.`);
+  });
+}
+
 test("drops the invitation at sign-out", async () => {
   const p = await invited({ [ACCEPT]: "offline" });
   p.press("sign-out");

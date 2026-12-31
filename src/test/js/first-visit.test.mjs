@@ -342,6 +342,102 @@ test("says so when the sound module does not load, and still saves", async () =>
   assert.equal(p.status(), "Voice first chosen.");
 });
 
+const MODULE_NOTICE = "Listening to voices, sounds and spellings and checking your entries are not available: "
+  + "the sound module did not load. Your entries can still be saved. Reload the page to try again.";
+
+/** A module load that ends when the test says so. */
+function slowModule() {
+  const slow = {};
+  slow.edeng = () => new Promise((resolve, reject) => Object.assign(slow, { resolve, reject }));
+  return slow;
+}
+
+test("keeps what the page said when the module fails to load late, and adds the notice", async () => {
+  const slow = slowModule();
+  const p = page({ "/me": ME, "/listening/sentences": NO_SENTENCES, [TERMS]: ACCEPTED, "/languages": LANGUAGES },
+    undefined, { edeng: slow.edeng });
+  const running = p.run();
+  await tick();
+  p.element("status").textContent = "Invitation accepted.";
+  slow.reject(new Error("download failed"));
+  await running;
+  assert.equal(p.status(), `Invitation accepted. ${MODULE_NOTICE}`);
+  assert.equal(p.element("module-missing").textContent, MODULE_NOTICE);
+  assert.equal(p.element("module-missing").hidden, false);
+});
+
+test("asks for nothing when the module arrives for Listen after sign-out", async () => {
+  const slow = slowModule();
+  const p = page({ "/me": ME, "/listening/sentences": NO_SENTENCES, [TERMS]: ACCEPTED, "/languages": LANGUAGES,
+    [VOICES]: VOICE_LIST }, undefined, { edeng: slow.edeng });
+  const running = p.run();
+  await tick();
+  p.element("language-choice").value = "zza";
+  await p.send("language-form");
+  const pending = listen(p, 0).listeners.click();
+  await tick();
+  p.press("sign-out");
+  slow.resolve({ default: async () => {}, map_to: () => "{}" });
+  await Promise.all([pending, running]);
+  assert.equal(p.status(), "Signed out.");
+  assert.equal(p.sent(ENTRIES), 0);
+  assert.equal(p.element("module-missing").hidden, true);
+});
+
+test("says that the language was added when the list then fails to load", async () => {
+  const p = await visit();
+  p.routes["/languages"] = (init) => (init.method === "POST" ? [201, {}] : [500, { detail: "database is down" }]);
+  p.element("new-code").value = "zza";
+  p.element("new-name").value = "Zazaki";
+  await p.send("add-language-form");
+  assert.equal(p.status(), "Added Zazaki. Languages not loaded: database is down. Reload the page to try again.");
+});
+
+test("clears the language line at sign-out", async () => {
+  const p = await chosen();
+  p.press("sign-out");
+  assert.equal(p.element("language-current").textContent, "");
+});
+
+async function switchLanguage(p, code) {
+  p.press("language-change");
+  p.element("language-choice").value = code;
+  await p.send("language-form");
+}
+
+for (const [name, answer, message] of [
+  ["refused", [422, { detail: "unknown voice" }], "Not saved: unknown voice. Choose that language to try again."],
+  ["unclear", [500, { detail: "database is down" }],
+    "It is not clear if it was saved: database is down. You can try again."],
+]) {
+  test(`says that a voice choice was ${name} after the volunteer changed the language`, async () => {
+    const slow = held();
+    const p = await chosen({ [CHOICE]: slow.route, "/languages/kmr/base-voices": [200, []] });
+    radio(p, 0).checked = true;
+    const pending = p.send("voice-form");
+    await tick();
+    await switchLanguage(p, "kmr");
+    slow.release(answer);
+    await pending;
+    assert.equal(p.status(), `Voice first for Zazaki: ${message}`);
+  });
+}
+
+test("never brings the missing-voice notice back while the voices load again", async () => {
+  const slow = held();
+  const p = await chosen({ [CHOICE]: slow.route });
+  radio(p, 0).checked = true;
+  const pending = p.send("voice-form");
+  await tick();
+  p.routes[VOICES] = held().route;
+  p.press("language-change");
+  p.send("language-form");
+  await tick();
+  slow.release([204, ""]);
+  await pending;
+  assert.equal(p.element("voice-none").hidden, true);
+});
+
 test("loads eDeng's module from the vendor folder", async () => {
   const paths = [];
   const edeng = (path) => {
