@@ -3,7 +3,6 @@ import { notesOf, viewOf, whyMute } from "./volunteer-tables.js";
 import { LIVE } from "./volunteer-text.js";
 
 const GONE = "The entry under review was changed or withdrawn. Show the next entry.";
-const CONTROLS = ["entry-listen", "entry-comment", "entry-approve", "entry-reject"];
 const VERDICTS = { "entry-approve": "APPROVED", "entry-reject": "REJECTED" };
 const DONE = { APPROVED: "Approved", REJECTED: "Rejected" };
 // After these the entry is no longer the reviewer's to decide.
@@ -13,7 +12,8 @@ const ADVICE = {
   "own-entry": () => "Another speaker has to review your own entry. Show the next entry.",
   "not-a-speaker": () =>
     "Only speakers of this language review its entries. Ask a speaker for an invitation link.",
-  conflict: (name) => `Someone else decided or changed ${name} first. Show the next entry.`,
+  conflict: (name) => `Someone else decided or changed ${name} first. Or you confirmed it alone, `
+    + "and another speaker has to review it. Show the next entry.",
   "not-found": () => "It was changed or withdrawn. Show the next entry.",
 };
 
@@ -21,6 +21,7 @@ const CONFIRM_ADVICE = {
   "rejected-by-speaker": "A second speaker must approve it, or a maintainer must save a corrected entry.",
   conflict: "It no longer waits for review. Check the table.",
   "not-a-maintainer": "Only a maintainer can confirm an entry alone.",
+  "not-found": "It was changed or withdrawn. Check the table.",
 };
 
 const underReview = ({ book }) =>
@@ -28,7 +29,7 @@ const underReview = ({ book }) =>
 
 function close(view) {
   const { ctx, book } = view;
-  const losesFocus = CONTROLS.map(ctx.$).includes(ctx.focused());
+  const losesFocus = ctx.$("entry-under-review").contains(ctx.focused());
   book.reviewed = undefined;
   ctx.$("entry-under-review").hidden = true;
   if (losesFocus) {
@@ -266,7 +267,9 @@ export async function confirmAlone(view, entry, name) {
   if (book.code !== code) {
     return;
   }
-  book.confirming = undefined;
+  if (book.confirming === entry.id) {
+    book.confirming = undefined;
+  }
   view.draw();
   if (answer.done || answer.unclear || answer.code in CONFIRM_ADVICE) {
     await view.reload();

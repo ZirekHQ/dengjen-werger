@@ -114,10 +114,18 @@ function fakeElement(id, log, find, focus) {
   return Object.defineProperties(element, { textContent: textProperty(id, log), hidden: hiddenProperty(id, log) });
 }
 
+// The elements of the page that the page asks whether they hold the focus.
+const PANELS = {
+  "entry-under-review": ["entry-title", "entry-listen", "entry-comment", "entry-approve", "entry-reject"],
+};
+
 function fakeElements(log, focus) {
   const elements = new Map();
   const find = (id) => {
-    if (!elements.has(id)) elements.set(id, fakeElement(id, log, find, focus));
+    if (!elements.has(id)) {
+      elements.set(id, fakeElement(id, log, find, focus));
+      elements.get(id).append(...(PANELS[id] ?? []).map(find));
+    }
     return elements.get(id);
   };
   return find;

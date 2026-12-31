@@ -145,7 +145,8 @@ test("rejects with the comment, and the next entry starts with an empty one", as
 
 for (const [code, status, advice] of [
   ["own-entry", 403, "Another speaker has to review your own entry. Show the next entry."],
-  ["conflict", 409, "Someone else decided or changed s first. Show the next entry."],
+  ["conflict", 409, "Someone else decided or changed s first. Or you confirmed it alone, "
+    + "and another speaker has to review it. Show the next entry."],
   ["not-found", 404, "It was changed or withdrawn. Show the next entry."],
 ]) {
   test(`gives a next step after ${code}`, async () => {
@@ -296,20 +297,27 @@ test("asks for the next entry once for two presses", async () => {
   assert.equal(p.sent(NEXT), 1);
 });
 
-test("closes an entry that is gone from the list, and says so", async () => {
-  let lists = 0;
-  const p = await shown({
-    [ENTRIES]: () => [200, lists++ ? [SOUND, VOWEL] : ENTRIES_ON_SCREEN],
-    [`${ENTRIES}/1`]: [201, {}],
-    "/hand-rules": [200, []],
-  }, { role: "maintainer" });
-  p.element("entry-listen").focus();
-  await click(p, "sound", "Change s");
-  await p.send("sound-form");
-  await settle();
-  assert.equal(panel(p).hidden, true);
-  assert.match(p.status(), /The entry under review was changed or withdrawn\. Show the next entry\./);
-});
+for (const focused of ["entry-title", "entry-listen"]) {
+  test(`closes an entry that is gone from the list, says so, and moves the focus off ${focused}`, async () => {
+    const slow = held();
+    let lists = 0;
+    const p = await shown({
+      [ENTRIES]: () => [200, lists++ ? [SOUND, VOWEL] : ENTRIES_ON_SCREEN],
+      [overrideOf("3")]: slow.route,
+      "/hand-rules": [200, []],
+    }, { role: "maintainer" });
+    await click(p, "sound", "Confirm a alone");
+    const pressed = named(p, "sound", "Yes, confirm a alone").listeners.click();
+    await settle();
+    p.element(focused).focus();
+    slow.release([204, ""]);
+    await pressed;
+    await settle();
+    assert.equal(panel(p).hidden, true);
+    assert.match(p.status(), /The entry under review was changed or withdrawn\. Show the next entry\./);
+    assert.equal(p.focused(), p.element("entry-next"));
+  });
+}
 
 const maintainer = (changes = {}) => zazaki({ "/hand-rules": [200, []], ...changes },
   { role: "maintainer", entries: ENTRIES_ON_SCREEN });
@@ -365,14 +373,30 @@ for (const [code, status, advice] of [
   ["rejected-by-speaker", 409, "A second speaker must approve it, or a maintainer must save a corrected entry."],
   ["conflict", 409, "It no longer waits for review. Check the table."],
   ["not-a-maintainer", 403, "Only a maintainer can confirm an entry alone."],
+  ["not-found", 404, "It was changed or withdrawn. Check the table."],
 ]) {
   test(`says what to do after ${code}`, async () => {
     const p = await asked({ [overrideOf("2")]: [status, { error: code, detail: "no" }] });
+    const before = listReads(p);
     await click(p, "spelling", "Yes, confirm s alone");
     assert.equal(p.status(), `Not saved: no. ${advice}`);
     assert.equal(named(p, "spelling", "Yes, confirm s alone"), undefined);
+    assert.equal(listReads(p), before + 1);
   });
 }
+
+test("keeps the question about another entry open when the first confirmation is answered", async () => {
+  const slow = held();
+  const p = await asked({ [overrideOf("2")]: slow.route });
+  const pressed = named(p, "spelling", "Yes, confirm s alone").listeners.click();
+  await click(p, "sound", "Confirm a alone");
+  slow.release([204, ""]);
+  await pressed;
+  await settle();
+  const yes = named(p, "sound", "Yes, confirm a alone");
+  assert.notEqual(yes, undefined);
+  assert.equal(p.focused(), yes);
+});
 
 test("says nothing for a confirmation answered after sign-out", async () => {
   const slow = held();
