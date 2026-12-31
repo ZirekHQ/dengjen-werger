@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DOWN, OTHER_ACCOUNT, held, newer, ready, theirs, tick } from "./page.mjs";
+import { DOWN, FRESH, OTHER_ACCOUNT, expired, held, newer, ready, theirs, tick } from "./page.mjs";
 
 const UNSURE = "It is not clear if your account was deleted:";
 const RELOAD = "Reload the page to check.";
@@ -90,6 +90,24 @@ test("keeps the session of an account that signs in while the deletion runs", as
   assert.equal(deletions(p), 1);
   assert.deepEqual(p.stored(), replacement);
 });
+
+for (const [name, renewal] of [["succeeds", FRESH], ["is refused", [400, {}]]]) {
+  test(`says the account was not deleted when a renewal that ${name} ends after sign-out`, async () => {
+    const p = await ready();
+    p.store(expired());
+    const slow = held();
+    p.routes.supabase = slow.route;
+    const pending = p.press("delete-yes");
+    await tick();
+    p.press("sign-out");
+    slow.release(renewal);
+    await pending;
+    assert.equal(deletions(p), 0);
+    assert.equal(p.status(),
+      "Your account was not deleted, because you are signed out. Sign in again to delete it.");
+    assert.equal(p.focused(), p.element("email"));
+  });
+}
 
 test("sends one request for two presses of the delete button", async () => {
   const p = await ready();

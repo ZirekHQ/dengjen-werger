@@ -172,12 +172,14 @@ async function accessToken() {
 }
 
 class SignedOut extends Error {}
+// The session was gone before the request left.
+class SignedOutUnsent extends SignedOut {}
 
 async function api(path, init = {}) {
   const token = await accessToken();
   if (!token) {
     showSignIn();
-    throw new SignedOut();
+    throw new SignedOutUnsent();
   }
   const headers = { ...init.headers, Authorization: `Bearer ${token}` };
   if (init.body) {
@@ -292,8 +294,20 @@ function showSignIn() {
   $("sign-in").hidden = false;
   askToDelete(false);
   volunteer.reset();
+  stopAudio();
   if (losesFocus) {
     $("email").focus();
+  }
+}
+
+// Audio fetched for one account must not go on playing for whoever uses the page next.
+function stopAudio() {
+  const player = $("player");
+  player.pause();
+  if (player.src) {
+    URL.revokeObjectURL(player.src);
+    player.removeAttribute("src");
+    player.load();
   }
 }
 
@@ -885,6 +899,10 @@ async function deleteAccount() {
     say(`Your account was not deleted: ${answer.rejected}.`);
   } else if (answer.unclear) {
     say(`${unsure}: ${answer.unclear}.${check}`);
+  } else if (answer.error instanceof SignedOutUnsent) {
+    // "Signed out." alone would leave the volunteer to think the account is gone.
+    say("Your account was not deleted, because you are signed out. Sign in again to delete it.");
+    $("email").focus();
   } else {
     sayUnsaved(answer.error, "Your account was not deleted", unsure, check);
     if (answer.error instanceof SignedOut) {
