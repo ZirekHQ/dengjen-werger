@@ -42,6 +42,9 @@ import werger.service.PackEntryService;
 public class PackEntryController {
     static final String INVALID_ENTRY_DETAIL = "fill in every field of a sound or a spelling, within its length limit";
 
+    private static final String SOUND = "sound";
+    private static final String SPELLING = "spelling";
+
     private final PackEntryService service;
     private final PackEntryRepo entries;
     private final HandRuleService handRules;
@@ -70,8 +73,8 @@ public class PackEntryController {
 
         private Stream<Field> packFields() {
             return switch (Objects.requireNonNullElse(kind, "")) {
-                case "sound" -> Stream.of(Field.of("symbol", symbol), Field.of("exampleWord", exampleWord));
-                case "spelling" ->
+                case SOUND -> Stream.of(Field.of("symbol", symbol), Field.of("exampleWord", exampleWord));
+                case SPELLING ->
                     Stream.of(
                             Field.of("letters", letters),
                             Field.of("sounds", sounds),
@@ -86,8 +89,8 @@ public class PackEntryController {
                 return Optional.empty();
             }
             return switch (Objects.requireNonNullElse(kind, "")) {
-                case "sound" -> sound(language);
-                case "spelling" -> spelling(language);
+                case SOUND -> sound(language);
+                case SPELLING -> spelling(language);
                 default -> Optional.empty();
             };
         }
@@ -179,7 +182,7 @@ public class PackEntryController {
                 case PackEntry.Sound s ->
                     new EntryResponse(
                             s.id(),
-                            "sound",
+                            SOUND,
                             state,
                             view.oneSpeaker(),
                             note,
@@ -196,7 +199,7 @@ public class PackEntryController {
                 case PackEntry.Spelling s ->
                     new EntryResponse(
                             s.id(),
-                            "spelling",
+                            SPELLING,
                             state,
                             view.oneSpeaker(),
                             note,

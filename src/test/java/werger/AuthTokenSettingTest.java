@@ -62,7 +62,7 @@ class AuthTokenSettingTest {
 
     private static Server standInEngine(List<String> sent) throws IOException {
         return ServerBuilder.forPort(0)
-                .addStreamTracerFactory(AppWiringTest.recorder(sent))
+                .addStreamTracerFactory(SpeechWiringTest.recorder(sent))
                 .build()
                 .start();
     }

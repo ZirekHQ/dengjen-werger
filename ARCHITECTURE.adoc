@@ -70,6 +70,7 @@ src/main/java/werger/
 │              the token issuer, the keys and SupabaseAdmin stay on the project URL
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
 ├── PublishingWiring                 — the part of the composition root that publishes packs to eDeng
+├── SpeechWiring                     — the part of the composition root that speaks through the engine
 └── WergerApplication                — Spring Boot entrypoint
 ----
 

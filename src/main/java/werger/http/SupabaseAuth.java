@@ -31,9 +31,7 @@ public class SupabaseAuth {
     // Strict, because the value goes into the policy header and must not hold ";" or whitespace.
     private static final Pattern PROJECT_URL = Pattern.compile("https://[a-z0-9-]+\\.supabase\\.co");
 
-    // No digit may start the last label, so no spelling of an IPv4 address matches.
-    private static final Pattern HOST_NAME =
-            Pattern.compile("(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?");
+    private static final Pattern HOST_LABEL = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?");
 
     private static final int MAX_HOST_NAME_LENGTH = 253;
 
@@ -172,9 +170,16 @@ public class SupabaseAuth {
 
     private static boolean isCustomDomain(String host) {
         return host.length() <= MAX_HOST_NAME_LENGTH
-                && HOST_NAME.matcher(host).matches()
+                && isDottedName(List.of(host.split("\\.", -1)))
                 && !isAtOrBelow(host, "supabase.co")
                 && !isAtOrBelow(host, "localhost");
+    }
+
+    // No digit may start the last label, so no spelling of an IPv4 address passes.
+    private static boolean isDottedName(List<String> labels) {
+        return labels.size() > 1
+                && labels.stream().allMatch(label -> HOST_LABEL.matcher(label).matches())
+                && !Character.isDigit(labels.getLast().charAt(0));
     }
 
     private static boolean isAtOrBelow(String host, String domain) {
