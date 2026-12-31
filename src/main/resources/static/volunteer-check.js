@@ -98,12 +98,18 @@ function lacking(tools, rows, pack, removed) {
   };
 }
 
+// A failure that names an example word is no other row's, although the rows share the rule's letters.
+const isOwn = ({ form }, { word }) => word === undefined || normal(form.exampleWritten) === normal(word);
+
+const failedRows = (rows, pack, found) =>
+  new Set(found.flatMap((failure) => culprits(rows, pack, failure).filter((row) => isOwn(row, failure))));
+
 const cannotRead = (letters) => `The example cannot be read until the spelling "${letters}" is corrected.`;
 
 /** Says it under each row of the pack whose example cannot be read, and answers those rows. */
 function markUnread(tools, rows, pack, found, report) {
   const missing = lacking(tools, rows, pack, report.removed);
-  const failed = new Set(found.flatMap((failure) => culprits(rows, pack, failure)));
+  const failed = failedRows(rows, pack, found);
   const unread = new Set();
   for (const row of spelled(rows).filter(({ form }) => holds(pack, form))) {
     const letters = missing(row, failed.has(row));

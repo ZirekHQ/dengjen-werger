@@ -7,6 +7,7 @@ import {
 } from "./entries.mjs";
 import { held, tick } from "./page.mjs";
 import { createAudio } from "../../main/resources/static/volunteer-audio.js";
+import { checkRows } from "../../main/resources/static/volunteer-check.js";
 import { sendForm } from "../../main/resources/static/volunteer-forms.js";
 import { createPicker } from "../../main/resources/static/volunteer-pick.js";
 
@@ -259,3 +260,27 @@ test("says to remove stress marks that the rules do not produce", async () => {
   assert.match(p.element("spelling-problem").textContent, /Remove the stress marks \(ˈ ˌ\) from the reading/);
   assert.equal(p.element("spelling-said").value, "ˈa s");
 });
+
+const spellingRow = (id, letters, exampleWritten) =>
+  ({ id, form: { kind: "spelling", letters, sounds: [letters], exampleWritten, exampleSaid: [letters] } });
+
+/** A pack that holds the spelling `s` and lacks `x`, with one failure of the rule `s`. */
+async function problemsOfS(word) {
+  const failure = { rule: "s", word, expected: "a", got: "b", fired: true };
+  const tools = {
+    render: async () => ({ pack: 'match = "s"\nsounds = "s"' }),
+    edeng: { check: () => "[]", check_examples: () => JSON.stringify([failure]), phonemize: () => "s x" },
+  };
+  const { problems } = await checkRows([spellingRow("1", "s", "sx"), spellingRow("2", "x", "x")], tools);
+  return problems.get("1");
+}
+
+test("does not count a row as failed for the example word of another", async () => {
+  assert.deepEqual(await problemsOfS("other"), ['"other" is read "b", not "a".']);
+});
+
+for (const [name, word] of [["its own example word", "sx"], ["no word", undefined]]) {
+  test(`counts a row as failed for a failure with ${name}`, async () => {
+    assert.deepEqual(await problemsOfS(word), ['The example cannot be read until the spelling "x" is corrected.']);
+  });
+}
