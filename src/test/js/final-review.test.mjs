@@ -119,6 +119,18 @@ test("does not tell a volunteer to add a spelling when the entries could not be 
   assert.equal(p.status(), "No reading: your entries are not loaded. Reload the page to try again.");
 });
 
+const STILL_LOADING = "No reading: your entries are still loading. Try again in a moment.";
+
+for (const [what, path] of [["list", ENTRIES], ["first check", RENDER]]) {
+  test(`asks to wait, not to reload, while the ${what} of the entries is on its way`, async () => {
+    const slow = held();
+    const p = await zazaki({ [path]: slow.route }, { entries: [S] });
+    fill(p, { "try-word": "sa" });
+    await p.send("try-form");
+    assert.equal(p.status(), STILL_LOADING);
+  });
+}
+
 test("blames no typed form for sounds when the entries could not be loaded", async () => {
   const p = await zazaki({ [ENTRIES]: unlisted });
   await type(p, "spelling", SPELLING);

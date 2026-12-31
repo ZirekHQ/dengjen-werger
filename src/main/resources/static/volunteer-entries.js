@@ -12,7 +12,7 @@ import { wireExtras } from "./volunteer-try.js";
 import { recountVoices } from "./volunteer-voice.js";
 
 const freshBook = () => ({
-  code: undefined, entries: [], loaded: false, report: emptyReport(), module: undefined, draft: undefined,
+  code: undefined, entries: [], loaded: false, loading: false, report: emptyReport(), module: undefined, draft: undefined,
   asking: undefined,
   editing: {}, saidTyped: false, offer: undefined, sounds: undefined,
   buttons: { sound: new Map(), spelling: new Map() },
@@ -53,11 +53,16 @@ async function reload(view) {
   const { ctx, book } = view;
   const mine = ++view.loads;
   const stale = () => mine !== view.loads;
+  book.loading = true;
   const answer = await ctx.load(`/languages/${book.code}/entries`, "Entries not loaded", stale);
   if (answer) {
     await take(view, answer.value, stale);
   } else if (!stale()) {
     unload(view);
+  }
+  // A newer load clears the flag itself.
+  if (!stale()) {
+    book.loading = false;
   }
 }
 

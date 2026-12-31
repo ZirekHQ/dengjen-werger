@@ -3,14 +3,17 @@ import { approximateWords, sentence, spokenWords } from "./volunteer-text.js";
 import { NO_MODULE } from "./volunteer-voice.js";
 
 /** Why no pack can read a word, or nothing when one can. */
-function whyNoReading({ module, report, loaded }) {
+function whyNoReading({ module, report, loaded, loading }) {
   if (module && !module.phonemize) {
     return `No reading: ${NO_MODULE}`;
   }
-  return report.pack ? undefined : whyNoPack(report, loaded);
+  return report.pack ? undefined : whyNoPack(report, loaded, loading);
 }
 
-function whyNoPack(report, loaded) {
+function whyNoPack(report, loaded, loading) {
+  if (loading) {
+    return "No reading: your entries are still loading. Try again in a moment.";
+  }
   if (!loaded) {
     return "No reading: your entries are not loaded. Reload the page to try again.";
   }
