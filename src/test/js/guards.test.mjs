@@ -152,6 +152,23 @@ test("plays no audio that arrives after a change of language", async () => {
   assert.equal(p.element("player").src, undefined);
 });
 
+test("plays no audio of a voice that was replaced while it loaded", async () => {
+  const slow = held();
+  const voices = [voice("first", ["a", "s"]), { ...voice("second", ["a", "s"]), selected: false }];
+  const p = await zazaki({ [SPEECH]: slow.route, "/languages/zza/base-voices": [200, voices],
+    "/languages/zza/base-voice": [204, ""] }, { entries: [S] });
+  const pending = named(p, "sound", "Listen to s").listeners.click();
+  await settle();
+  const [first, second] = p.element("voice-list").children.map((row) => row.children[0].children[0]);
+  first.checked = false;
+  second.checked = true;
+  await p.send("voice-form");
+  assert.equal(p.status(), "Voice second chosen.");
+  slow.release([200, ""]);
+  await pending;
+  assert.equal(p.element("player").src, undefined);
+});
+
 test("stops after ten rounds and says that there are more problems", async () => {
   const letters = [..."bcdfghjklmn"];
   const check = (pack) => JSON.stringify(letters.filter((letter) => pack.includes(`match = "${letter}"`)).slice(0, 1)

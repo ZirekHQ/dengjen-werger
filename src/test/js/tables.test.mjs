@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   ENTRIES, SPEECH, buttons, cells, edengWith, named, rowsOf, sent, settle, soundEntry, spellingEntry, text, zazaki,
 } from "./entries.mjs";
+import { held } from "./page.mjs";
 
 const SH = soundEntry("1", "ʃ", { exampleWord: "şa", note: "as in shoe", status: "approved" });
 const A = soundEntry("2", "a", { soundClass: "VOWEL", exampleWord: "av", status: "landed", oneSpeaker: true });
@@ -141,4 +142,19 @@ test("reads a typed word and plays it", async () => {
   await p.send("try-form");
   assert.equal(p.element("try-sounds").textContent, "ş a");
   assert.deepEqual(sent(p, SPEECH).at(-1).phonemes, ["ş", "a"]);
+});
+
+test("keeps the reading of a newer word when the audio of an older one arrives", async () => {
+  const slow = held();
+  const p = await zazaki({ [SPEECH]: slow.route },
+    { edeng: edengWith({ map_to: nearest }), entries: [SPELLS_SH, SH] });
+  p.element("try-word").value = "ʃ";
+  const older = p.send("try-form");
+  await settle();
+  p.element("try-word").value = "s";
+  const newer = p.send("try-form");
+  await settle();
+  slow.release([200, ""]);
+  await Promise.all([older, newer]);
+  assert.equal(p.element("try-sounds").textContent, "s");
 });

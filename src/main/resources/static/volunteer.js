@@ -201,7 +201,10 @@ async function languageAdded(ctx, { code, name }) {
   if (await reloadLanguages(ctx)) {
     ctx.say(`Added ${name}.`);
     ctx.$("new-code").value = ctx.$("new-name").value = "";
-    await chooseLanguage(ctx, code, ctx.$("add-language-form"));
+    // A volunteer who left the step meanwhile keeps the language in use.
+    if (!ctx.$("language-step").hidden) {
+      await chooseLanguage(ctx, code, ctx.$("add-language-form"));
+    }
   } else if (!signedOut()) {
     sayBefore(ctx, `Added ${name}.`);
   }

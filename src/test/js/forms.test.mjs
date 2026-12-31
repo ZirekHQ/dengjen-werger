@@ -46,6 +46,19 @@ test("offers the spelling form the letter of a new sound", async () => {
   assert.match(p.status(), /A pack needs a spelling before it can be read/);
 });
 
+for (const id of ["spelling-letters", "spelling-sounds", "spelling-example", "spelling-said"]) {
+  test(`offers nothing over a value typed in ${id}`, async () => {
+    const p = await zazaki({ [ENTRIES]: entriesRoute([201, {}]) });
+    p.element(id).value = "m";
+    await type(p, "sound", SOUND);
+    await submit(p, "sound");
+    const typed = { "spelling-letters": "", "spelling-sounds": "", "spelling-example": "", "spelling-said": "",
+      [id]: "m" };
+    for (const [field, value] of Object.entries(typed)) assert.equal(p.element(field).value, value, field);
+    assert.equal(p.status(), "Saved. Your sound now waits for a second speaker.");
+  });
+}
+
 test("changes an own entry in place", async () => {
   const mine = soundEntry("2", "s", { mine: true });
   const p = await zazaki({ [`${ENTRIES}/2`]: [201, {}] }, { entries: [mine] });

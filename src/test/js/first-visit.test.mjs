@@ -146,6 +146,24 @@ test("adds a language and chooses it", async () => {
   assert.equal(p.status(), "Added Zazaki.");
 });
 
+test("keeps a language that was chosen while another one was added", async () => {
+  const slow = held();
+  const p = await visit({ "/languages": (init) => (init.method === "POST" ? slow.route() : LANGUAGES),
+    "/languages/kmr/base-voices": VOICE_LIST, "/languages/kmr/entries": [200, []] });
+  p.element("new-code").value = "zza";
+  p.element("new-name").value = "Zazaki";
+  const adding = p.send("add-language-form");
+  await tick();
+  p.element("language-choice").value = "kmr";
+  await p.send("language-form");
+  slow.release([201, {}]);
+  await adding;
+  assert.equal(p.storage.getItem(KEY), "kmr");
+  assert.equal(p.element("language-choice").value, "kmr");
+  assert.equal(p.element("new-code").value, "");
+  assert.equal(p.status(), "Added Zazaki.");
+});
+
 test("names what to do when the code is already in use", async () => {
   const p = await visit({ "/languages": (init) => (init.method === "POST"
     ? [409, { error: "language-exists", detail: "this code is already in use" }] : LANGUAGES) });

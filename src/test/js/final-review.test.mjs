@@ -246,8 +246,10 @@ async function heldRecheck(changes = {}) {
 test("lists nothing after a sign-out that came while the speakers were read again", async () => {
   const { p, release } = await heldRecheck({ supabase: [204, ""] });
   await p.press("sign-out");
+  const lists = () => p.ownRequests().filter((url) => /^\/languages\/[^/]+\/entries$/.test(url));
+  const before = lists();
   await release();
-  assert.equal(p.sent("/languages/undefined/entries"), 0);
+  assert.deepEqual(lists(), before);
 });
 
 test("lists nothing twice after a language change while the speakers were read again", async () => {

@@ -293,6 +293,8 @@ function open(view, code) {
 
 async function edited(view, kind, lead) {
   const mine = ++view.edits;
+  // A check of the older text must not fill the form during the pause.
+  view.checks++;
   view.book.draft = kind;
   const signedOut = view.ctx.signOutCheck();
   await view.ctx.delay();
@@ -493,11 +495,12 @@ async function playAndTell(view, words, isStale = () => false) {
 
 async function tryWord(view) {
   const sounds = read(view);
-  view.ctx.$("try-sounds").textContent = sounds ?? "";
+  const shown = view.ctx.$("try-sounds");
+  shown.textContent = sounds ?? "";
   if (sounds) {
-    const approximate = await playAndTell(view, spokenWords(sounds));
+    const approximate = await playAndTell(view, spokenWords(sounds), () => shown.textContent !== sounds);
     if (approximate) {
-      view.ctx.$("try-sounds").textContent = `${sounds}, ${approximate}`;
+      shown.textContent = `${sounds}, ${approximate}`;
     }
   }
 }

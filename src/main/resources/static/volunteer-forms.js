@@ -176,10 +176,12 @@ export async function withdrawEntry(ctx, book, entry, name) {
   }
 }
 
+const OFFERED = ["spelling-letters", "spelling-sounds", "spelling-example", "spelling-said"];
+
 /** Puts the letter, the new sound and the example word into an empty spelling form. */
 export function offerSpelling($, { symbol, exampleWord }) {
   const letters = normal(value($, "sound-letters"));
-  if (!letters || value($, "spelling-letters")) {
+  if (!letters || OFFERED.some((id) => value($, id))) {
     return false;
   }
   setFields($, {

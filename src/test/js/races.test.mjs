@@ -92,6 +92,26 @@ test("keeps a reading that is typed while the page fills it", async () => {
   assert.equal(p.element("spelling-said").value, "MINE");
 });
 
+test("fills no reading of an example word that has changed since", async () => {
+  const slow = held();
+  const p = await zazaki({}, { entries: [S] });
+  p.routes[RENDER] = slow.route;
+  fill(p, { ...SPELLING, "spelling-said": "" });
+  const older = p.element("spelling-form").listeners.input({ target: p.element("spelling-example") });
+  await settle();
+  let endPause;
+  p.context.setTimeout = (done) => { endPause = done; };
+  p.element("spelling-example").value = "sas";
+  const newer = p.element("spelling-form").listeners.input({ target: p.element("spelling-example") });
+  p.routes[RENDER] = rendered;
+  slow.release([200, 'match = "x"\nsounds = "s"']);
+  await older;
+  assert.equal(p.element("spelling-said").value, "");
+  endPause();
+  await newer;
+  assert.equal(p.element("spelling-said").value, "s a s");
+});
+
 /** Presses Save on a spelling with `said` as its typed reading, changes the field during the render. */
 async function changingTheReading(said, next) {
   const slow = held();

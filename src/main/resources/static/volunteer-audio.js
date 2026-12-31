@@ -58,8 +58,10 @@ function engineAnswered(ctx, audio, down) {
 }
 
 async function send(ctx, audio, phonemes) {
-  const stale = leftSince(ctx);
-  const body = JSON.stringify({ phonemes, voice: currentVoice(ctx.state).key });
+  const left = leftSince(ctx);
+  const { key } = currentVoice(ctx.state);
+  const stale = () => left() || currentVoice(ctx.state)?.key !== key;
+  const body = JSON.stringify({ phonemes, voice: key });
   const refused = (status) => engineAnswered(ctx, audio, status === 503);
   const path = `/languages/${ctx.state.code}/speech`;
   const played = await ctx.play(path, { method: "POST", body }, stale, refused);
