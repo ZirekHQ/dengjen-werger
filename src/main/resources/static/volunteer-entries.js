@@ -1,46 +1,58 @@
 // The entries of the chosen language: loading them, checking the draft pack, and drawing what came out.
 import { createAudio } from "./volunteer-audio.js";
 import { checkRows, createRenderer, readExample } from "./volunteer-check.js";
-import { KINDS, clearForm, complete, fillForm, offerSpelling, sendForm, typedForm, withdrawEntry } from
-  "./volunteer-forms.js";
+import {
+  KINDS, clearForm, complete, fillForm, offerSpelling, sendForm, typedForm, unchanged, withdrawEntry,
+} from "./volunteer-forms.js";
 import { createPicker } from "./volunteer-pick.js";
 import { drawTable } from "./volunteer-tables.js";
-import { LIVE, approximateWords, formOf, normal, spokenWords } from "./volunteer-text.js";
+import { LIVE, approximateWords, formOf, normal, soundList, spokenWords } from "./volunteer-text.js";
 
-const emptyReport = () => ({ pack: undefined, problems: new Map(), table: [], unavailable: false });
-const draftId = (book, kind) => book.editing[kind] ?? `draft-${kind}`;
+const emptyReport = () =>
+  ({ pack: undefined, problems: new Map(), table: [], unavailable: false, changed: new Map() });
+const draftId = ({ kind, editing }) => editing ?? `draft-${kind}`;
 
 const freshBook = () => ({
   code: undefined, entries: [], report: emptyReport(), module: undefined, draft: undefined, asking: undefined,
   editing: {}, saidTyped: false, buttons: { sound: new Map(), spelling: new Map() },
 });
 
-/** The live entries and the row of the form being typed in, which stands in for the entry it changes. */
-function checkInput(ctx, book) {
-  const { draft, entries, editing } = book;
-  const rows = entries.filter((entry) => LIVE.has(entry.status) && !(draft && entry.id === editing[draft]))
-    .map((entry) => ({ id: entry.id, form: formOf(entry) }));
-  const form = draft && typedForm(ctx.$, draft);
-  if (!form || !complete(form)) {
-    return rows;
-  }
-  return [...rows.filter((row) => !sameLetters(row.form, form)), { id: draftId(book, draft), form, isDraft: true }];
-}
+const typedDraft = ({ $ }, book, kind) => kind && { kind, form: typedForm($, kind), editing: book.editing[kind] };
 
 // The draft is tried in place of another spelling of its letters, or the render would drop one of the two.
 const sameLetters = (one, other) => one.kind === "spelling" && other.kind === "spelling"
   && normal(one.letters).toLowerCase() === normal(other.letters).toLowerCase();
 
+/** The live entries as `saved`, and as `rows` with the draft standing in for the entry it changes. */
+function packRows(book, draft) {
+  const saved = book.entries.filter((entry) => LIVE.has(entry.status))
+    .map((entry) => ({ id: entry.id, form: formOf(entry) }));
+  if (!draft || !complete(draft.form)) {
+    return { rows: saved, saved };
+  }
+  const rest = saved.filter((row) => row.id !== draft.editing && !sameLetters(row.form, draft.form));
+  return { rows: [...rest, { id: draftId(draft), form: draft.form, isDraft: true }], saved };
+}
+
 function showMessages(ctx, book) {
   const { $ } = ctx;
   for (const kind of KINDS) {
-    const problems = book.report.problems.get(draftId(book, kind)) ?? [];
+    const id = draftId({ kind, editing: book.editing[kind] });
+    const problems = book.report.problems.get(id) ?? [];
     $(`${kind}-problem`).textContent = problems.join(" ");
     $(`${kind}-problem`).hidden = !problems.length;
+    showChanges(ctx, kind, book.draft === kind ? [...book.report.changed.values()] : []);
   }
   $("table-problem").textContent = book.report.table.join(" ");
   $("table-problem").hidden = !book.report.table.length;
   $("check-note").hidden = !book.report.unavailable;
+}
+
+function showChanges({ $ }, kind, words) {
+  const named = [...new Set(words)].map((word) => `"${word}"`);
+  const read = named.length > 1 ? "are read" : "is read";
+  $(`${kind}-changes`).textContent = named.length ? `This changes how ${named.join(", ")} ${read}.` : "";
+  $(`${kind}-changes`).hidden = !named.length;
 }
 
 function draw(view) {
@@ -62,84 +74,84 @@ const toolsOf = ({ ctx, renderer }, code, module, isStale) => ({
   failed: ctx.failures.unanswered,
 });
 
-/** Fills an untouched reading of the spelling draft from eDeng, and keeps the reason when it cannot. */
-async function fillReading(view, rows, tools, isStale) {
+/** How eDeng reads the draft spelling, unless the volunteer typed the reading. */
+async function readingOf(rows, saidTyped, tools) {
   const draft = rows.find((row) => row.isDraft && row.form.kind === "spelling");
-  if (!draft || view.book.saidTyped) {
-    return undefined;
+  return draft && !saidTyped ? { id: draft.id, ...await readExample(rows, draft, tools) } : undefined;
+}
+
+const hasAnswer = (reading) => reading !== undefined && (reading.said !== undefined || Boolean(reading.unread));
+
+const withReading = (rows, reading) => rows.map((row) => (hasAnswer(reading) && row.id === reading.id
+  ? { ...row, form: { ...row.form, exampleSaid: soundList(reading.said ?? "") } } : row));
+
+function noteReading(report, reading) {
+  const known = report.problems.get(reading?.id) ?? [];
+  if (reading?.unread && !known.includes(reading.unread)) {
+    report.problems.set(reading.id, [...known, reading.unread]);
   }
-  const { said, unread, unavailable } = await readExample(rows, draft, tools);
-  if (!isStale()) {
-    view.ctx.$("spelling-said").value = said ?? "";
-    draft.form = typedForm(view.ctx.$, "spelling");
-  }
-  return { id: draft.id, unread, unavailable };
+  report.unavailable ||= Boolean(reading?.unavailable);
 }
 
 // A spelling without a reading cannot be rendered.
 const renderable = (rows) => rows.filter((row) => row.form.exampleSaid?.length !== 0);
 
-async function runCheck(view) {
-  const { ctx, book } = view;
-  const mine = ++view.checks;
-  const signedOut = ctx.signOutCheck();
-  const isStale = () => signedOut() || mine !== view.checks;
-  const module = await ctx.soundModule();
-  if (isStale()) {
-    return;
-  }
-  book.module = module;
-  if (!module.check) {
-    draw(view);
-    return;
-  }
-  await checkPack(view, toolsOf(view, book.code, module, isStale), isStale);
+/** Checks the pack with `draft` (`{kind, form, editing}` or nothing) in it. */
+async function judge(view, draft, tools) {
+  const { rows, saved } = packRows(view.book, draft);
+  const reading = await readingOf(rows, view.book.saidTyped, tools);
+  const report = await checkRows(renderable(withReading(rows, reading)), tools, saved);
+  noteReading(report, reading);
+  return { report, reading };
 }
 
 async function checkPack(view, tools, isStale) {
-  const rows = checkInput(view.ctx, view.book);
-  const reading = await fillReading(view, rows, tools, isStale);
+  const { report, reading } = await judge(view, typedDraft(view.ctx, view.book, view.book.draft), tools);
   if (isStale()) {
     return;
   }
-  const report = await checkRows(renderable(rows), tools);
-  if (isStale()) {
-    return;
+  // The volunteer may have typed a reading while eDeng's was on the way.
+  if (hasAnswer(reading) && !view.book.saidTyped) {
+    view.ctx.$("spelling-said").value = reading.said ?? "";
   }
-  if (reading?.unread) {
-    report.problems.set(reading.id, [...(report.problems.get(reading.id) ?? []), reading.unread]);
-  }
-  report.unavailable ||= Boolean(reading?.unavailable);
   view.book.report = report;
   draw(view);
 }
 
-function check(view) {
-  view.running = runCheck(view);
-  return view.running;
-}
-
-// Typing during a send starts a newer check, and only the newest one writes the report.
-async function newestCheck(view) {
-  let awaited = check(view);
-  await awaited;
-  while (awaited !== view.running) {
-    awaited = view.running;
-    await awaited;
+async function check(view) {
+  const mine = ++view.checks;
+  const signedOut = view.ctx.signOutCheck();
+  const isStale = () => signedOut() || mine !== view.checks;
+  const module = await view.ctx.soundModule();
+  if (isStale()) {
+    return;
+  }
+  view.book.module = module;
+  if (module.check) {
+    await checkPack(view, toolsOf(view, view.book.code, module, isStale), isStale);
+  } else {
+    draw(view);
   }
 }
 
-/** The form to send, or nothing when its own row has a problem. */
-async function checked(view, kind) {
-  const { ctx, book } = view;
-  book.draft = kind;
-  await newestCheck(view);
-  const problems = book.report.problems.get(draftId(book, kind));
-  if (problems) {
-    ctx.say(`Not sent: ${problems.join(" ")}`);
-    return undefined;
+/** The problems of the form about to be sent, and eDeng's reading of its example word. */
+async function checked(view, sending) {
+  const signedOut = view.ctx.signOutCheck();
+  const code = view.book.code;
+  const module = await view.ctx.soundModule();
+  if (!module.check) {
+    return {};
   }
-  return typedForm(ctx.$, kind);
+  const tools = toolsOf(view, code, module, () => signedOut() || view.book.code !== code);
+  const { report, reading } = await judge(view, sending, tools);
+  const problems = complete(sending.form) ? report.problems.get(draftId(sending)) : undefined;
+  return { problems, said: reading?.said };
+}
+
+async function refuse(view, kind, problems) {
+  view.book.draft = kind;
+  await check(view);
+  view.ctx.say(`Not sent: ${problems.join(" ")}`);
 }
 
 async function reload(view) {
@@ -188,7 +200,6 @@ function open(view, code) {
   return code ? reload(view) : undefined;
 }
 
-// Waits for the typing to pause.
 async function edited(view, kind) {
   const mine = ++view.edits;
   view.book.draft = kind;
@@ -223,18 +234,36 @@ function leaveForm(view, kind) {
   clearForm(view.ctx.$, kind);
 }
 
-// After a new sound, a pack still needs a spelling of it before it can be read.
-function saved(view, { kind, form, editing }) {
-  const offered = kind === "sound" && !editing && offerSpelling(view.ctx.$, form);
-  leaveForm(view, kind);
-  if (kind === "sound") {
-    view.picker.reset();
+// What was typed during the send stays; it no longer changes the entry that was just replaced.
+function keepForm(view, { kind, editing }) {
+  if (editing && view.book.editing[kind] === editing) {
+    delete view.book.editing[kind];
+    view.ctx.$(`${kind}-cancel`).hidden = true;
   }
-  if (offered) {
+}
+
+// After a new sound, a pack still needs a spelling of it before it can be read.
+function offerNext(view, form) {
+  if (offerSpelling(view.ctx.$, form)) {
     view.book.draft = "spelling";
     view.book.saidTyped = false;
     view.ctx.say("Saved the sound. A pack needs a spelling before it can be read, so the spelling form below now "
       + "holds your letters, sound and example word. Check it and save it.");
+  }
+}
+
+function saved(view, request) {
+  const { kind, form, editing } = request;
+  if (!unchanged(view.ctx, view.sender, request)) {
+    keepForm(view, request);
+    return;
+  }
+  if (kind === "sound" && !editing) {
+    offerNext(view, form);
+  }
+  leaveForm(view, kind);
+  if (kind === "sound") {
+    view.picker.reset();
   }
 }
 
@@ -306,23 +335,29 @@ function wireExtras(view) {
   ctx.$("spelling-listen").addEventListener("click", () => listenToForm(view));
 }
 
+const actionsOf = (view) => ({
+  change: (entry) => change(view, entry),
+  ask: (id) => ask(view, id),
+  withdraw: (entry, name) => withdrawEntry(view.ctx, view.sender, entry, name),
+});
+
+/** What sending needs of the entries. */
+const senderOf = (view) => ({
+  get code() { return view.book.code; },
+  get editing() { return view.book.editing; },
+  get saidTyped() { return view.book.saidTyped; },
+  checked: (sending) => checked(view, sending),
+  refuse: (kind, problems) => refuse(view, kind, problems),
+  saved: (request) => saved(view, request),
+  reload: () => reload(view),
+});
+
 function viewOf(ctx) {
   const view = { ctx, book: freshBook(), checks: 0, loads: 0, edits: 0 };
   view.audio = createAudio(ctx);
   view.renderer = createRenderer(ctx);
-  view.actions = {
-    change: (entry) => change(view, entry),
-    ask: (id) => ask(view, id),
-    withdraw: (entry, name) => withdrawEntry(ctx, view.sender, entry, name),
-  };
-  // What sending needs of the entries.
-  view.sender = {
-    get code() { return view.book.code; },
-    get editing() { return view.book.editing; },
-    checked: (kind) => checked(view, kind),
-    saved: (request) => saved(view, request),
-    reload: () => reload(view),
-  };
+  view.actions = actionsOf(view);
+  view.sender = senderOf(view);
   view.picker = createPicker(ctx, view.audio, (symbol) => {
     ctx.$("sound-symbol").value = symbol;
     return edited(view, "sound");

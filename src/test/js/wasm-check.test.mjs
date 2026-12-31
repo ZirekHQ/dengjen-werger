@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import * as edeng from "../../main/resources/static/vendor/edeng_wasm.js";
-import { RENDER, rowsOf, soundEntry, spellingEntry, text, type, voice, zazaki } from "./entries.mjs";
+import {
+  ENTRIES as SAVE, RENDER, named, rowsOf, sent, settle, soundEntry, spellingEntry, text, type, voice, zazaki,
+} from "./entries.mjs";
 
 edeng.initSync({
   module: readFileSync(new URL("../../main/resources/static/vendor/edeng_wasm_bg.wasm", import.meta.url)),
@@ -48,6 +50,56 @@ test("blames only the bad row between two good ones", async () => {
   assert.equal(problemRows(p).length, 1);
   assert.match(text(rows[2]), /"b" is read/);
   assert.equal(text(rows.at(-1).children[2]), edeng.phonemize(PACK, "şa"));
+});
+
+/** The fixture's inventory with one rule for each spelling of the request. */
+const fromRequest = (init) => [200, PACK.split("[[pass.rule]]")[0] + JSON.parse(init.body).entries
+  .filter((entry) => entry.kind === "spelling")
+  .map((entry) => RULE_OF(entry.exampleWritten, entry.letters, entry.sounds.join(""), entry.exampleSaid.join("")))
+  .join("")];
+const RULE_OF = (word, match, sounds, said) =>
+  `\n[[pass.rule]]\nmatch = "${match}"\nsounds = "${sounds}"\nexamples = [["${word}", "${said}"]]\n`;
+
+const SOUNDS = ENTRIES.slice(0, 3);
+const spelt = (id, letters, sound, word, said, changes) =>
+  spellingEntry(id, letters, [sound], { exampleWritten: word, exampleSaid: said, ...changes });
+const A = spelt("4", "a", "a", "a", ["a"]);
+// Both examples use the letter `a`.
+const USERS = [spelt("5", "t", "t", "ta", ["t", "a"]), ENTRIES[5]];
+const listens = (p) => ["Listen to t", "Listen to ş"]
+  .map((label) => named(p, "spelling", label).attributes["aria-disabled"]);
+/** A page with these entries, on which a save succeeds. */
+const saving = (entries) => zazaki({ ...VOICES, [RENDER]: fromRequest,
+  [SAVE]: (init) => (init.method === undefined ? [200, entries] : [201, {}]) }, { edeng: module });
+
+test("blames only the wrong reading although other examples use its letter", async () => {
+  const entries = [...SOUNDS, spelt("4", "a", "a", "a", ["t"]), ...USERS];
+  const p = await saving(entries);
+  assert.equal(problemRows(p).length, 1);
+  assert.match(problemRows(p)[0], /"a" is read "a", not "t"/);
+  assert.deepEqual(listens(p), ["false", "false"]);
+});
+
+test("says at the form which words a draft changes, and still sends it", async () => {
+  const p = await saving([...SOUNDS, A, ...USERS]);
+  await type(p, "spelling",
+    { "spelling-letters": "a", "spelling-sounds": "t", "spelling-example": "a", "spelling-said": "t" });
+  assert.equal(p.element("spelling-changes").textContent, 'This changes how "ta", "şa" are read.');
+  assert.deepEqual(problemRows(p), []);
+  assert.deepEqual(listens(p), ["false", "false"]);
+  await p.send("spelling-form");
+  await settle();
+  assert.equal(sent(p, SAVE).length, 1);
+});
+
+test("does not send a draft whose own example fails", async () => {
+  const p = await saving([...SOUNDS, A, ...USERS]);
+  await type(p, "spelling",
+    { "spelling-letters": "a", "spelling-sounds": "a", "spelling-example": "a", "spelling-said": "t" });
+  await p.send("spelling-form");
+  await settle();
+  assert.deepEqual(sent(p, SAVE), []);
+  assert.match(p.status(), /^Not sent: "a" is read "a", not "t"/);
 });
 
 test("fills the reading with eDeng's own answer", async () => {

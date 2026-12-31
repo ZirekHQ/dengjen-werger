@@ -18,25 +18,35 @@ function add(report, row, message) {
 const exampleMessage = ({ word, expected, got, fired }) =>
   `"${word}" is read "${got}", not "${expected}".${fired ? "" : " This spelling is not used in that word."}`;
 
-function problemsOf({ check, check_examples }, pack) {
-  const broken = JSON.parse(check(pack));
-  return broken.length
-    ? broken
-    : JSON.parse(check_examples(pack)).map((failure) => ({ rule: failure.rule, message: exampleMessage(failure) }));
+const exampleFailures = ({ check_examples }, pack) =>
+  JSON.parse(check_examples(pack)).map((failure) => ({ rule: failure.rule, message: exampleMessage(failure) }));
+
+const rowsNamed = (rows, rule) =>
+  rows.filter(({ form }) => form.kind === "spelling" && lower(form.letters) === lower(rule));
+
+/** The spelling that left the pack and whose letters this row's example word needs. */
+const neededBy = ({ form }, removed) => form.kind === "spelling" && removed.find((gone) =>
+  gone.form.kind === "spelling" && lower(form.exampleWritten).includes(lower(gone.form.letters)));
+
+// A failure that only a removed spelling causes says so, and says nothing on the form's row.
+function explained(row, message, report) {
+  const gone = neededBy(row, report.removed);
+  if (!gone) {
+    return message;
+  }
+  const letters = gone.form.letters;
+  return row.isDraft ? undefined : `The example cannot be read until the spelling "${letters}" is corrected.`;
 }
 
-/** The rows of a named rule. A draft that shares its letters is tried out first. */
-function rowsOf(rows, rule) {
-  const named = rows.filter(({ form }) => form.kind === "spelling" && lower(form.letters) === lower(rule));
-  const drafts = named.filter((row) => row.isDraft);
-  return drafts.length ? drafts : named;
-}
-
+/** Puts each message under the rows of its rule, and answers those rows. */
 function blame(rows, found, report) {
   const blamed = new Set();
   for (const { rule, message } of found) {
-    for (const row of rule ? rowsOf(rows, rule) : []) {
-      add(report, row, message);
+    for (const row of rule ? rowsNamed(rows, rule) : []) {
+      const said = explained(row, message, report);
+      if (said && !report.problems.get(row.id)?.includes(said)) {
+        add(report, row, said);
+      }
       blamed.add(row);
     }
   }
@@ -45,7 +55,16 @@ function blame(rows, found, report) {
 
 async function isClean(rows, { render, edeng }) {
   const rendered = await render(rows.map((row) => row.form));
-  return Boolean(rendered.noSpelling) || (Boolean(rendered.pack) && !problemsOf(edeng, rendered.pack).length);
+  if (rendered.noSpelling) {
+    return true;
+  }
+  return Boolean(rendered.pack) && !JSON.parse(edeng.check(rendered.pack)).length
+    && !exampleFailures(edeng, rendered.pack).length;
+}
+
+function remove(rows, gone, report) {
+  report.removed.push(...gone);
+  return without(rows, gone);
 }
 
 // A problem without a rule is the draft's when the pack is fine without it.
@@ -53,7 +72,7 @@ async function unnamed(rows, [{ message }], tools, report) {
   const draft = rows.find((row) => row.isDraft);
   if (draft && await isClean(without(rows, [draft]), tools)) {
     add(report, draft, message);
-    return without(rows, [draft]);
+    return remove(rows, [draft], report);
   }
   report.table.push(message);
   return undefined;
@@ -76,8 +95,8 @@ function whyOmitted(row, rows) {
 }
 
 // /packs/render leaves out what eDeng would refuse, without saying so.
-function findOmitted(rows, pack, report) {
-  for (const row of rows.filter(({ form }) => !holds(pack, form))) {
+function findOmitted(rows, omitted, report) {
+  for (const row of rows.filter(omitted)) {
     add(report, row, whyOmitted(row, rows));
   }
 }
@@ -89,22 +108,33 @@ async function oneRound(rows, tools, report) {
     report.unavailable = true;
   } else if (rendered.invalid !== undefined) {
     add(report, rows[rendered.invalid], rendered.detail);
-    return without(rows, [rows[rendered.invalid]]);
+    return remove(rows, [rows[rendered.invalid]], report);
+  } else if (rendered.noSpelling) {
+    findOmitted(rows, ({ form }) => form.kind === "spelling", report);
   } else if (rendered.pack) {
     return judge(rows, rendered.pack, tools, report);
   }
   return undefined;
 }
 
-function judge(rows, pack, tools, report) {
-  const found = problemsOf(tools.edeng, pack);
-  if (!found.length) {
-    report.pack = pack;
-    findOmitted(rows, pack, report);
-    return undefined;
+// A pack that loads keeps every rule, so that one wrong reading does not spoil the examples of other rows.
+async function judgeExamples(rows, pack, tools, report) {
+  const found = exampleFailures(tools.edeng, pack);
+  if (found.length && !blame(rows, found, report).length) {
+    return unnamed(rows, found, tools, report);
   }
-  const blamed = blame(rows, found, report);
-  return blamed.length ? without(rows, blamed) : unnamed(rows, found, tools, report);
+  report.pack = pack;
+  findOmitted(rows, ({ form }) => !holds(pack, form), report);
+  return undefined;
+}
+
+function judge(rows, pack, tools, report) {
+  const broken = JSON.parse(tools.edeng.check(pack));
+  if (!broken.length) {
+    return judgeExamples(rows, pack, tools, report);
+  }
+  const blamed = blame(rows, broken, report);
+  return blamed.length ? remove(rows, blamed, report) : unnamed(rows, broken, tools, report);
 }
 
 async function rounds(rows, tools, report) {
@@ -117,17 +147,42 @@ async function rounds(rows, tools, report) {
   }
 }
 
-/**
- * Checks `rows` (`{id, form, isDraft}`). `tools` holds `render(forms)`, eDeng's module as `edeng` and `failed(error)`.
- * Answers the pack without the bad rows, the problems by row, those of no row, and whether the check could not run.
- */
-export async function checkRows(rows, tools) {
-  const report = { pack: undefined, problems: new Map(), table: [], unavailable: false };
+async function packReport(rows, tools) {
+  const report = { pack: undefined, problems: new Map(), table: [], unavailable: false, removed: [], changed: new Map() };
   try {
     await rounds(rows, tools, report);
   } catch (error) {
     tools.failed(error);
     report.unavailable = true;
+  }
+  return report;
+}
+
+// What fails only with the form's row is told at the form, and the other rows stay as they are.
+async function excuseOthers(report, rows, saved, tools) {
+  const others = rows.filter((row) => !row.isDraft && report.problems.has(row.id));
+  if (!rows.some((row) => row.isDraft) || !others.length) {
+    return;
+  }
+  const before = await packReport(saved, tools);
+  for (const row of before.unavailable ? [] : others) {
+    if (!before.problems.has(row.id)) {
+      report.problems.delete(row.id);
+      report.changed.set(row.id, row.form.exampleWritten ?? row.form.exampleWord);
+    }
+  }
+}
+
+/**
+ * Checks `rows` (`{id, form, isDraft}`). `tools` holds `render(forms)`, eDeng's module as `edeng` and `failed(error)`.
+ * With the `saved` rows, what fails only because of the draft is listed in `changed` (row id to example word) and not
+ * in `problems`. Answers also the checked pack, the rows `removed` from it, the problems of no row, and whether the
+ * check could not run.
+ */
+export async function checkRows(rows, tools, saved) {
+  const report = await packReport(rows, tools);
+  if (saved) {
+    await excuseOthers(report, rows, saved, tools);
   }
   return report;
 }
@@ -151,7 +206,7 @@ function standInAnswer(tools, rendered, forms) {
   if (rendered.invalid === forms.length - 1) {
     return { unread: rendered.detail };
   }
-  return { unavailable: Boolean(rendered.failed) };
+  return rendered.noSpelling ? { unread: OMITTED.spelling } : { unavailable: Boolean(rendered.failed) };
 }
 
 /**
@@ -160,9 +215,9 @@ function standInAnswer(tools, rendered, forms) {
  */
 export async function readExample(rows, draft, tools) {
   const rest = without(rows, [draft]);
-  const { problems } = await checkRows(rest, tools);
+  const { removed } = await checkRows(rest, tools);
   const standIn = { ...draft.form, exampleSaid: draft.form.sounds };
-  const forms = [...rest.filter((row) => !problems.has(row.id)).map((row) => row.form), standIn];
+  const forms = [...without(rest, removed).map((row) => row.form), standIn];
   try {
     return standInAnswer(tools, await tools.render(forms), forms);
   } catch (error) {

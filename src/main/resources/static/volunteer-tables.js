@@ -11,7 +11,8 @@ function reading(entry, { report, module }, failed) {
   if (entry.kind === "sound") {
     return entry.symbol;
   }
-  if (report.pack && module?.phonemize && LIVE.has(entry.status)) {
+  // A row that only the draft changes keeps its stored reading.
+  if (report.pack && module?.phonemize && LIVE.has(entry.status) && !report.changed.has(entry.id)) {
     try {
       return module.phonemize(report.pack, entry.exampleWritten);
     } catch (error) {

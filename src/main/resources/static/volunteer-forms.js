@@ -78,19 +78,38 @@ const settled = (answer) => (answer.code === "pack-unchecked" && answer.unclear
 
 const path = (code, id) => `/languages/${code}/entries${id ? `/${id}` : ""}`;
 
-/** Sends a checked form as a new entry, or in place of the one being changed. */
-export async function sendForm(ctx, book, kind) {
-  const signedOut = ctx.signOutCheck();
-  const code = book.code;
-  const editing = book.editing[kind];
-  const form = await book.checked(kind);
-  if (!form || signedOut() || book.code !== code) {
-    return;
-  }
+const written = (form, anyReading) => JSON.stringify(anyReading ? { ...form, exampleSaid: undefined } : form);
+
+/** Whether the form still holds what `request` took from it. A reading that nobody typed is the page's to fill. */
+export const unchanged = ({ $ }, book, { kind, editing, form }) => book.editing[kind] === editing
+  && written(form, !book.saidTyped) === written(typedForm($, kind), !book.saidTyped);
+
+const read = (request, said) =>
+  (said === undefined ? request : { ...request, form: { ...request.form, exampleSaid: soundList(said) } });
+
+async function post(ctx, book, request, signedOut) {
+  const { code, editing, form } = request;
   const method = editing ? "PUT" : "POST";
   const answer = await ctx.send(path(code, editing), form, 201, method).catch(ctx.failures.unanswered);
   if (!signedOut()) {
-    await sent(ctx, book, { code, kind, form, editing }, settled(answer));
+    await sent(ctx, book, request, settled(answer));
+  }
+}
+
+/** Sends a checked form as a new entry, or in place of the one being changed. */
+export async function sendForm(ctx, book, kind) {
+  const signedOut = ctx.signOutCheck();
+  const request = { code: book.code, kind, editing: book.editing[kind], form: typedForm(ctx.$, kind) };
+  const { problems, said } = await book.checked(request);
+  if (signedOut() || book.code !== request.code) {
+    return;
+  }
+  if (!unchanged(ctx, book, request)) {
+    ctx.say("Nothing was sent: the form changed while it was checked. Press Save again.");
+  } else if (problems) {
+    await book.refuse(kind, problems);
+  } else {
+    await post(ctx, book, read(request, said), signedOut);
   }
 }
 
