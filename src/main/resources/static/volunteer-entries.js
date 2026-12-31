@@ -15,7 +15,23 @@ const draftId = ({ kind, editing }) => editing ?? `draft-${kind}`;
 const freshBook = () => ({
   code: undefined, entries: [], report: emptyReport(), module: undefined, draft: undefined, asking: undefined,
   editing: {}, saidTyped: false, buttons: { sound: new Map(), spelling: new Map() },
+  withdrawing: new Set(), announced: {},
 });
+
+// The inputs that take text in the volunteer's language.
+const LANGUAGE_INPUTS = ["sound-letters", "sound-example", "spelling-letters", "spelling-example", "try-word"];
+const FIRST_FIELD = { sound: "sound-letters", spelling: "spelling-letters" };
+
+function markLanguage({ $ }, code) {
+  for (const input of LANGUAGE_INPUTS.map($)) {
+    if (code) {
+      input.setAttribute("lang", code);
+      input.setAttribute("dir", "auto");
+    } else {
+      input.removeAttribute("lang");
+    }
+  }
+}
 
 const typedDraft = ({ $ }, book, kind) => kind && { kind, form: typedForm($, kind), editing: book.editing[kind] };
 
@@ -193,6 +209,7 @@ function open(view, code) {
   if (view.book.code !== code) {
     reset(view);
     view.book.code = code;
+    markLanguage(view.ctx, code);
   }
   for (const kind of KINDS) {
     view.ctx.$(`${kind}-content`).hidden = !code;
@@ -207,10 +224,21 @@ async function edited(view, kind) {
   await view.ctx.delay();
   if (mine === view.edits && !signedOut()) {
     await check(view);
+    announce(view, kind);
   }
 }
 
-function change(view, entry) {
+// A new message of the form's row is said once; the same one is not repeated at the next key press.
+function announce({ ctx, book }, kind) {
+  const text = [ctx.$(`${kind}-problem`), ctx.$(`${kind}-changes`)]
+    .filter((element) => !element.hidden).map((element) => element.textContent).join(" ");
+  if (text && text !== book.announced[kind]) {
+    ctx.say(text);
+  }
+  book.announced[kind] = text;
+}
+
+async function change(view, entry) {
   const { ctx, book } = view;
   const kind = entry.kind;
   book.editing[kind] = entry.id;
@@ -222,10 +250,15 @@ function change(view, entry) {
   }
   ctx.$(`${kind}-cancel`).hidden = false;
   ctx.$(kind === "sound" ? "sound-symbol" : "spelling-letters").focus();
-  return check(view);
+  await check(view);
+  announce(view, kind);
 }
 
 function leaveForm(view, kind) {
+  // The Cancel button goes, so the focus must not stay on it.
+  if (view.ctx.focused() === view.ctx.$(`${kind}-cancel`)) {
+    view.ctx.$(FIRST_FIELD[kind]).focus();
+  }
   delete view.book.editing[kind];
   view.book.draft = undefined;
   if (kind === "spelling") {
@@ -267,9 +300,32 @@ function saved(view, request) {
   }
 }
 
-function ask(view, id) {
-  view.book.asking = id;
+function ask(view, entry, name) {
+  view.book.asking = entry.id;
   draw(view);
+  view.book.buttons[entry.kind].get(`yes:${entry.id}`)?.focus();
+  view.ctx.say(`Withdraw ${name}? Choose Yes, withdraw it, or Keep it.`);
+}
+
+function keep(view, entry) {
+  view.book.asking = undefined;
+  draw(view);
+  view.book.buttons[entry.kind].get(`withdraw:${entry.id}`)?.focus();
+}
+
+async function withdraw(view, entry, name) {
+  const { withdrawing } = view.book;
+  if (withdrawing.has(entry.id)) {
+    return;
+  }
+  withdrawing.add(entry.id);
+  draw(view);
+  try {
+    await withdrawEntry(view.ctx, view.sender, entry, name);
+  } finally {
+    withdrawing.delete(entry.id);
+    draw(view);
+  }
 }
 
 function wireForm(view, kind) {
@@ -310,8 +366,9 @@ async function tryWord(view) {
   view.ctx.$("try-sounds").textContent = sounds ?? "";
   if (sounds) {
     const signedOut = view.ctx.signOutCheck();
+    const code = view.book.code;
     await view.audio.speak(spokenWords(sounds));
-    if (signedOut()) {
+    if (signedOut() || view.book.code !== code) {
       return;
     }
     const heard = view.audio.hearing(spokenWords(sounds), view.book.module);
@@ -337,8 +394,9 @@ function wireExtras(view) {
 
 const actionsOf = (view) => ({
   change: (entry) => change(view, entry),
-  ask: (id) => ask(view, id),
-  withdraw: (entry, name) => withdrawEntry(view.ctx, view.sender, entry, name),
+  ask: (entry, name) => ask(view, entry, name),
+  keep: (entry) => keep(view, entry),
+  withdraw: (entry, name) => withdraw(view, entry, name),
 });
 
 /** What sending needs of the entries. */

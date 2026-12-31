@@ -88,13 +88,13 @@ function withdrawButtons(table, view) {
   const { entry, letters } = view;
   if (book.asking !== entry.id) {
     return [button(table, view, "withdraw",
-      { text: "Withdraw", label: `Withdraw ${letters}`, press: () => actions.ask(entry.id) })];
+      { text: "Withdraw", label: `Withdraw ${letters}`, press: () => actions.ask(entry, letters) })];
   }
-  return [
-    button(table, view, "yes",
-      { text: "Yes, withdraw it", label: `Yes, withdraw ${letters}`, press: () => actions.withdraw(entry, letters) }),
-    button(table, view, "keep", { text: "Keep it", label: `Keep ${letters}`, press: () => actions.ask(undefined) }),
-  ];
+  const yes = button(table, view, "yes",
+    { text: "Yes, withdraw it", label: `Yes, withdraw ${letters}`, press: () => actions.withdraw(entry, letters) });
+  yes.setAttribute("aria-disabled", String(book.withdrawing.has(entry.id)));
+  return [yes, button(table, view, "keep", { text: "Keep it", label: `Keep ${letters}`,
+    press: () => actions.keep(entry) })];
 }
 
 function changeButtons(table, view) {

@@ -112,7 +112,7 @@ test("keeps the focus on the same button through a redraw", async () => {
   const keep = named(p, "sound", "Keep s");
   keep.focus();
   await keep.listeners.click();
-  assert.equal(p.focused(), p.element("sounds-heading"));
+  assert.equal(p.focused(), named(p, "sound", "Withdraw s"));
 });
 
 test("asks once before it withdraws", async () => {

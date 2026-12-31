@@ -41,30 +41,36 @@ function whyNot(ctx, module) {
   return `No audio: ${ctx.state.voices.length ? "choose a base voice first." : "no voice is installed."}`;
 }
 
-async function send(ctx, audio, phonemes) {
-  const { state, play } = ctx;
-  const code = state.code;
+/** Whether the volunteer signed out or chose another language since this was called. */
+function leftSince(ctx) {
   const signedOut = ctx.signOutCheck();
-  const stale = () => signedOut() || state.code !== code;
-  const body = JSON.stringify({ phonemes, voice: currentVoice(state).key });
-  const refused = (status) => {
-    audio.engineDown = status === 503;
-    note(ctx, audio.engineDown);
-  };
-  const played = await play(`/languages/${code}/speech`, { method: "POST", body }, stale, refused);
+  const code = ctx.state.code;
+  return () => signedOut() || ctx.state.code !== code;
+}
+
+function engineAnswered(ctx, audio, down) {
+  audio.engineDown = down;
+  note(ctx, down);
+}
+
+async function send(ctx, audio, phonemes) {
+  const stale = leftSince(ctx);
+  const body = JSON.stringify({ phonemes, voice: currentVoice(ctx.state).key });
+  const refused = (status) => engineAnswered(ctx, audio, status === 503);
+  const path = `/languages/${ctx.state.code}/speech`;
+  const played = await ctx.play(path, { method: "POST", body }, stale, refused);
   if (played && !stale()) {
-    audio.engineDown = false;
-    note(ctx, false);
+    engineAnswered(ctx, audio, false);
   }
   return played && !stale();
 }
 
 /** Plays `words` (lists of sounds without stress marks) and says why when it cannot. */
 async function speak(ctx, audio, words) {
-  const signedOut = ctx.signOutCheck();
+  const stale = leftSince(ctx);
   ctx.say("");
   const module = await ctx.soundModule();
-  if (signedOut()) {
+  if (stale()) {
     return;
   }
   const why = whyNot(ctx, module);
