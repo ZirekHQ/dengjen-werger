@@ -1,6 +1,6 @@
 // The two entry forms: what they hold, and sending or withdrawing an entry.
 import { OMITTED } from "./volunteer-check.js";
-import { normal, soundList } from "./volunteer-text.js";
+import { isolated, normal, sentence, soundList } from "./volunteer-text.js";
 
 export const KINDS = ["sound", "spelling"];
 const value = ($, id) => $(id).value.trim();
@@ -110,8 +110,14 @@ const FILL_SAID = 'fill in "How the example word sounds", because the page canno
 // The field that each of these eDeng refusals is about.
 const NAMED_FIELD = new Map([[OMITTED.sound, "sound-symbol"], [OMITTED.spelling, "spelling-letters"]]);
 
-const blamedField = (kind, { problems, atSounds }) =>
-  (atSounds ? "spelling-sounds" : NAMED_FIELD.get(problems[0]) ?? `${kind}-example`);
+// The input that holds each field of an entry.
+const INPUTS = {
+  symbol: "sound-symbol", exampleWord: "sound-example", letters: "spelling-letters", sounds: "spelling-sounds",
+  exampleWritten: "spelling-example", exampleSaid: "spelling-said",
+};
+
+const blamedField = (kind, { problems, atSounds, field }) =>
+  INPUTS[field] ?? (atSounds ? "spelling-sounds" : NAMED_FIELD.get(problems[0]) ?? `${kind}-example`);
 
 // `from` held the focus at Save; the volunteer who moved on during the check keeps the new place.
 function focusField(ctx, from, id) {
@@ -154,11 +160,12 @@ export async function sendForm(ctx, book, kind) {
   } else if (verdict.problems) {
     await refuseForm(ctx, book, kind, from, verdict);
   } else {
-    await post(ctx, book, filled, signedOut);
+    await post(ctx, book, { ...filled, from }, signedOut);
   }
 }
 
-const nameOf = ({ state }, code) => state.languages.find((language) => language.code === code)?.name ?? code;
+const nameOf = ({ state }, code) =>
+  isolated(state.languages.find((language) => language.code === code)?.name ?? code);
 
 const UNSURE_SAVED = "It is not clear if it was saved";
 
@@ -198,11 +205,21 @@ function saySavedAway(ctx, { code, kind, form }, answer) {
   }
 }
 
+function blame(ctx, { kind, from }, { rejected, field }) {
+  const id = field === "note" ? `${kind}-note` : INPUTS[field];
+  if (id) {
+    ctx.$(`${kind}-problem`).textContent = sentence(rejected);
+    ctx.$(`${kind}-problem`).hidden = false;
+    focusField(ctx, from, id);
+  }
+}
+
 function saySaved(ctx, request, answer) {
   if (answer.done) {
     ctx.say(`Saved. Your ${request.kind} now waits for a second speaker.`);
   } else {
     ctx.sayNotSaved(answer, advice(answer.code));
+    blame(ctx, request, answer);
   }
 }
 

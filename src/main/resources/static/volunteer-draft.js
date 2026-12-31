@@ -4,7 +4,7 @@ import { KINDS, complete, typedForm } from "./volunteer-forms.js";
 import { offeredExample, useLetters } from "./volunteer-offer.js";
 import { drawReview } from "./volunteer-review.js";
 import { drawTable } from "./volunteer-tables.js";
-import { LIVE, formOf, normal, sentences, soundList } from "./volunteer-text.js";
+import { LIVE, faultOf, formOf, normal, sentences, soundList } from "./volunteer-text.js";
 
 export const emptyReport = () =>
   ({ pack: undefined, problems: new Map(), table: [], unavailable: false, removed: [], changed: new Map() });
@@ -38,7 +38,9 @@ function keptReading({ $ }, book) {
 
 function problemsOfForm(ctx, book, kind) {
   const problems = book.report.problems.get(draftId({ kind, editing: book.editing[kind] })) ?? [];
-  return kind === "spelling" && problems.length && keptReading(ctx, book) ? [...problems, REFILL] : problems;
+  const refillHelps = kind === "spelling" && problems.length && keptReading(ctx, book)
+    && !faultOf(typedForm(ctx.$, kind));
+  return refillHelps ? [...problems, REFILL] : problems;
 }
 
 export function showMessages(ctx, book) {
@@ -108,6 +110,18 @@ const renderable = (rows) => rows.filter((row) => row.form.exampleSaid?.length !
 
 /** Checks the pack with `draft` (`{kind, form, editing}` or nothing) in it. */
 async function judge(view, draft, tools) {
+  const fault = draft && faultOf(draft.form);
+  return fault ? judgeWithout(view, draft, fault, tools) : judgeWith(view, draft, tools);
+}
+
+// eDeng would report such a draft in words about sounds, so only the pack without it goes there.
+async function judgeWithout(view, draft, { message }, tools) {
+  const { report } = await judgeWith(view, undefined, tools);
+  report.problems.set(draftId(draft), [message]);
+  return { report };
+}
+
+async function judgeWith(view, draft, tools) {
   const { rows, saved } = packRows(view.book, draft);
   const reading = await readingOf(rows, view.book.saidTyped, tools);
   const report = await checkRows(renderable(withReading(rows, reading)), tools, saved);
@@ -159,13 +173,17 @@ export async function check(view) {
   }
 }
 
-/** The problems of the form about to be sent, and eDeng's reading of its example word. */
+/** The problems of the form about to be sent, the field at fault, and eDeng's reading of its example word. */
 export async function checked(view, sending) {
   const signedOut = view.ctx.signOutCheck();
   const code = view.book.code;
   const module = await view.ctx.soundModule();
   if (!module.check || !view.book.loaded) {
     return {};
+  }
+  const fault = faultOf(sending.form);
+  if (fault) {
+    return { problems: [fault.message], field: fault.field };
   }
   const tools = toolsOf(view, code, module, () => signedOut() || view.book.code !== code);
   const { report, reading } = await judge(view, sending, tools);

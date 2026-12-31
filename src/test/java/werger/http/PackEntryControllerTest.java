@@ -292,7 +292,43 @@ class PackEntryControllerTest {
 
         mvc.perform(signedIn(post(ENTRIES), SOUND_JSON))
                 .andExpect(status().isUnprocessableContent())
-                .andExpect(jsonPath("$.error").value("email-address"));
+                .andExpect(jsonPath("$.error").value("email-address"))
+                .andExpect(jsonPath("$.field").value("note"));
+    }
+
+    @Test
+    void aDirectionMarkInAFieldOfThePackIsRefusedAndNamesTheField() throws Exception {
+        String sound = "\"kind\":\"sound\",\"soundClass\":\"CONSONANT\",\"symbol\":\"%s\",\"exampleWord\":\"%s\"";
+        String spelling = "\"kind\":\"spelling\",\"letters\":\"%s\",\"sounds\":[\"%s\"],"
+                + "\"exampleWritten\":\"%s\",\"exampleSaid\":[\"%s\"]";
+        Map<String, String> bodies = Map.of(
+                "symbol", sound.formatted("\\u061c", "a"),
+                "exampleWord", sound.formatted("a", "a\\u200e"),
+                "letters", spelling.formatted("\\u200f", "a", "a", "a"),
+                "sounds", spelling.formatted("a", "\\u202a", "a", "a"),
+                "exampleWritten", spelling.formatted("a", "a", "\\u202e", "a"),
+                "exampleSaid", spelling.formatted("a", "a", "a", "\\u2069"));
+
+        for (var body : bodies.entrySet()) {
+            String json = "{" + body.getValue() + "}";
+            for (var request : List.of(post(ENTRIES), put(ENTRIES + "/" + UUID.randomUUID()))) {
+                mvc.perform(signedIn(request, json))
+                        .andExpect(status().isUnprocessableContent())
+                        .andExpect(jsonPath("$.error").value("direction-mark"))
+                        .andExpect(jsonPath("$.field").value(body.getKey()));
+            }
+        }
+    }
+
+    @Test
+    void aNoteMayHoldADirectionMarkAndAWordAZeroWidthNonJoiner() throws Exception {
+        when(service.save(eq(ACTIVE), any())).thenReturn(Result.ok(SOUND));
+
+        mvc.perform(signedIn(
+                        post(ENTRIES),
+                        "{\"kind\":\"sound\",\"symbol\":\"ʃ\",\"soundClass\":\"CONSONANT\","
+                                + "\"exampleWord\":\"a\\u200cb\",\"note\":\"x\\u200f\"}"))
+                .andExpect(status().isCreated());
     }
 
     @Test

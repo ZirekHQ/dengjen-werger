@@ -119,7 +119,9 @@ it's enforced by convention and PR review only.
  endpoint (task 18) will. Saving a fix refuses an email address in its note or
  phonemes, and reviewing one refuses an address in the comment. Each answers 422
  `email-address`, names the field and stores nothing. The written word and a
- respelling allow no `@`.
+ respelling allow no `@`. An invisible character that changes the text direction
+ in the word or the pronunciation answers 422 `direction-mark`, so that the
+ volunteer learns about a character that the page cannot show.
 * *Volunteer pack entries are never edited in place* (#164, #165). A
  `PackEntry` is a Sound or a Spelling of one language, stored in `pack_entries`
  (`V11`). The database allows one live entry per language, kind and key (the
@@ -233,7 +235,11 @@ it's enforced by convention and PR review only.
  refuses one in the sources and the credit name, adding a language one in its
  name, and a review one in its comment. Each answers 422
  `email-address` and names the field. An address needs a dot after the `@`, so
- spellings that use `@` as a letter pass. eDeng lowercases the
+ spellings that use `@` as a letter pass. Saving and changing an entry also
+ refuse an invisible character that changes the text direction, in every field
+ that enters the pack (all but the note), with 422 `direction-mark`. Both
+ answers for an entry carry `field`, the name of the form's field, and the page
+ marks that field. eDeng lowercases the
  letters of a rule, so of spellings that differ in case only, the one submitted
  last counts. A confirmed entry still beats a later one of its key that waits for
  review. Nothing is proposed without a spelling, because eDeng refuses a

@@ -40,6 +40,9 @@ public final class LexiconRow {
         if (written.isEmpty()) {
             return Result.err(new LexiconRowError.EmptyWritten());
         }
+        if (DirectionMarks.in(written)) {
+            return Result.err(new LexiconRowError.DirectionMark(LexiconRowError.Column.WRITTEN));
+        }
         if (!written.codePoints().allMatch(LexiconRow::isWordChar)) {
             return Result.err(new LexiconRowError.NotOneWord(written));
         }
@@ -57,6 +60,9 @@ public final class LexiconRow {
         String say = nfc(raw).strip();
         if (say.isEmpty()) {
             return Result.err(new LexiconRowError.EmptySay());
+        }
+        if (DirectionMarks.in(say)) {
+            return Result.err(new LexiconRowError.DirectionMark(LexiconRowError.Column.SAY));
         }
         boolean opens = say.startsWith("/");
         boolean closes = say.length() > 1 && say.endsWith("/");

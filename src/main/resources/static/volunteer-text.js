@@ -32,6 +32,36 @@ export function statusWords({ status, oneSpeaker, waitingForMaintainer }) {
 
 export const normal = (text) => text.normalize("NFC").trim();
 
+const NEEDS_ISOLATION = /\p{Bidi_Control}|(?![\p{Script=Latin}0-9])[\p{L}\p{N}]/u;
+
+/** A typed name as it goes into one string with other text. A name in the Latin script stays as it is. */
+export const isolated = (name) =>
+  (NEEDS_ISOLATION.test(name) ? `\u2068${name.replace(/\p{Bidi_Control}/gu, "")}\u2069` : name);
+
+// The pack fields in the order in which the server tests them, with its names for them.
+const PACK_FIELDS = {
+  sound: { symbol: "symbol", exampleWord: "example word" },
+  spelling: {
+    letters: "letters", sounds: "sounds", exampleWritten: "example word as written",
+    exampleSaid: "sound of the example word",
+  },
+};
+
+// The server's own two rules for text that enters a pack (`PackEntryController`, `Emails`).
+// The spaces are listed because `\s` means more characters here than in Java.
+const FAULTS = [
+  [/\p{Bidi_Control}/u, "must not hold an invisible character that changes text direction"],
+  [/(?<![^\t\n\v\f\r @])[^\t\n\v\f\r @]+@[^\t\n\v\f\r @.]*\.[^\t\n\v\f\r @]/u, "must not hold an email address"],
+];
+
+/** The first field of a form whose text the server refuses, as `{field, message}`, or nothing. */
+export function faultOf(form) {
+  const texts = Object.entries(PACK_FIELDS[form.kind])
+    .map(([field, name]) => ({ field, name, text: [form[field] ?? ""].flat().join("") }));
+  return FAULTS.flatMap(([pattern, rule]) => texts.filter(({ text }) => pattern.test(text))
+    .map(({ field, name }) => ({ field, message: `the ${name} ${rule}` })))[0];
+}
+
 function withoutStops(text) {
   let end = text.length;
   while (text[end - 1] === ".") {

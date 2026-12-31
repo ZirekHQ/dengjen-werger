@@ -1,5 +1,5 @@
 // The base voice: the list, the choice, and listening to a voice before choosing it.
-import { LIVE, sentence, unstressed } from "./volunteer-text.js";
+import { LIVE, isolated, sentence, unstressed } from "./volunteer-text.js";
 
 const PREVIEW_SOUNDS = 5;
 const FALLBACK_SOUNDS = ["a", "m", "i"];
@@ -242,7 +242,7 @@ function lostChoice({ $, state, say, sayNotSaved }, { key, code }, answer) {
   }
   sayNotSaved(answer, "Choose that language to try again.");
   const name = state.languages.find((language) => language.code === code)?.name ?? code;
-  say(`Voice ${key} for ${name}: ${$("status").textContent}`);
+  say(`Voice ${key} for ${isolated(name)}: ${$("status").textContent}`);
 }
 
 async function saveVoice(ctx) {

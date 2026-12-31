@@ -474,6 +474,20 @@ for (const [name, answer, message] of [
   });
 }
 
+test("isolates a right-to-left language name in the message of a refused voice choice", async () => {
+  const slow = held();
+  const languages = [200, [LANGUAGES[1][0], { code: "zza", name: "کوردی", speaker: true }]];
+  const p = await chosen({ "/languages": languages, [CHOICE]: slow.route, "/languages/kmr/base-voices": [200, []] });
+  radio(p, 0).checked = true;
+  const pending = p.send("voice-form");
+  await tick();
+  await switchLanguage(p, "kmr");
+  slow.release([422, { detail: "unknown voice" }]);
+  await pending;
+  assert.equal(p.status(),
+    "Voice first for \u2068کوردی\u2069: Not saved: unknown voice. Choose that language to try again.");
+});
+
 const OTHERS = { "/languages/kmr/base-voices": [200, []], "/languages/kmr/entries": [200, []] };
 const THREE = [200, [voice("first", true), voice("second", false), voice("third", false)]];
 const choose = (p, at) => [0, 1, 2].forEach((each) => {

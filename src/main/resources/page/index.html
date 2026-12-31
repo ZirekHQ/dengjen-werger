@@ -20,6 +20,7 @@
 
   <main id="main">
     <output id="status" aria-live="polite"></output>
+    <ul id="notices" aria-label="Earlier problems" hidden></ul>
 
     <section id="sign-in" aria-labelledby="sign-in-heading" hidden>
       <h2 id="sign-in-heading">Sign in</h2>
@@ -140,7 +141,7 @@
           <label for="sound-symbol">Symbol of the sound</label>
           <input id="sound-symbol" required autocomplete="off" aria-describedby="sound-problem">
           <label for="sound-note">Sounds like (optional)</label>
-          <input id="sound-note" autocomplete="off" dir="auto">
+          <input id="sound-note" autocomplete="off" dir="auto" aria-describedby="sound-problem">
           <p id="sound-problem" hidden></p>
           <p id="sound-changes" hidden></p>
           <button type="submit" id="sound-save">Save the sound</button>
@@ -184,7 +185,7 @@
           <button type="button" id="spelling-listen">Listen to the example word</button>
           <p><output id="spelling-approximate" aria-live="polite"></output></p>
           <label for="spelling-note">Sounds like (optional)</label>
-          <input id="spelling-note" autocomplete="off" dir="auto">
+          <input id="spelling-note" autocomplete="off" dir="auto" aria-describedby="spelling-problem">
           <p id="spelling-problem" hidden></p>
           <p id="spelling-changes" hidden></p>
           <button type="submit" id="spelling-save">Save the spelling</button>
@@ -227,7 +228,7 @@
       </p>
       <fieldset id="words" hidden>
         <legend>Which word sounds wrong?</legend>
-        <div id="word-buttons"></div>
+        <div id="word-buttons" lang="ku"></div>
       </fieldset>
     </section>
 
@@ -237,9 +238,9 @@
         <p id="suggest-help">Write the word as it is spelled, then how the voice should say it. Use ordinary
           Kurmanji letters, or IPA between slashes such as /ˈwelat/.</p>
         <label for="written">Word as written</label>
-        <input id="written" name="written" required autocomplete="off" dir="auto">
+        <input id="written" name="written" lang="ku" required autocomplete="off" dir="auto">
         <label for="say">How it should sound</label>
-        <input id="say" name="say" required autocomplete="off" dir="auto">
+        <input id="say" name="say" lang="ku" required autocomplete="off" dir="auto">
         <button type="button" id="hear-say">Hear how this sounds</button>
         <label for="note">Note for the reviewer (optional)</label>
         <textarea id="note" name="note" rows="2" dir="auto"></textarea>
@@ -253,8 +254,8 @@
       <button type="button" id="next">Show the next suggestion</button>
       <div id="fix" hidden>
         <dl>
-          <dt>Written</dt><dd id="fix-written" dir="auto"></dd>
-          <dt>Should sound like</dt><dd id="fix-say" dir="auto"></dd>
+          <dt>Written</dt><dd id="fix-written" lang="ku" dir="auto"></dd>
+          <dt>Should sound like</dt><dd id="fix-say" lang="ku" dir="auto"></dd>
           <dt>Note</dt><dd id="fix-note" dir="auto"></dd>
         </dl>
         <button type="button" id="hear-fix">Hear the suggestion</button>
