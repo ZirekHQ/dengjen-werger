@@ -68,14 +68,30 @@ async function requestLink({ api, failures }, code) {
     return { link: (await response.json()).link };
   }
   const body = await failures.problemBody(response);
-  return { status: response.status, why: failures.explain(body, response.status) };
+  return { status: response.status, code: body.error, why: failures.explain(body, response.status) };
 }
 
-function sayNoLink({ say, failures }, { status, why, error }) {
+const NEXT_STEPS = { "not-a-speaker": " Ask a speaker of this language for an invitation link." };
+
+function sayNoLink({ say, failures }, { status, code, why, error }) {
   if (status && status < 500) {
-    say(`No invitation link: ${why}.`);
+    say(`No invitation link: ${why}.${NEXT_STEPS[code] ?? ""}`);
   } else {
     say(`It is not clear if a link was made: ${why ?? failures.reason(error)}. You can try again.`);
+  }
+}
+
+// The button goes with the right to invite, and the focus must not go with it.
+async function noLink(ctx, answer) {
+  sayNoLink(ctx, answer);
+  if (answer.code !== "not-a-speaker") {
+    return;
+  }
+  const button = ctx.$("invite-create");
+  const held = ctx.focused() === button;
+  await ctx.refreshSpeaker();
+  if (held && ctx.$("invite").hidden) {
+    ctx.focusIfNotMoved(button, ctx.$("language-heading"));
   }
 }
 
@@ -113,7 +129,7 @@ async function createLink(ctx) {
     return;
   }
   if (!answer.link) {
-    sayNoLink(ctx, answer);
+    await noLink(ctx, answer);
     return;
   }
   const copied = await copy(ctx, answer.link);

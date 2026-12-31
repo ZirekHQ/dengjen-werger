@@ -74,6 +74,50 @@ test("shows the server's text at the limit of open links", async () => {
   assert.equal(p.status(), `No invitation link: ${detail}.`);
 });
 
+const DETAIL = "you do not speak this language";
+const NEXT_STEP = `No invitation link: ${DETAIL}. Ask a speaker of this language for an invitation link.`;
+
+/** A speaker whom the server refuses as none, and whom the next list of languages shows as none. */
+function noSpeakerAnyMore(list = (speaks) => [200, [{ code: "zza", name: "Zazaki", speaker: speaks }]]) {
+  let asked = 0;
+  return speaker({
+    "/languages": () => list(asked++ === 0),
+    [INVITES]: [403, { error: "not-a-speaker", detail: DETAIL }],
+  });
+}
+
+test("says the next step to a volunteer who is no speaker, takes the button away and keeps the focus", async () => {
+  const p = await noSpeakerAnyMore();
+  p.element("invite-create").focus();
+  await invite(p);
+  assert.equal(p.status(), NEXT_STEP);
+  assert.equal(p.element("invite").hidden, true);
+  assert.equal(p.focused(), p.element("language-heading"));
+});
+
+test("leaves the focus where the volunteer moved it while the speakers were read again", async () => {
+  const slow = held();
+  let asked = 0;
+  const p = await speaker({
+    "/languages": () => (asked++ ? slow.route() : [200, [{ code: "zza", name: "Zazaki", speaker: true }]]),
+    [INVITES]: [403, { error: "not-a-speaker", detail: DETAIL }],
+  });
+  p.element("invite-create").focus();
+  const pressed = p.press("invite-create");
+  await settle();
+  p.element("sign-out").focus();
+  slow.release([200, [{ code: "zza", name: "Zazaki", speaker: false }]]);
+  await pressed;
+  assert.equal(p.focused(), p.element("sign-out"));
+});
+
+test("keeps the next step on show when the speakers cannot be read again", async () => {
+  const p = await noSpeakerAnyMore((speaks) =>
+    (speaks ? [200, [{ code: "zza", name: "Zazaki", speaker: true }]] : [500, { detail: "broken" }]));
+  await invite(p);
+  assert.ok(p.status().startsWith(`${NEXT_STEP} Languages not loaded`), p.status());
+});
+
 test("does not call a server failure a refusal", async () => {
   const p = await speaker({ [INVITES]: [500, { detail: "broken" }] });
   await invite(p);
