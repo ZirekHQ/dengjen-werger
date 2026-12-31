@@ -14,6 +14,17 @@ test("the stub page hides at start what the served page hides", () => {
   assert.deepEqual([...HIDDEN_AT_START].sort(), hidden.sort());
 });
 
+test("the stub page, like a browser, gives no focus to what is hidden or inside something hidden", () => {
+  const p = page({});
+  const row = p.context.document.createElement("button");
+  p.element("sign-in").append(row);
+  for (const element of [p.element("sign-out"), p.element("email"), row]) element.focus();
+  assert.equal(p.focused(), undefined);
+  p.element("sign-in").hidden = false;
+  p.element("email").focus();
+  assert.equal(p.focused(), p.element("email"));
+});
+
 for (const [name, meta] of [
   ["both settings", {}],
   ["the Supabase address", { "supabase-publishable-key": "k" }],

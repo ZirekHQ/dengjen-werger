@@ -1,4 +1,6 @@
 // Signs in through Supabase Auth's REST endpoints directly, so the page loads no third-party script.
+import { createVolunteer, hasInvite, takeInvite } from "./volunteer.js";
+
 const STORE = "werger.session";
 const $ = (id) => document.getElementById(id);
 // The server writes both into the page. Its Content Security Policy allows requests to this server and to the
@@ -8,7 +10,9 @@ const config = { supabaseUrl: setting("supabase-url"), publishableKey: setting("
 let fix;
 let sentences = [];
 let current = 0;
-const SIGNED_IN = ["listen", "suggest", "review", "account", "who", "sign-out"];
+const SIGNED_IN = [
+  "language", "sounds", "spelling", "review-entries", "listen", "suggest", "review", "account", "who", "sign-out",
+];
 
 function say(message) {
   $("status").textContent = message;
@@ -102,6 +106,7 @@ async function auth(path, body) {
 class NotSent extends Error {}
 class NotRenewed extends NotSent {}
 class AccountChanged extends NotSent {}
+const unsent = (error) => error instanceof NotSent;
 
 // All tabs share one saved session, so a sign-in in another tab can replace the account this tab shows.
 let account;
@@ -168,12 +173,14 @@ async function accessToken() {
 }
 
 class SignedOut extends Error {}
+// The session was gone before the request left.
+class SignedOutUnsent extends SignedOut {}
 
 async function api(path, init = {}) {
   const token = await accessToken();
   if (!token) {
     showSignIn();
-    throw new SignedOut();
+    throw new SignedOutUnsent();
   }
   const headers = { ...init.headers, Authorization: `Bearer ${token}` };
   if (init.body) {
@@ -262,9 +269,11 @@ function sayProblem(what, { message, error }, advice) {
   }
 }
 
-function sayUnsaved(error, notSent, unclear, advice) {
+// `elsewhere`: the caller says where to try again. A plain "Try again." is then left out,
+// but only for an answer whose session was not renewed (`NotRenewed`).
+function sayUnsaved(error, notSent, unclear, advice, elsewhere) {
   if (error instanceof NotSent) {
-    sayFailure(notSent, error);
+    sayFailure(notSent, error, elsewhere && error instanceof NotRenewed ? "" : undefined);
   } else {
     sayFailure(unclear, error, advice);
   }
@@ -287,8 +296,21 @@ function showSignIn() {
   }
   $("sign-in").hidden = false;
   askToDelete(false);
+  volunteer.reset();
+  stopAudio();
   if (losesFocus) {
     $("email").focus();
+  }
+}
+
+// Audio fetched for one account must not go on playing for whoever uses the page next.
+function stopAudio() {
+  const player = $("player");
+  player.pause();
+  if (player.src) {
+    URL.revokeObjectURL(player.src);
+    player.removeAttribute("src");
+    player.load();
   }
 }
 
@@ -352,13 +374,16 @@ function showUnchecked(answer) {
   }
 }
 
+let role;
+
 async function showAccount(me) {
+  role = me.role;
   $("who").textContent = `Signed in as a ${me.role}.`;
   for (const id of SIGNED_IN) {
     $(id).hidden = false;
   }
   $("sign-in").hidden = true;
-  const loads = [loadSentences()];
+  const loads = [volunteer.open(), loadSentences()];
   if (me.role === "maintainer") {
     $("hand-rules").hidden = false;
     loads.push(loadHandRules());
@@ -369,7 +394,7 @@ async function showAccount(me) {
 async function fetchAudio(path, init) {
   const response = await api(path, init);
   if (!response.ok) {
-    return { message: `No audio: ${await problem(response)}.` };
+    return { message: `No audio: ${await problem(response)}.`, status: response.status };
   }
   return { audio: await response.blob() };
 }
@@ -378,7 +403,7 @@ let playRequests = 0;
 
 // Plays audio the API returns, or says why there is none.
 // isStale says whether the page moved on while the audio loaded, so old audio is never played over a new sentence.
-async function play(path, init, isStale = () => false) {
+async function play(path, init, isStale = () => false, refused = () => {}) {
   const request = ++playRequests;
   const signedOut = signOutCheck();
   const answer = await fetchAudio(path, init).catch(unanswered);
@@ -387,6 +412,7 @@ async function play(path, init, isStale = () => false) {
   }
   if (!answer.audio) {
     sayProblem("No audio", answer);
+    refused(answer.status);
     return false;
   }
   const player = $("player");
@@ -451,7 +477,7 @@ $("retry").addEventListener("click", async () => {
 // A browser gives the focus to body when the focused control is hidden.
 function focusIfNotMoved(from, to) {
   const focused = document.activeElement;
-  if (!focused || focused === document.body || focused === from) {
+  if (!focused || focused === document.body || from.contains(focused)) {
     to.setAttribute("tabindex", "-1");
     to.focus();
   }
@@ -551,14 +577,15 @@ $("sign-out").addEventListener("click", () => {
     return;
   }
   localStorage.removeItem(STORE);
+  volunteer.forgetInvite();
   showSignIn();
   say("Signed out.");
   $("email").focus();
 });
 
 // A 4xx answer is a definite rejection. After a server error the change may or may not be saved.
-async function post(path, body, accepted) {
-  const response = await api(path, { method: "POST", body: JSON.stringify(body) });
+async function send(path, body, accepted, method = "POST") {
+  const response = await api(path, { method, body: JSON.stringify(body) });
   if (response.status === accepted) {
     return { done: true };
   }
@@ -567,7 +594,8 @@ async function post(path, body, accepted) {
     return { decided: true };
   }
   const why = explain(refusal, response.status);
-  return response.status < 500 ? { rejected: why, status: response.status } : { unclear: why };
+  return response.status < 500
+    ? { rejected: why, status: response.status, code: refusal.error } : { unclear: why, code: refusal.error };
 }
 
 const typedSuggestion = () => ({
@@ -580,7 +608,7 @@ const typedSuggestion = () => ({
 async function sendSuggestion(form) {
   const suggestion = typedSuggestion();
   const signedOut = signOutCheck();
-  const answer = await post("/pronunciation-fixes", suggestion, 201).catch(unanswered);
+  const answer = await send("/pronunciation-fixes", suggestion, 201).catch(unanswered);
   if (signedOut()) {
     return;
   }
@@ -645,7 +673,7 @@ function dropRule(item, button) {
 }
 
 async function confirmRule(id, text, item, button) {
-  const answer = await post(`/hand-rules/${id}/confirm`, undefined, 204).catch(unanswered);
+  const answer = await send(`/hand-rules/${id}/confirm`, undefined, 204).catch(unanswered);
   // Signing out hides the section, and a late answer must not change the page.
   if ($("hand-rules").hidden) {
     return;
@@ -681,6 +709,7 @@ function ruleLine(rule) {
   const button = document.createElement("button");
   const text = ruleText(rule);
   line.textContent = `${text} `;
+  line.setAttribute("dir", "auto");
   button.type = "button";
   button.textContent = "Added by hand";
   button.setAttribute("aria-label", `Added by hand: ${text}`);
@@ -798,7 +827,7 @@ async function decide(verdict) {
   const asked = fix;
   const review = { verdict, comment: $("comment").value || null };
   const signedOut = signOutCheck();
-  const answer = await post(`/pronunciation-fixes/${asked.id}/review`, review, 204).catch(unanswered);
+  const answer = await send(`/pronunciation-fixes/${asked.id}/review`, review, 204).catch(unanswered);
   if (signedOut()) {
     return;
   }
@@ -869,6 +898,7 @@ async function deleteAccount() {
     if (saved()?.account === account) {
       localStorage.removeItem(STORE);
     }
+    volunteer.forgetAccount();
     showSignIn();
     say(answer.waiting
       ? "Your account is deleted. Your sign-in record is not removed yet. Werger keeps trying."
@@ -878,6 +908,12 @@ async function deleteAccount() {
     say(`Your account was not deleted: ${answer.rejected}.`);
   } else if (answer.unclear) {
     say(`${unsure}: ${answer.unclear}.${check}`);
+  } else if (answer.error instanceof SignedOutUnsent) {
+    // "Signed out." alone would leave the volunteer to think the account is gone.
+    say("This request to delete your account was not sent, because you are signed out. "
+      + "Sign in again to delete the account. "
+      + "If Werger then refuses the sign-in because the account is deleted, an earlier request deleted it.");
+    $("email").focus();
   } else {
     sayUnsaved(answer.error, "Your account was not deleted", unsure, check);
     if (answer.error instanceof SignedOut) {
@@ -899,7 +935,34 @@ $("delete-yes").addEventListener("click", async () => {
   }
 });
 
+async function loadModule() {
+  const edeng = await import("./vendor/edeng_wasm.js");
+  await edeng.default();
+  return edeng;
+}
+
+const volunteer = createVolunteer({
+  $,
+  create: (tag) => document.createElement(tag),
+  api,
+  send,
+  say,
+  play,
+  plays: () => playRequests,
+  signOutCheck,
+  focusIfNotMoved,
+  focused: () => document.activeElement,
+  delay: () => new Promise((done) => setTimeout(done, 400)),
+  isMaintainer: () => role === "maintainer",
+  loadModule,
+  storage: localStorage,
+  account: () => account,
+  clipboard: navigator.clipboard,
+  failures: {unanswered, problem, problemBody, explain, reason, sayProblem, sayUnsaved, unsent },
+});
+
 async function openSession() {
+  takeInvite({ location, history, storage: localStorage, say });
   await takeSessionFromUrl();
   const session = saved();
   if (session) {
@@ -907,6 +970,9 @@ async function openSession() {
     await showSignedIn();
   } else {
     showSignIn();
+    if (hasInvite(localStorage) && !$("status").textContent) {
+      say("Sign in to accept your invitation.");
+    }
   }
 }
 

@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DOWN, OTHER_ACCOUNT, held, newer, ready, theirs, tick } from "./page.mjs";
+import { DOWN, FRESH, OTHER_ACCOUNT, expired, held, newer, ready, theirs, tick } from "./page.mjs";
 
 const UNSURE = "It is not clear if your account was deleted:";
 const RELOAD = "Reload the page to check.";
 const SIGN_IN_AGAIN = "To make sure, sign in to the account you tried to delete. "
   + "If Werger says it belongs to a deleted account, it is deleted. If you can sign in, delete it again.";
+
+const NOT_SENT = "This request to delete your account was not sent, because you are signed out. "
+  + "Sign in again to delete the account. "
+  + "If Werger then refuses the sign-in because the account is deleted, an earlier request deleted it.";
 
 const deletions = (p) => p.calls.filter(([url, init]) => url === "/me" && init?.method === "DELETE").length;
 
@@ -89,6 +93,37 @@ test("keeps the session of an account that signs in while the deletion runs", as
   const p = await deleteAccount([204, ""], replacement);
   assert.equal(deletions(p), 1);
   assert.deepEqual(p.stored(), replacement);
+});
+
+for (const [name, renewal] of [["succeeds", FRESH], ["is refused", [400, {}]]]) {
+  test(`says the account was not deleted when a renewal that ${name} ends after sign-out`, async () => {
+    const p = await ready();
+    p.store(expired());
+    const slow = held();
+    p.routes.supabase = slow.route;
+    const pending = p.press("delete-yes");
+    await tick();
+    p.press("sign-out");
+    slow.release(renewal);
+    await pending;
+    assert.equal(deletions(p), 0);
+    assert.equal(p.status(), NOT_SENT);
+    assert.equal(p.focused(), p.element("email"));
+  });
+}
+
+test("speaks of the retry only when an earlier answer was lost and the retry is not sent", async () => {
+  const p = await deleteAccount("offline");
+  p.store(expired());
+  const slow = held();
+  p.routes.supabase = slow.route;
+  const retry = p.press("delete-yes");
+  await tick();
+  p.press("sign-out");
+  slow.release(FRESH);
+  await retry;
+  assert.equal(deletions(p), 1);
+  assert.equal(p.status(), NOT_SENT);
 });
 
 test("sends one request for two presses of the delete button", async () => {

@@ -85,7 +85,7 @@ approved entries reach the eDeng pack through an automated pull request. Built i
 |5. eDeng pull request (#169) |Approved entries become one pull request per language with its pack; `POST /packs/render` |Done; publishing needs the GitHub App on `ZirekHQ/eDeng`
 |6. Word file for hand-written packs (#172) |Beside a `language.toml` with hand-written parts, approved spellings become words in `volunteers.tsv`; letter rules and sounds are listed in the pull request and, for a maintainer, on the page until confirmed |Done; a maintainer creates `volunteers.tsv` once per pack
 |7. Base voice (#168) |A language without a voice is heard in an installed voice, picked by shared sounds; server only, the page is #170 |Done; needs a dengjen release later than 5.1.0
-|8. Volunteer page (#170) |The page for Sounds and Spelling, and the server calls it needs |Server calls done; the page waits for an eDeng release with `edeng-wasm`
+|8. Volunteer page (#170) |The page for Sounds and Spelling, and the server calls it needs |Done. A first real use still needs a dengjen release later than 5.1.0, the GitHub App of row 5, the deployment of row 20, and a try of the page in a real browser
 |===
 
 == Then: Milestone 3 — Contributor-Facing Surface

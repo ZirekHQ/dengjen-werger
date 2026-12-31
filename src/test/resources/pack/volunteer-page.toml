@@ -1,0 +1,32 @@
+schema = 1
+min_engine = "0.2.0-alpha.1"
+language = "zza"
+inventory_version = 1
+licence = "CC0-1.0"
+source = "my family"
+
+[inventory]
+vowels = ["a"]
+consonants = ["t", "ʃ"]
+
+[fold]
+alphabet = "atş"
+map = {}
+
+[[pass]]
+type = "letters"
+
+[[pass.rule]]
+match = "a"
+sounds = "a"
+examples = [["a", "a"]]
+
+[[pass.rule]]
+match = "t"
+sounds = "t"
+examples = [["t", "t"]]
+
+[[pass.rule]]
+match = "ş"
+sounds = "ʃ"
+examples = [["şa", "ʃa"]]

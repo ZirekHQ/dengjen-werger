@@ -65,7 +65,8 @@ src/main/java/werger/
 │              SupabaseAuth checks sign-in tokens, SignedInUser asks SignInService for the user.
 │              PageController writes the Supabase address and publishable key into the page;
 │              SupabaseAuth sends a Content Security Policy under which the page's requests go only to
-│              this server and to the Supabase project address
+│              this server and to the Supabase project address, and which lets the page compile the
+│              server's WebAssembly module
 ├── AppWiring                        — composition root: picks the concrete adapters for the services
 ├── PublishingWiring                 — the part of the composition root that publishes packs to eDeng
 └── WergerApplication                — Spring Boot entrypoint
@@ -259,7 +260,8 @@ it's enforced by convention and PR review only.
  line is merged: the next pull request names its parts and the contributors'
  sources, split at `; `. Without the GitHub App settings nothing is published.
  `POST /packs/render` returns the pack of unsaved entries and stores nothing;
- it answers 422 `no-spelling` when no spelling can be kept. It takes at most
+ it answers 422 `no-spelling` when no spelling can be kept, and `omitted` gives
+ the zero-based positions of the entries that no pack keeps. It takes at most
  2000 entries and answers 422 `too-many-entries` to more. An unusable entry
  answers 422 `invalid-entry`, and `entry` gives the zero-based position of the
  first one.
@@ -370,6 +372,59 @@ because the file names none.
  forced: the role that runs the migrations owns the tables, and `DB_USER` must be that role (`werger` in Compose, assumed to be
  `postgres` on Supabase). A new table needs `ENABLE ROW LEVEL SECURITY` in its
  own migration, and an integration test names one that lacks it.
+* *The volunteer's part of the page is its own module* (#170).
+ `static/volunteer.js` and its `volunteer-*.js` files take the document, the API
+ calls and the storage as arguments from `app.js`. A first visit asks for the
+ terms, then the language, then the base voice, and each voice can be heard before
+ it is chosen. Until the terms are saved, the Sound and Spelling tables and forms
+ stay hidden, also for a remembered or invited language; reviewing needs no terms.
+ A voice the server refuses to store, because the volunteer does not
+ speak the language yet, is used for that visit only. The browser keeps the last
+ language per account. The shared-sound counts of the voice list are read again
+ after a Sound changes; only the words of the list change, so the focus and a
+ choice not yet saved stay. An `?invite=` token waits in browser storage through the
+ sign-in; the page accepts it afterwards, and drops it at sign-out or after a
+ definite answer. A sign-in link opened in another browser does not carry it.
+* *The page checks a draft pack in the browser* (#170). The Sounds and Spelling
+ tables come from `GET /languages/{code}/entries`. After each change the page
+ sends the live entries and the form's row to `/packs/render` and runs eDeng's
+ `check` and `check_examples` on the answer. A problem that names a rule is shown
+ under its row. A rule that does not load leaves the pack and the rest is checked
+ again; a wrong example keeps its rule. An entry that the render leaves out is
+ named under its row. Words that only the form's row makes fail are named at the
+ form. Sending is refused only when the module is loaded and the problem belongs
+ to the form's own row. A check that cannot run never blocks saving, except that
+ a spelling is not sent with an empty reading: the volunteer types it instead.
+ While the entries are not loaded, the page checks no form against them.
+ After a new Sound the page fills the Spelling form. When eDeng cannot read the
+ filled example word and can read the spelling's letters, the page puts the
+ letters in the example field and says why.
+* *The page maps sounds with eDeng's released wasm module* (#170).
+ `static/vendor/` holds the release files unchanged, and `SOURCE.txt` there names
+ the release, its licence and the checksums that a test compares. The page holds
+ no text-to-phoneme rule. A failed download of the module leaves saving working.
+ The `'wasm-unsafe-eval'` source in `script-src` lets the browser compile it. To
+ update it, copy the release's `edeng_wasm.js` and `edeng_wasm_bg.wasm` over the
+ two files, and change the release, the URL, the source link and both checksums
+ in `SOURCE.txt`.
+ A browser may keep a file below `/vendor/`, and asks before each use whether it
+ changed: the answer carries `Cache-Control: no-cache` and a weak entity tag made
+ from the content, and no date, because a jar dates every entry alike. The server
+ compresses `application/wasm` and nothing else. Every other answer keeps
+ `no-store`.
+* *The page plays an entry through the server's speech route* (#170). The module
+ reads the entry's sounds or its example word. It replaces the sounds that the
+ chosen base voice lacks, and the page sends the result to
+ `POST /languages/{code}/speech`. The page says when the audio is only
+ approximate. It asks for no audio above 300 phonemes, and says why an entry
+ cannot be played. A single consonant Sound is played between two `a`, mapped to
+the voice like any sound, because a consonant alone is too short to hear. A
+voice with nothing near `a` plays the consonant alone.
+* *The page reviews entries and invites speakers* (#170). A speaker reviews the
+ next entry that waits, or another person's row with the "one speaker" mark. A maintainer
+ confirms an entry that waits, alone, after a second press. A speaker creates an
+ invitation link; the page copies it, shows it only when the clipboard refuses,
+ and does not store it.
 * *Deleting an account keeps a hash of the sign-in subject.* `DELETE /me`
  deletes the caller's own account through `AccountDeletionService`; the page
  asks for a confirmation first. A suspended person can send this request and no

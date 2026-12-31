@@ -24,12 +24,16 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -44,9 +48,10 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 class SupabaseAuthTest {
     private static final String ISSUER = "https://test-project.supabase.co/auth/v1";
-    private static final String POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
-            + "media-src blob:; connect-src 'self' https://test-project.supabase.co; base-uri 'none'; "
-            + "form-action 'none'; frame-ancestors 'none'";
+    private static final String POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
+            + "style-src 'self'; img-src 'self'; media-src blob:; "
+            + "connect-src 'self' https://test-project.supabase.co; base-uri 'none'; form-action 'none'; "
+            + "frame-ancestors 'none'";
 
     @Autowired
     private MockMvc mvc;
@@ -80,6 +85,51 @@ class SupabaseAuthTest {
     void thePagesFilesNeedNoToken() throws Exception {
         mvc.perform(get("/app.js")).andExpect(status().isOk());
         mvc.perform(get("/app.css")).andExpect(status().isOk());
+    }
+
+    @Test
+    void thePagesIconIsNamedByThePageAndNeedsNoToken() throws Exception {
+        mvc.perform(get("/")).andExpect(content().string(containsString("<link rel=\"icon\" href=\"icon.svg\"")));
+        mvc.perform(get("/icon.svg"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("image/svg+xml"));
+    }
+
+    // Listed from the directory, so that a new script or style sheet cannot be left out of the public paths.
+    @ParameterizedTest
+    @MethodSource("pageFiles")
+    void theVolunteerPagesFilesNeedNoToken(String path) throws Exception {
+        mvc.perform(get(path)).andExpect(status().isOk());
+    }
+
+    @Test
+    void theVendorSourceNoteNeedsNoToken() throws Exception {
+        mvc.perform(get("/vendor/SOURCE.txt")).andExpect(status().isOk());
+    }
+
+    static List<String> pageFiles() throws IOException {
+        Path root = Path.of("src/main/resources/static");
+        try (Stream<Path> top = Files.list(root);
+                Stream<Path> vendor = Files.list(root.resolve("vendor"))) {
+            return Stream.concat(top, vendor)
+                    .filter(file ->
+                            file.toString().endsWith(".js") || file.toString().endsWith(".css"))
+                    .map(file -> "/" + root.relativize(file).toString().replace('\\', '/'))
+                    .sorted()
+                    .toList();
+        }
+    }
+
+    @Test
+    void theWasmModuleIsServedAsOne() throws Exception {
+        mvc.perform(get("/vendor/edeng_wasm_bg.wasm"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("application/wasm"));
+    }
+
+    @Test
+    void anUnlistedFileBelowVendorNeedsAToken() throws Exception {
+        mvc.perform(get("/vendor/other.js")).andExpect(status().isUnauthorized());
     }
 
     @ParameterizedTest

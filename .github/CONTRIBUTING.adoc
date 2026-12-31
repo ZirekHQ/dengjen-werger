@@ -16,7 +16,7 @@ Tests are split into three tiers:
 |Tier |Directory |Command |Covers 
 
 |Unit |`src/test/java` |`./gradlew test` |Pure functions and I/O stubbed in-process — no real network or database. Runs on every PR. 
-|Unit (page script) |`src/test/js` |`node --test "src/test/js/*.test.mjs"` |The page's `app.js` with a stubbed browser, on Node's own test runner with no packages. Runs on every PR.
+|Unit (page script) |`src/test/js` |`node --test "src/test/js/*.test.mjs"` |The page's `app.js` and volunteer modules with a stubbed browser, and the vendored eDeng module, on Node's own test runner with no packages. Runs on every PR.
 |Integration |`src/it/java` |`./gradlew integrationTest` |A real, disposable Postgres: the `db` service in `compose.yaml`, with every migration applied. Connect as that container's superuser, because some tests create roles and foreign data wrappers. Never point it at a shared database. Runs on every PR, forks included; without the `DB_*` variables it skips instead of failing.
 |E2E |`src/e2e/java` |`./gradlew e2e` |Live third-party services (the real Crowdin API) or the fully deployed system. Run manually with the relevant credentials — not run in CI. 
 |===

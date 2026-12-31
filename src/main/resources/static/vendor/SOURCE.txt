@@ -1,0 +1,10 @@
+edeng_wasm.js and edeng_wasm_bg.wasm are unchanged release files of eDeng.
+
+Release:  v0.2.0-alpha.1
+URL:      https://github.com/ZirekHQ/eDeng/releases/tag/v0.2.0-alpha.1
+Licence:  MPL-2.0, https://www.mozilla.org/en-US/MPL/2.0/
+Source:   https://github.com/ZirekHQ/eDeng/tree/v0.2.0-alpha.1/crates/edeng-wasm
+
+SHA-256:
+82a6171005e99a1dc244f032bf00e0a3c11a2bac7e545ab4f8edc12dffa68904  edeng_wasm.js
+198f05fcc9af1b852872195d01df1533f857642582799ffa033b7ce3275ebd23  edeng_wasm_bg.wasm

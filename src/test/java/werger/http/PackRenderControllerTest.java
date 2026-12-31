@@ -1,6 +1,7 @@
 package werger.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -95,6 +96,18 @@ class PackRenderControllerTest {
                     .andExpect(status().isUnprocessableContent())
                     .andExpect(jsonPath("$.error").value("no-spelling"));
         }
+    }
+
+    @Test
+    void the_entries_that_no_pack_keeps_are_named_by_their_positions() throws Exception {
+        String stressed = SOUND.replace("\" a \"", "\"ˈa\"");
+        String unknown = SPELLING.replace("\"sounds\":[\"a\"]", "\"sounds\":[\"q\"]");
+
+        render(pack("zxx", SOUND, stressed, unknown))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.error").value("no-spelling"))
+                .andExpect(jsonPath("$.detail").isNotEmpty())
+                .andExpect(jsonPath("$.omitted").value(contains(1, 2)));
     }
 
     @Test

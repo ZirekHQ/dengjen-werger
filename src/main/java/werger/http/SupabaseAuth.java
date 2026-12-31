@@ -32,11 +32,36 @@ public class SupabaseAuth {
     private static final Pattern PROJECT_URL = Pattern.compile("https://[a-z0-9-]+\\.supabase\\.co");
 
     /** Paths served without a token. */
-    static final String[] PUBLIC_PATHS = {"/healthz", "/", "/index.html", "/app.js", "/app.css"};
+    static final String[] PUBLIC_PATHS = {
+        "/healthz",
+        "/",
+        "/index.html",
+        "/app.js",
+        "/app.css",
+        "/icon.svg",
+        "/volunteer.js",
+        "/volunteer-invite.js",
+        "/volunteer-voice.js",
+        "/volunteer-audio.js",
+        "/volunteer-check.js",
+        "/volunteer-draft.js",
+        "/volunteer-entries.js",
+        "/volunteer-forms.js",
+        "/volunteer-life.js",
+        "/volunteer-try.js",
+        "/volunteer-offer.js",
+        "/volunteer-pick.js",
+        "/volunteer-review.js",
+        "/volunteer-tables.js",
+        "/volunteer-text.js",
+        "/vendor/edeng_wasm.js",
+        "/vendor/edeng_wasm_bg.wasm",
+        "/vendor/SOURCE.txt"
+    };
 
     /**
-     * Every route needs a valid token except the health check, which the platform probes without one, and the page
-     * itself, which a visitor loads before signing in. Every answer to a request that Spring's firewall accepts carries
+     * Every route needs a valid token except the health check, which the platform probes without one, and the page with
+     * its scripts, styles and eDeng module, which a visitor loads before signing in. Every answer to a request that Spring's firewall accepts carries
      * a Content Security Policy that lets the page reach this server and the project's Supabase only.
      *
      * @param http the security builder Spring passes in
@@ -114,7 +139,9 @@ public class SupabaseAuth {
     }
 
     private static String contentSecurityPolicy(String supabaseUrl) {
-        return "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob:; "
+        // 'wasm-unsafe-eval' lets the page compile eDeng's module; it allows no eval of script.
+        return "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; "
+                + "media-src blob:; "
                 + "connect-src 'self' " + supabaseUrl + "; base-uri 'none'; form-action 'none'; "
                 + "frame-ancestors 'none'";
     }
