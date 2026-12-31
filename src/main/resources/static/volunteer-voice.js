@@ -44,7 +44,7 @@ async function speak({ state, load, play, say }, voice, { map_to }, stale) {
     return;
   }
   const body = JSON.stringify({ phonemes: spaced(phonemes), voice: voice.key });
-  if (await play(`/languages/${state.code}/speech`, { method: "POST", body }, stale) && missing.length) {
+  if (await play(`/languages/${state.code}/speech`, { method: "POST", body }, stale) && missing.length && !stale()) {
     say(`Not played: ${missing.join("; ")}.`);
   }
 }
@@ -87,13 +87,17 @@ function voiceItem(ctx, voice, at, checked) {
   return { line, radio };
 }
 
+function hideNoticeIfChosen($, voices, key) {
+  $("voice-none").hidden = voices.some((voice) => voice.key === key);
+}
+
 function showVoices(ctx, voices, chosen) {
   const { $, state } = ctx;
   const items = voices.map((voice, at) => voiceItem(ctx, voice, at, voice.key === chosen));
   state.radios = items.map(({ radio }) => radio);
   $("voice-list").replaceChildren(...items.map(({ line }) => line));
   $("voice-none").textContent = voices.length ? NOT_CHOSEN : NO_VOICE;
-  $("voice-none").hidden = voices.some((voice) => voice.key === chosen);
+  hideNoticeIfChosen($, voices, chosen);
   $("voice-form").hidden = $("accent-notice").hidden = !voices.length;
 }
 
@@ -122,7 +126,7 @@ export async function reloadVoices(ctx) {
   }
 }
 
-function chosen({ state, say, sayNotSaved }, key, answer) {
+function chosen({ $, state, say, sayNotSaved }, key, answer) {
   if (answer.done) {
     state.visit.delete(state.code);
     say(`Voice ${key} chosen.`);
@@ -135,6 +139,7 @@ function chosen({ state, say, sayNotSaved }, key, answer) {
     return;
   }
   state.selected = key;
+  hideNoticeIfChosen($, state.voices, key);
 }
 
 async function saveVoice(ctx) {

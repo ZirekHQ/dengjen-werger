@@ -220,10 +220,19 @@ async function restore(ctx, invited) {
   await voices;
 }
 
-async function firstVisit(ctx) {
+async function joinByInvitation(ctx) {
   const invited = await acceptInvite(ctx);
   if (invited) {
     ctx.storage.setItem(languageKey(ctx.account()), invited);
+  }
+  return invited;
+}
+
+async function firstVisit(ctx) {
+  const signedOut = ctx.signOutCheck();
+  const invited = await joinByInvitation(ctx);
+  if (signedOut()) {
+    return;
   }
   const terms = await ctx.load("/volunteer/terms", "Terms not loaded");
   if (!terms || !await reloadLanguages(ctx)) {

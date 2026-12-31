@@ -204,11 +204,105 @@ test("uses the choice for this visit when the volunteer is no speaker yet", asyn
   assert.equal(radio(p, 1).checked, true);
 });
 
+for (const [name, answer] of [
+  ["the server stores", [204, ""]],
+  ["holds for this visit only", [403, { error: "not-a-speaker", detail: "only a speaker may do this" }]],
+]) {
+  test(`stops saying that no voice is chosen after a choice that ${name}`, async () => {
+    const p = await chosen({ [VOICES]: [200, [voice("first", false)]], [CHOICE]: answer });
+    assert.equal(p.element("voice-none").hidden, false);
+    radio(p, 0).checked = true;
+    await p.send("voice-form");
+    assert.equal(p.element("voice-none").hidden, true);
+  });
+}
+
+test("keeps saying that no voice is chosen after a choice the server refuses", async () => {
+  const p = await chosen({ [VOICES]: [200, [voice("first", false)]], [CHOICE]: [422, { detail: "unknown voice" }] });
+  radio(p, 0).checked = true;
+  await p.send("voice-form");
+  assert.equal(p.element("voice-none").hidden, false);
+});
+
+/** Puts the focus on `id`, a control inside `step`, as the page's markup nests them. */
+function focusInside(p, step, id) {
+  p.element(step).append(p.element(id));
+  p.element(id).focus();
+}
+
+const assertFocus = (p, id) => {
+  assert.equal(p.focused(), p.element(id));
+  assert.equal(p.element(id).attributes.tabindex, "-1");
+};
+
+test("moves the focus from the saved terms to the next step", async () => {
+  const p = await visit({ [TERMS]: [204, ""] });
+  focusInside(p, "terms-step", "terms-save");
+  await p.send("terms-form");
+  assertFocus(p, "language-legend");
+});
+
+test("moves the focus to the terms on request, and back when they close", async () => {
+  const p = await visit();
+  p.element("terms-change").focus();
+  p.press("terms-change");
+  assertFocus(p, "terms-legend");
+  focusInside(p, "terms-step", "terms-close");
+  p.press("terms-close");
+  assertFocus(p, "language-legend");
+});
+
+test("moves the focus to the voices after a language choice, and back on request", async () => {
+  const p = await visit();
+  focusInside(p, "language-step", "language-choice");
+  await p.send("language-form");
+  assertFocus(p, "voice-legend");
+  p.element("language-change").focus();
+  p.press("language-change");
+  assertFocus(p, "language-legend");
+});
+
+test("moves the focus to the voices after an added language", async () => {
+  const p = await visit({ "/languages": (init) => (init.method === "POST" ? [201, {}] : LANGUAGES) });
+  p.element("new-code").value = "zza";
+  focusInside(p, "add-language-form", "language-add");
+  await p.send("add-language-form");
+  assertFocus(p, "voice-legend");
+});
+
+test("leaves the focus on a control that stays", async () => {
+  const p = await visit({ [TERMS]: [204, ""] });
+  p.element("email").focus();
+  await p.send("terms-form");
+  assert.equal(p.focused(), p.element("email"));
+});
+
 const TWO_SOUNDS = [200, [
   { kind: "sound", status: "approved", symbol: "x" },
   { kind: "spelling", status: "pending_review", sounds: ["ˈy", "x"] },
   { kind: "sound", status: "rejected", symbol: "z" },
 ]];
+
+test("names no missing sound when the volunteer signed out as the audio started", async () => {
+  const edeng = () => ({
+    default: async () => {},
+    map_to: (phonemes) => {
+      if (phonemes === '["x"]') throw "no features for x";
+      return JSON.stringify({ phonemes: JSON.parse(phonemes), approximate: [] });
+    },
+  });
+  const p = await chosen({ [ENTRIES]: TWO_SOUNDS, [SPEECH]: [200, ""] }, { edeng });
+  let start;
+  p.element("player").play = () => new Promise((resolve) => {
+    start = resolve;
+  });
+  const pending = listen(p, 0).listeners.click();
+  await tick();
+  p.press("sign-out");
+  start();
+  await pending;
+  assert.equal(p.status(), "Signed out.");
+});
 
 test("plays the language's own sounds in the listened voice and stores nothing", async () => {
   const p = await chosen({ [ENTRIES]: TWO_SOUNDS, [SPEECH]: [200, ""] });

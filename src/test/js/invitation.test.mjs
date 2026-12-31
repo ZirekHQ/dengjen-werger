@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { A, DOWN, ME, NO_SENTENCES, held, load, page, tick } from "./page.mjs";
+import { A, DOWN, ME, NO_SENTENCES, held, load, newer, page, tick } from "./page.mjs";
 
 const TOKEN = "abcDEF0123456789_-abcDEF0123456789_-abcDEFg";
 const ACCEPT = `/invites/${TOKEN}/accept`;
@@ -110,6 +110,23 @@ test("drops the invitation and the language when the account is deleted", async 
   await p.press("delete-yes");
   assert.equal(p.storage.getItem(KEPT), null);
   assert.equal(p.storage.getItem(`werger.language.${A}`), null);
+});
+
+test("asks for nothing more when another tab signed in again before the acceptance arrived", async () => {
+  const slow = held();
+  const p = page(routes({ [ACCEPT]: slow.route }));
+  p.context.location.search = `?invite=${TOKEN}`;
+  const running = p.run();
+  await tick();
+  p.press("sign-out");
+  p.store(newer());
+  const before = p.calls.length;
+  slow.release([200, { language: "zza" }]);
+  await running;
+  assert.deepEqual(p.calls.slice(before).map(([url]) => url), []);
+  assert.equal(p.element("sources").value, "");
+  assert.equal(p.element("language-choice").children.length, 0);
+  assert.equal(p.element("language-step").hidden, true);
 });
 
 for (const [how, leave] of [
