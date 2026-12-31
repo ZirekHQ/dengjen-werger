@@ -82,8 +82,36 @@ function hiddenProperty(id, log) {
   };
 }
 
+const MARKUP = readFileSync(new URL("../../main/resources/page/index.html", import.meta.url), "utf8");
+const VOID_TAGS = new Set(["input", "meta", "link", "br"]);
+
+/** Of each element with an id in the page, the id of the nearest element around it that has one. */
+function markupParents() {
+  const [parents, open] = [new Map(), []];
+  for (const [, closing, tag, attributes] of MARKUP.matchAll(/<(\/?)([a-z][a-z0-9]*)((?:[^>"]|"[^"]*")*)>/g)) {
+    if (closing) {
+      open.pop();
+      continue;
+    }
+    const id = /\sid="([^"]+)"/.exec(attributes)?.[1];
+    if (id) parents.set(id, open.findLast(Boolean));
+    if (!VOID_TAGS.has(tag)) open.push(id);
+  }
+  return parents;
+}
+
+const MARKUP_PARENTS = markupParents();
+
+/** Whether the element or one around it is hidden; what a script appended is around it before the markup. */
+function concealed(element, find) {
+  if (element.hidden) return true;
+  const around = element.parent ?? (MARKUP_PARENTS.get(element.id) && find(MARKUP_PARENTS.get(element.id)));
+  return Boolean(around) && concealed(around, find);
+}
+
 function fakeElement(id, log, find, focus) {
   const element = {
+    id,
     listeners: {},
     value: "",
     attributes: {},
@@ -106,7 +134,7 @@ function fakeElement(id, log, find, focus) {
     pause() { this.paused = true; },
     select() { this.selected = true; },
     load() {},
-    focus() { focus.last = this; },
+    focus() { if (!concealed(this, find)) focus.last = this; },
     contains(node) { return node === this || this.children.some((child) => child.contains(node)); },
     closest: () => find(`${id}-parent`),
     play: async () => {},
@@ -132,8 +160,7 @@ function fakeElements(log, focus) {
 }
 
 // The fake page makes any element it is asked for, so only a hook can fail a lookup that the real page cannot answer.
-const PAGE_IDS = new Set(readFileSync(new URL("../../main/resources/page/index.html", import.meta.url), "utf8")
-  .matchAll(/\sid="([^"]+)"/g).map(([, id]) => id));
+const PAGE_IDS = new Set(MARKUP.matchAll(/\sid="([^"]+)"/g).map(([, id]) => id));
 const unknownIds = new Set();
 afterEach(() => {
   const unknown = [...unknownIds];

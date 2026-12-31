@@ -291,9 +291,9 @@ test("moves the focus to the voices after an added language", async () => {
 
 test("leaves the focus on a control that stays", async () => {
   const p = await visit({ [TERMS]: [204, ""] });
-  p.element("email").focus();
+  p.element("sign-out").focus();
   await p.send("terms-form");
-  assert.equal(p.focused(), p.element("email"));
+  assert.equal(p.focused(), p.element("sign-out"));
 });
 
 const TWO_SOUNDS = [200, [
