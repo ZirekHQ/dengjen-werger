@@ -48,13 +48,19 @@ test("a kept message is not rebuilt when the page says something else", async ()
   p.routes["/listening/sentences"] = ONE_SENTENCE;
   await p.press("retry");
   const [kept] = notices(p).children;
+  assert.ok(kept);
   await p.press("next");
   assert.equal(notices(p).children[0], kept);
 });
 
 test("the list of earlier problems is not a second live region", () => {
   const markup = readFileSync(new URL("../../main/resources/page/index.html", import.meta.url), "utf8");
-  assert.doesNotMatch(/<ul id="notices"[^>]*>/.exec(markup)[0], /aria-live|role=/);
+  assert.doesNotMatch(/<ul id="notices"[^>]*>/.exec(markup)[0], /aria-live|role="(?!list")/);
+});
+
+test("the list of earlier problems stays a list for a screen reader when it has no markers", () => {
+  const markup = readFileSync(new URL("../../main/resources/page/index.html", import.meta.url), "utf8");
+  assert.match(/<ul id="notices"[^>]*>/.exec(markup)[0], /role="list"/);
 });
 
 test("the list of earlier problems is styled as the status is", () => {
