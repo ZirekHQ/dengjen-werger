@@ -570,29 +570,30 @@ class WordPublisherTest {
     @Test
     void an_approved_sound_that_a_maintainer_listed_by_hand_stops_waiting_for_a_hand_rule() {
         HandRuleRepo repo = mock(HandRuleRepo.class);
-        Map<UUID, ListedHandRule> waiting = new LinkedHashMap<>();
+        Map<UUID, ListedHandRule> stored = new LinkedHashMap<>();
+        Map<UUID, HandRule> waiting = new LinkedHashMap<>();
         doAnswer(call -> {
                     var listed = new ListedHandRule(UUID.randomUUID(), "zxx", call.getArgument(1));
-                    waiting.put(listed.id(), listed);
+                    stored.put(listed.id(), listed);
+                    waiting.put(listed.id(), listed.rule());
                     return null;
                 })
                 .when(repo)
                 .add(eq("zxx"), any());
-        doAnswer(call -> waiting.remove(call.<UUID>getArgument(0))).when(repo).remove(any());
         doAnswer(call -> waiting.remove(call.<UUID>getArgument(0))).when(repo).markFound(any());
-        when(repo.stored("zxx")).thenAnswer(_ -> List.copyOf(waiting.values()));
+        when(repo.stored("zxx")).thenAnswer(_ -> List.copyOf(stored.values()));
+        when(repo.waiting("zxx")).thenAnswer(_ -> Set.copyOf(waiting.values()));
         var run = new PackPublisher(entries, repo, target, NoTransactions.template(), new StubLock());
         approved(PackEntries.vowel("o"));
 
         run.publish("zxx");
-        assertThat(waiting.values())
-                .extracting(ListedHandRule::rule)
-                .containsExactly(new HandRule.Phoneme("o", SoundClass.VOWEL));
+        assertThat(waiting.values()).containsExactly(new HandRule.Phoneme("o", SoundClass.VOWEL));
         target.manifest = MANIFEST.replace("\"e\"]", "\"e\", \"o\"]");
         run.publish("zxx");
         assertThat(waiting).isEmpty();
         run.publish("zxx");
         assertThat(waiting).isEmpty();
+        verify(repo, never()).remove(any());
     }
 
     @Test

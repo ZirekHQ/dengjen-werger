@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -34,7 +35,7 @@ import werger.service.LandingCheck;
 import werger.service.PackEntryService;
 import werger.service.PackPublisher;
 
-/** The service as the application wires it, with only eDeng and the stored entry replaced. */
+/** The service as the application wires it, with only eDeng, the stored entry and the publishing runs replaced. */
 @SpringBootTest
 class LandingCheckWiringTest {
     private static final PackPublisher PUBLISHER = mock(PackPublisher.class);
@@ -48,6 +49,10 @@ class LandingCheckWiringTest {
 
     @MockitoBean
     private PackEntryRepo entries;
+
+    /** Replaced because the sweep at the start would call the mocked store from another thread. */
+    @MockitoBean
+    private Consumer<String> packPublishing;
 
     @Autowired
     private PackEntryService service;

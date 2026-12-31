@@ -160,7 +160,8 @@ class PackEntryRepoIT {
         return repo.list(language).stream()
                 .filter(view -> view.entry().id().equals(out.id()))
                 .findFirst()
-                .flatMap(EntryView::holder);
+                .orElseThrow()
+                .holder();
     }
 
     private void setState(PackEntry entry, String state) {
