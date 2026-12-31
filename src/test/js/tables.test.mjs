@@ -147,7 +147,15 @@ test("names the entry that has the line of a left-out one", async () => {
   const leftOutFor = { letters: "<b>kk</b>", exampleWritten: "ka" };
   const p = await zazaki({}, { entries: [SH, spellingEntry("3", "k", ["ʃ"], { leftOutFor })] });
   const [, notes] = rowsOf(p, "spelling");
-  assert.match(text(notes), /Left out of eDeng: it has one line for this entry and for “<b>kk<\/b>” as in “ka”/);
+  assert.equal(text(notes), "Left out of eDeng: it takes one line for this entry and for “<b>kk</b>” as in “ka”, "
+    + "and that entry was chosen for the line.");
+});
+
+test("isolates a right-to-left entry that has the line of a left-out one", async () => {
+  const leftOutFor = { letters: "ش", exampleWritten: "شا" };
+  const p = await zazaki({}, { entries: [SH, spellingEntry("3", "k", ["ʃ"], { leftOutFor })] });
+  const [, notes] = rowsOf(p, "spelling");
+  assert.match(text(notes), /for “\u2068ش\u2069” as in “\u2068شا\u2069”, and/);
 });
 
 test("says what to do when a hand-edited file of eDeng still holds the entry", async () => {

@@ -55,12 +55,14 @@ test("a kept message is not rebuilt when the page says something else", async ()
 
 test("the list of earlier problems is not a second live region", () => {
   const markup = readFileSync(new URL("../../main/resources/page/index.html", import.meta.url), "utf8");
-  assert.doesNotMatch(/<ul id="notices"[^>]*>/.exec(markup)[0], /aria-live|role="(?!list")/);
+  assert.doesNotMatch(/<ul id="notices"[^>]*>/.exec(markup)[0], /aria-live|role=/);
 });
 
-test("the list of earlier problems stays a list for a screen reader when it has no markers", () => {
-  const markup = readFileSync(new URL("../../main/resources/page/index.html", import.meta.url), "utf8");
-  assert.match(/<ul id="notices"[^>]*>/.exec(markup)[0], /role="list"/);
+// Safari does not announce a list whose markers are hidden.
+test("the list of earlier problems keeps its markers, so that a screen reader announces a list", () => {
+  const css = readFileSync(new URL("../../main/resources/static/app.css", import.meta.url), "utf8");
+  assert.match(css, /^#notices \{ list-style-position: inside; \}$/m);
+  assert.doesNotMatch(css, /list-style(-type)?:/);
 });
 
 test("the list of earlier problems is styled as the status is", () => {

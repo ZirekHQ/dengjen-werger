@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ENTRIES, edengWith, sent, settle, soundEntry, type, zazaki } from "./entries.mjs";
-import { ME, NEXT, ONE_SENTENCE, load, suggestion } from "./page.mjs";
+import { ME, NEXT, ONE_SENTENCE, held, load, suggestion } from "./page.mjs";
 
 const SOUNDS = [soundEntry("1", "a", { soundClass: "VOWEL", exampleWord: "av" }), soundEntry("2", "s")];
 const FORMS = {
@@ -33,6 +33,22 @@ for (const [kind, field, id] of [
     assert.equal(p.focused(), p.element(id));
   });
 }
+
+test("a refusal of a form that changed since Save does not blame the new text", async () => {
+  const slow = held();
+  const p = await zazaki({ [ENTRIES]: (init) => (init.method === undefined ? [200, SOUNDS] : slow.route()) });
+  await type(p, "sound", FORMS.sound);
+  const saving = p.send("sound-form");
+  await settle();
+  await type(p, "sound", { "sound-example": "şev" });
+  const before = p.element("sound-problem").textContent;
+  slow.release([422, { error: "direction-mark", detail: "exampleWord must not hold a mark", field: "exampleWord" }]);
+  await saving;
+  await settle();
+  assert.match(p.status(), /^Not saved: exampleWord must not hold a mark\./);
+  assert.equal(p.element("sound-problem").textContent, before);
+  assert.notEqual(p.focused(), p.element("sound-example"));
+});
 
 const MARK = "\u202E";
 const BLAMING = { check: () => JSON.stringify([{ message: "sound s is not in the inventory" }]) };

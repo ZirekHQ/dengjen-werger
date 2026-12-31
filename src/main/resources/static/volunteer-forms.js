@@ -214,11 +214,13 @@ function blame(ctx, { kind, from }, { rejected, field }) {
   }
 }
 
-function saySaved(ctx, request, answer) {
+function saySaved(ctx, book, request, answer) {
   if (answer.done) {
     ctx.say(`Saved. Your ${request.kind} now waits for a second speaker.`);
-  } else {
-    ctx.sayNotSaved(answer, advice(answer.code));
+    return;
+  }
+  ctx.sayNotSaved(answer, advice(answer.code));
+  if (unchanged(ctx, book, request)) {
     blame(ctx, request, answer);
   }
 }
@@ -228,7 +230,7 @@ async function sent(ctx, book, request, answer) {
     saySavedAway(ctx, request, answer);
     return;
   }
-  saySaved(ctx, request, answer);
+  saySaved(ctx, book, request, answer);
   if (answer.done) {
     book.saved(request);
   }

@@ -1,6 +1,6 @@
 // The Sounds and Spelling tables.
 import {
-  LIVE, approximateWords, lettersFor, sentence, spokenWords, statusWords, unreadExample, unstressed,
+  LIVE, approximateWords, isolated, lettersFor, sentence, spokenWords, statusWords, unreadExample, unstressed,
 } from "./volunteer-text.js";
 
 const HEADINGS = { sound: "sounds-heading", spelling: "spelling-heading" };
@@ -80,8 +80,8 @@ export function whyMute({ bad, words, missing, letters }) {
 }
 
 const leftOutNote = ({ letters, exampleWritten }) =>
-  `Left out of eDeng: it has one line for this entry and for “${letters}” as in “${exampleWritten}”, `
-    + "and that entry has the line.";
+  `Left out of eDeng: it takes one line for this entry and for “${isolated(letters)}” as in `
+    + `“${isolated(exampleWritten)}”, and that entry was chosen for the line.`;
 
 /** Why a row is left out, its problems, and what its audio replaces or lacks. */
 export const notesOf = (view, report) => [

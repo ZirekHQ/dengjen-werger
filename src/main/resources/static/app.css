@@ -22,6 +22,6 @@ fieldset { margin-top: 0.75rem; }
 #status:empty { display: none; }
 #status { display: block; }
 #status, #notices { padding: 0.5rem; border: 2px solid currentColor; }
-#notices { list-style: none; }
+#notices { list-style-position: inside; }
 .skip { position: absolute; left: -999px; }
 .skip:focus { left: 1rem; top: 1rem; }

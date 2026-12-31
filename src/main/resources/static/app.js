@@ -874,7 +874,8 @@ const reviewUnclear = (word) => `It is not clear if your review of ${word} was s
 
 function sayDecision({ done, decided, rejected }, word, open) {
   if (done) {
-    say(`Thank you, your review${open ? "" : ` of ${word}`} is saved.`);
+    const review = open ? "your review" : `your review of ${word}`;
+    say(`Thank you, ${review} is saved.`);
   } else if (decided) {
     const subject = open ? "This suggestion" : `The suggestion for ${word}`;
     say(`${subject} is already decided. If you tried before, your review may be the one that was saved.`);
@@ -917,14 +918,20 @@ function recordReview({ id, written }, answer) {
   }
 }
 
+// The shown suggestions whose review has ended. A late failed answer to a second press must not undo it.
+const ended = new WeakSet();
+
 async function decide(verdict) {
   suggestionsLeft += 1;
   const asked = fix;
   const review = { verdict, comment: $("comment").value || null };
   const signedOut = signOutCheck();
   const answer = await send(`/pronunciation-fixes/${asked.id}/review`, review, 204).catch(unanswered);
-  if (signedOut()) {
+  if (signedOut() || (ended.has(asked) && !answer.done)) {
     return;
+  }
+  if (answer.done || answer.decided) {
+    ended.add(asked);
   }
   const open = fix.id === asked.id && !$("fix").hidden;
   recordReview(asked, answer);

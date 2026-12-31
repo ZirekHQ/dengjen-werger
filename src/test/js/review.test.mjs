@@ -164,6 +164,39 @@ test("thanks the volunteer and closes the suggestion after a saved review", asyn
   assert.equal(p.element("fix").hidden, true);
 });
 
+/** Presses Approve twice, then answers both reviews in turn. */
+async function approvedTwice(first, second) {
+  const p = await reviewing();
+  const [one, two] = [held(), held()];
+  p.routes[REVIEW] = one.route;
+  const presses = [p.press("approve")];
+  await tick();
+  p.routes[REVIEW] = two.route;
+  presses.push(p.press("approve"));
+  await tick();
+  one.release(first);
+  await presses[0];
+  two.release(second);
+  await presses[1];
+  return p;
+}
+
+for (const [name, late] of [
+  ["a network failure", "offline"], ["a 502", [502, {}]], ["a refusal", [403, { detail: "no" }]],
+  ["an already-decided answer", DECIDED],
+]) {
+  test(`keeps a review saved when ${name} answers a second press`, async () => {
+    const p = await approvedTwice([204, ""], late);
+    assert.equal(p.status(), "Thank you, your review is saved.");
+    assert.equal(p.element("notices").textContent, "");
+  });
+}
+
+test("says that a review is saved after a second press was told that it is decided", async () => {
+  const p = await approvedTwice(DECIDED, [204, ""]);
+  assert.equal(p.status(), "Thank you, your review of av is saved.");
+});
+
 for (const [name, act, message] of [
   ["suggestion", (p) => p.submit(), "Not sent"],
   ["review", (p) => p.press("approve"), "Your review of av was not saved"],
