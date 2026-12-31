@@ -444,6 +444,89 @@ for (const [name, answer, message] of [
   });
 }
 
+const OTHERS = { "/languages/kmr/base-voices": [200, []], "/languages/kmr/entries": [200, []] };
+const THREE = [200, [voice("first", true), voice("second", false), voice("third", false)]];
+const choose = (p, at) => [0, 1, 2].forEach((each) => {
+  if (rows(p)[each]) radio(p, each).checked = each === at;
+});
+const checked = (p) => rows(p).map((row, at) => radio(p, at).checked);
+
+/** Saves the second voice, goes to Kurmanji and back, and only then lets the save end. */
+async function savedAfterReturn(meanwhile = () => {}) {
+  const slow = held();
+  const p = await chosen({ [CHOICE]: slow.route, [VOICES]: THREE, ...OTHERS });
+  choose(p, 1);
+  const pending = p.send("voice-form");
+  await tick();
+  await switchLanguage(p, "kmr");
+  await switchLanguage(p, "zza");
+  meanwhile(p);
+  slow.release([204, ""]);
+  await pending;
+  return p;
+}
+
+test("checks the voice that was saved while the volunteer left the language and came back", async () => {
+  const p = await savedAfterReturn();
+  assert.deepEqual(checked(p), [false, true, false]);
+  assert.equal(p.made.volunteer.voice().key, "second");
+});
+
+test("leaves a newer choice of a voice checked when an earlier save ends", async () => {
+  const p = await savedAfterReturn((page) => choose(page, 2));
+  assert.deepEqual(checked(p), [false, false, true]);
+  assert.equal(p.made.volunteer.voice().key, "second");
+});
+
+test("drops a visit-only voice when a later choice is stored after the language was left", async () => {
+  const slow = held();
+  const p = await chosen({ [CHOICE]: [403, { error: "not-a-speaker", detail: "no" }], ...OTHERS });
+  choose(p, 1);
+  await p.send("voice-form");
+  p.routes[CHOICE] = slow.route;
+  choose(p, 0);
+  const pending = p.send("voice-form");
+  await tick();
+  await switchLanguage(p, "kmr");
+  slow.release([204, ""]);
+  await pending;
+  await switchLanguage(p, "zza");
+  assert.equal(p.made.volunteer.voice().key, "first");
+});
+
+/** Starts to add Zazaki; `finish` lets the server answer. */
+async function adding(options) {
+  const slow = held();
+  const p = await visit({ "/languages": (init) => (init.method === "POST" ? slow.route() : LANGUAGES),
+    "/languages/kmr/base-voices": VOICE_LIST, "/languages/kmr/entries": [200, []], ...options });
+  p.element("new-code").value = "zza";
+  p.element("new-name").value = "Zazaki";
+  const pending = p.send("add-language-form");
+  await tick();
+  return { p, finish: async () => {
+    slow.release([201, {}]);
+    await pending;
+  } };
+}
+
+test("keeps the next language that is typed while one is added", async () => {
+  const { p, finish } = await adding();
+  p.element("new-code").value = "diq";
+  p.element("new-name").value = "Dimli";
+  await finish();
+  assert.equal(p.element("new-code").value, "diq");
+  assert.equal(p.element("new-name").value, "Dimli");
+});
+
+test("keeps a language chosen during an add although the language step is open again", async () => {
+  const { p, finish } = await adding();
+  p.element("language-choice").value = "kmr";
+  await p.send("language-form");
+  p.press("language-change");
+  await finish();
+  assert.equal(p.storage.getItem(KEY), "kmr");
+});
+
 test("never brings the missing-voice notice back while the voices load again", async () => {
   const slow = held();
   const p = await chosen({ [CHOICE]: slow.route });

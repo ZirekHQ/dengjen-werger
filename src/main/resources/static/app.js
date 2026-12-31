@@ -907,7 +907,9 @@ async function deleteAccount() {
     say(`${unsure}: ${answer.unclear}.${check}`);
   } else if (answer.error instanceof SignedOutUnsent) {
     // "Signed out." alone would leave the volunteer to think the account is gone.
-    say("Your account was not deleted, because you are signed out. Sign in again to delete it.");
+    say("This request to delete your account was not sent, because you are signed out. "
+      + "Sign in again to delete the account. "
+      + "If Werger then refuses the sign-in because the account is deleted, an earlier request deleted it.");
     $("email").focus();
   } else {
     sayUnsaved(answer.error, "Your account was not deleted", unsure, check);
@@ -943,6 +945,7 @@ const volunteer = createVolunteer({
   send,
   say,
   play,
+  plays: () => playRequests,
   signOutCheck,
   focusIfNotMoved,
   focused: () => document.activeElement,

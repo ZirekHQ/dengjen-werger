@@ -169,6 +169,18 @@ test("plays no audio of a voice that was replaced while it loaded", async () => 
   assert.equal(p.element("player").src, undefined);
 });
 
+test("plays no preview that would replace a row playback started later", async () => {
+  const slow = held();
+  const p = await zazaki({ [SPEECH]: [200, ""] }, { entries: [S] });
+  p.routes[ENTRIES] = slow.route;
+  const preview = p.element("voice-list").children[0].children[1].listeners.click();
+  await settle();
+  await named(p, "sound", "Listen to s").listeners.click();
+  slow.release([200, [S]]);
+  await preview;
+  assert.equal(p.sent(SPEECH), 1);
+});
+
 test("stops after ten rounds and says that there are more problems", async () => {
   const letters = [..."bcdfghjklmn"];
   const check = (pack) => JSON.stringify(letters.filter((letter) => pack.includes(`match = "${letter}"`)).slice(0, 1)

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  ENTRIES, RENDER, edengWith, fill, named, rendered, sent, settle, soundEntry, spellingEntry, type, zazaki,
+  ENTRIES, RENDER, edengWith, fill, named, rendered, sent, settle, soundEntry, spellingEntry, text, type, zazaki,
 } from "./entries.mjs";
 import { held, tick } from "./page.mjs";
 
@@ -164,8 +164,97 @@ test("keeps the reading when a later check cannot run", async () => {
   assert.equal(p.element("spelling-said").value, before);
 });
 
+/** A server that keeps no pack and leaves out the entries for which `left` holds. */
+const noPack = (left) => (init) => {
+  const omitted = JSON.parse(init.body).entries.flatMap((form, at) => (left(form) ? [at] : []));
+  return [422, { error: "no-spelling", omitted }];
+};
+const rowTexts = (p, kind) => p.element(`${kind}-rows`).children.map(text);
+
+test("names a sound that the server leaves out before the first spelling", async () => {
+  const p = await zazaki({ [RENDER]: noPack((form) => form.symbol === "ˈa") },
+    { entries: [S, soundEntry("5", "ˈa")] });
+  const [refused, ...rest] = rowTexts(p, "sound").reverse();
+  assert.match(refused, /eDeng cannot take this symbol/);
+  assert.doesNotMatch(rest.join(), /left out/);
+});
+
+test("does not say that another spelling is used when the server keeps none", async () => {
+  const entries = [S, spellingEntry("3", "x", ["q"]), spellingEntry("4", "x", ["r"])];
+  const p = await zazaki({ [RENDER]: noPack((form) => form.kind === "spelling") }, { entries });
+  const rows = rowTexts(p, "spelling").join();
+  assert.match(rows, /cannot take this spelling/);
+  assert.doesNotMatch(rows, /Another spelling/);
+});
+
+test("names every spelling when the server's positions cannot be read", async () => {
+  const none = [422, { error: "no-spelling", omitted: "all" }];
+  const p = await zazaki({ [RENDER]: none }, { entries: [S, spellingEntry("3", "x", ["q"])] });
+  assert.match(rowTexts(p, "spelling").join(), /left out/);
+});
+
+const BOTH = [200, [{ code: "kmr", name: "Kurmanji", speaker: true }, { code: "zza", name: "Zazaki", speaker: true }]];
+
+/** Holds the request that `act` sends, leaves for Kurmanji, and then answers it. */
+async function answeredElsewhere(act, answer) {
+  const slow = held();
+  const p = await zazaki({ "/languages": BOTH, "/languages/kmr/base-voices": [200, []],
+    "/languages/kmr/entries": [200, []] }, { entries: [S] });
+  p.element("language-choice").value = "zza";
+  await p.send("language-form");
+  await settle();
+  p.routes[`${ENTRIES}/1`] = slow.route;
+  p.routes[ENTRIES] = (init) => (init.method === "POST" ? slow.route() : [200, [S]]);
+  const pending = act(p);
+  await settle();
+  p.element("language-choice").value = "kmr";
+  await p.send("language-form");
+  slow.release(answer);
+  await pending;
+  await settle();
+  return p.status();
+}
+
+const saveSound = (p) => {
+  fill(p, { "sound-symbol": "z", "sound-example": "za" });
+  return p.send("sound-form");
+};
+const withdraw = async (p) => {
+  await named(p, "sound", "Withdraw s").listeners.click();
+  return named(p, "sound", "Yes, withdraw s").listeners.click();
+};
+
+for (const [name, act, answer, message] of [
+  ["a save", saveSound, [201, {}],
+    "Saved for Zazaki: your sound “z” now waits for a second speaker. Choose Zazaki to see it."],
+  ["a refused save", saveSound, [409, { error: "conflict", detail: "taken" }],
+    "Your sound “z” for Zazaki: Not saved: taken. Choose Zazaki to try again."],
+  ["a withdrawal", withdraw, [204, ""], "Withdrawn from Zazaki: s. Choose Zazaki to see its entries."],
+  ["a refused withdrawal", withdraw, [403, { error: "not-yours", detail: "not yours" }],
+    "s for Zazaki: Not withdrawn: not yours. Choose Zazaki to try again."],
+  ["an unclear withdrawal", withdraw, [500, { detail: "down" }],
+    "s for Zazaki: It is not clear if it was withdrawn: down. Choose Zazaki, check the table, then try again."],
+]) {
+  test(`names the language of ${name} that is answered after another language was chosen`, async () => {
+    assert.equal(await answeredElsewhere(act, answer), message);
+  });
+}
+
+test("keeps the letter that is typed while the sound is saved", async () => {
+  const slow = held();
+  const p = await zazaki({}, { entries: [S] });
+  p.routes[ENTRIES] = (init) => (init.method === "POST" ? slow.route() : [200, [S]]);
+  const pending = saveSound(p);
+  await settle();
+  p.element("sound-letters").value = "j";
+  slow.release([201, {}]);
+  await pending;
+  await settle();
+  assert.equal(p.element("sound-letters").value, "j");
+});
+
 test("names a first spelling that the server leaves out", async () => {
-  const none = [422, { error: "no-spelling" }];
+  const none = noPack((form) => form.kind === "spelling");
   const p = await zazaki({ [RENDER]: none }, { entries: [S, spellingEntry("3", "x", ["q"])] });
   assert.match(p.element("spelling-rows").children[1].children[0].children[0].textContent, /left out/);
   await type(p, "spelling", { ...SPELLING, "spelling-sounds": "q", "spelling-said": "" });

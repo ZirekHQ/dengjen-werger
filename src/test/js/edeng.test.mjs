@@ -20,7 +20,7 @@ test("plays a sound the voice lacks as its nearest sound", async () => {
     "/languages/zza/base-voices": [200, [voice]],
     "/languages/zza/entries": [200, [{ kind: "sound", status: "approved", symbol: "cʰ" }]],
     [SPEECH]: [200, ""],
-    "/packs/render": [422, { error: "no-spelling", detail: "no spelling yet" }],
+    "/packs/render": [422, { error: "no-spelling", detail: "no spelling yet", omitted: [] }],
   }, undefined, undefined, { edeng: () => edeng });
   await p.send("language-form");
   await p.element("voice-list").children[0].children[1].listeners.click();

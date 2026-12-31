@@ -260,7 +260,8 @@ it's enforced by convention and PR review only.
  line is merged: the next pull request names its parts and the contributors'
  sources, split at `; `. Without the GitHub App settings nothing is published.
  `POST /packs/render` returns the pack of unsaved entries and stores nothing;
- it answers 422 `no-spelling` when no spelling can be kept. It takes at most
+ it answers 422 `no-spelling` when no spelling can be kept, and `omitted` gives
+ the zero-based positions of the entries that no pack keeps. It takes at most
  2000 entries and answers 422 `too-many-entries` to more. An unusable entry
  answers 422 `invalid-entry`, and `entry` gives the zero-based position of the
  first one.

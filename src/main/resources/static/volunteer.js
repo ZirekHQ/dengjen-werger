@@ -1,7 +1,7 @@
 // The volunteer's page. It reads no browser global: app.js passes in everything it touches.
 import { createEntries } from "./volunteer-entries.js";
 import { acceptInvite, clearLink, forgetInvite, wireInvite } from "./volunteer-invite.js";
-import { NO_MODULE, clearVoices, currentVoice, reloadVoices, wireVoice } from "./volunteer-voice.js";
+import { choiceSince, clearVoices, currentVoice, reloadVoices, wireVoice } from "./volunteer-voice.js";
 
 export { hasInvite, takeInvite } from "./volunteer-invite.js";
 
@@ -196,13 +196,23 @@ async function refreshSpeaker(ctx) {
   }
 }
 
-async function languageAdded(ctx, { code, name }) {
+// What the volunteer typed since the add started is the next language.
+function clearAdded($, { code, name }) {
+  for (const [id, added] of [["new-code", code], ["new-name", name]]) {
+    if ($(id).value.trim() === added) {
+      $(id).value = "";
+    }
+  }
+}
+
+async function languageAdded(ctx, language, chosenSince) {
+  const { code, name } = language;
   const signedOut = ctx.signOutCheck();
   if (await reloadLanguages(ctx)) {
     ctx.say(`Added ${name}.`);
-    ctx.$("new-code").value = ctx.$("new-name").value = "";
-    // A volunteer who left the step meanwhile keeps the language in use.
-    if (!ctx.$("language-step").hidden) {
+    clearAdded(ctx.$, language);
+    // A volunteer who left the step or chose a language meanwhile keeps the language in use.
+    if (!ctx.$("language-step").hidden && !chosenSince()) {
       await chooseLanguage(ctx, code, ctx.$("add-language-form"));
     }
   } else if (!signedOut()) {
@@ -213,12 +223,13 @@ async function languageAdded(ctx, { code, name }) {
 async function addLanguage(ctx) {
   const language = { code: ctx.$("new-code").value.trim(), name: ctx.$("new-name").value.trim() };
   const signedOut = ctx.signOutCheck();
+  const chosenSince = choiceSince(ctx.counts);
   const answer = await ctx.send("/languages", language, 201).catch(ctx.failures.unanswered);
   if (signedOut()) {
     return;
   }
   if (answer.done) {
-    await languageAdded(ctx, language);
+    await languageAdded(ctx, language, chosenSince);
     return;
   }
   const taken = answer.code === "language-exists";
@@ -367,7 +378,7 @@ function wireEntries(ctx) {
 /**
  * The volunteer's part of the signed-in page.
  *
- * `deps`: `$`, `create`, `api`, `send`, `say`, `play`, `signOutCheck`, `focusIfNotMoved`, `focused`, `delay`,
+ * `deps`: `$`, `create`, `api`, `send`, `say`, `play`, `plays`, `signOutCheck`, `focusIfNotMoved`, `focused`, `delay`,
  * `isMaintainer`, `storage`, `account`, `clipboard`, `loadModule` and `failures` (`unanswered`, `problem`,
  * `problemBody`, `explain`, `reason`, `sayProblem`, `sayUnsaved`).
  */

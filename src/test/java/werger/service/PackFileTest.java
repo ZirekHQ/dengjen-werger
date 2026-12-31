@@ -75,6 +75,15 @@ class PackFileTest {
     }
 
     @Test
+    void omitted_names_what_no_pack_keeps_and_not_a_superseded_spelling() {
+        PackEntry.Spelling earlier = spelling("a", "a");
+        List<PackEntry> entries =
+                List.of(vowel("a"), consonant("ˈa"), earlier, submittedLater(earlier), spelling("x", "q"));
+
+        assertThat(PackFile.omitted(entries)).containsExactly(1, 4);
+    }
+
+    @Test
     void render_of_the_template_entries_equals_the_template_file_but_for_licence_and_source() {
         String expected = TEMPLATE.replace("licence = \"MPL-2.0\"", "licence = \"CC0-1.0\"")
                 .replace("REPLACE: name the public sources of these sounds and rules", "my grandmother");

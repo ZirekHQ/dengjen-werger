@@ -37,14 +37,16 @@ export function playable(sounds, soundSet, mapTo) {
 
 const spaced = (phonemes) => phonemes.flatMap((phoneme, at) => (at ? [" ", phoneme] : [phoneme]));
 
-async function speak({ state, load, play, say }, voice, { map_to }, stale) {
-  const entries = await load(`/languages/${state.code}/entries`, "No audio", stale);
+// `overtaken` also counts later plays, so it must not reach `play`, which counts its own.
+async function speak({ state, load, play, say }, voice, { map_to }, { stale, overtaken }) {
+  const entries = await load(`/languages/${state.code}/entries`, "No audio", overtaken);
   if (!entries) {
     return;
   }
   const { phonemes, missing } = playable(previewSounds(entries.value), voice.soundSet, map_to);
   if (!phonemes.length) {
-    say(`${sentence(`No audio: ${missing.join("; ")}`)} Try another voice.`);
+    const why = `No audio: ${missing.join("; ")}`;
+    say(`${sentence(why)} Try another voice.`);
     return;
   }
   const body = JSON.stringify({ phonemes: spaced(phonemes), voice: voice.key });
@@ -53,22 +55,30 @@ async function speak({ state, load, play, say }, voice, { map_to }, stale) {
   }
 }
 
-/** Plays a few of the language's sounds in a voice, and stores nothing. */
-async function listen(ctx, voice) {
+/** Counts a new preview, and answers whether the page or a later play has moved on since. */
+function previewChecks(ctx) {
   const code = ctx.state.code;
   const mine = ++ctx.counts.listens;
   const signedOut = ctx.signOutCheck();
+  const played = ctx.plays();
   const stale = () => signedOut() || mine !== ctx.counts.listens || ctx.state.code !== code;
+  const overtaken = () => stale() || ctx.plays() !== played;
+  return { stale, overtaken };
+}
+
+/** Plays a few of the language's sounds in a voice, and stores nothing. */
+async function listen(ctx, voice) {
+  const checks = previewChecks(ctx);
   ctx.say("");
   const module = await ctx.soundModule();
-  if (stale()) {
+  if (checks.overtaken()) {
     return;
   }
   if (!module.map_to) {
     ctx.say(`No audio: ${NO_MODULE}`);
     return;
   }
-  await speak(ctx, voice, module, stale);
+  await speak(ctx, voice, module, checks);
 }
 
 function listenButton(ctx, voice) {
@@ -190,9 +200,29 @@ function chosen({ $, state, say, sayNotSaved, voiceChanged }, key, answer) {
   voiceChanged();
 }
 
+/** Answers whether a language has been chosen since this call. */
+export function choiceSince(counts) {
+  const at = counts.voiceLoads;
+  return () => counts.voiceLoads !== at;
+}
+
+// The list was loaded again meanwhile: a radio that the volunteer has since checked stays checked.
+function storedMeanwhile({ state, say, $, voiceChanged }, key) {
+  const shown = chosenKey(state);
+  state.visit.set(state.code, key);
+  state.selected = key;
+  if (state.radios.find((radio) => radio.checked)?.value === shown) {
+    state.radios.forEach((radio) => { radio.checked = radio.value === key; });
+  }
+  say(`Voice ${key} chosen.`);
+  hideNoticeIfChosen($, state.voices, key);
+  voiceChanged();
+}
+
 // The volunteer moved on to another language: only a choice that may be lost still needs saying.
 function lostChoice({ $, state, say, sayNotSaved }, { key, code }, answer) {
   if (answer.done) {
+    state.visit.delete(code);
     return;
   }
   sayNotSaved(answer, "Choose that language to try again.");
@@ -209,14 +239,20 @@ async function saveVoice(ctx) {
     return;
   }
   const signedOut = signOutCheck();
+  const reloaded = choiceSince(ctx.counts);
   const answer = await send(`/languages/${code}/base-voice`, { key }, 204, "PUT").catch(failures.unanswered);
-  if (signedOut()) {
-    return;
+  if (!signedOut()) {
+    voiceAnswered(ctx, { key, code }, answer, reloaded());
   }
-  if (state.code === code) {
-    chosen(ctx, key, answer);
+}
+
+function voiceAnswered(ctx, choice, answer, reloaded) {
+  if (ctx.state.code !== choice.code) {
+    lostChoice(ctx, choice, answer);
+  } else if (reloaded && answer.done) {
+    storedMeanwhile(ctx, choice.key);
   } else {
-    lostChoice(ctx, { key, code }, answer);
+    chosen(ctx, choice.key, answer);
   }
 }
 

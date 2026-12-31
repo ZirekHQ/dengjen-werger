@@ -185,6 +185,17 @@ function findOmitted(rows, omitted, report) {
   }
 }
 
+// The server's `omitted` positions hold no superseded spelling, so none of them has a twin that is used.
+function reportNoPack(rows, omitted, report) {
+  if (!omitted) {
+    findOmitted(rows, ({ form }) => form.kind === "spelling", report);
+    return;
+  }
+  for (const row of rows.filter((_, at) => omitted.includes(at))) {
+    add(report, row, OMITTED[row.form.kind]);
+  }
+}
+
 /** One render and check. Answers the rows for the next round, or nothing when the check is finished. */
 async function oneRound(rows, tools, report) {
   const rendered = await tools.render(rows.map((row) => row.form));
@@ -194,7 +205,7 @@ async function oneRound(rows, tools, report) {
     add(report, rows[rendered.invalid], rendered.detail);
     return remove(rows, [rows[rendered.invalid]], report);
   } else if (rendered.noSpelling) {
-    findOmitted(rows, ({ form }) => form.kind === "spelling", report);
+    reportNoPack(rows, rendered.omitted, report);
   } else if (rendered.pack) {
     return judge(rows, rendered.pack, tools, report);
   }
@@ -337,8 +348,10 @@ async function renderOnce({ api, failures }, body) {
   if (refusal.error === "invalid-entry" && Number.isInteger(refusal.entry)) {
     return { invalid: refusal.entry, detail: failures.explain(refusal, response.status) };
   }
-  return refusal.error === "no-spelling" ? { noSpelling: true } : { failed: true };
+  return refusal.error === "no-spelling" ? { noSpelling: true, omitted: positions(refusal.omitted) } : { failed: true };
 }
+
+const positions = (value) => (Array.isArray(value) && value.every(Number.isInteger) ? value : undefined);
 
 /** Renders forms of a language, and never sends the same content twice. A failure is not kept. */
 export function createRenderer(ctx) {

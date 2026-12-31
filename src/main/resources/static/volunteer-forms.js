@@ -74,15 +74,22 @@ const advice = (code) => ADVICE[code] ?? "Change the fields and try again.";
 const settled = (answer) => (answer.code === "pack-unchecked" && answer.unclear
   ? { rejected: answer.unclear, code: answer.code } : answer);
 
-const path = (code, id) => `/languages/${code}/entries${id ? `/${id}` : ""}`;
+const path = (code, id) => {
+  const one = id ? `/${id}` : "";
+  return `/languages/${code}/entries${one}`;
+};
 
 const written = (form, anyReading) => JSON.stringify(anyReading ? { ...form, exampleSaid: undefined } : form);
 
 /** Whether the form still holds what `request` took from it. A reading that nobody typed is the page's to fill. */
-export function unchanged({ $ }, book, { kind, editing, form, saidTyped }) {
+export function unchanged({ $ }, book, { kind, editing, form, saidTyped, letter }) {
   const pageFills = !saidTyped && !book.saidTyped;
-  return book.editing[kind] === editing && written(form, pageFills) === written(typedForm($, kind), pageFills);
+  return book.editing[kind] === editing && letter === letterOf($, kind)
+    && written(form, pageFills) === written(typedForm($, kind), pageFills);
 }
+
+// The sound's letter is no part of the server's form, but a reset of the sound form empties it.
+const letterOf = ($, kind) => (kind === "sound" ? value($, "sound-letters") : undefined);
 
 const withSaid = (request, said) =>
   (said === undefined ? request : { ...request, form: { ...request.form, exampleSaid: soundList(said) } });
@@ -116,7 +123,8 @@ async function refuseForm(ctx, book, kind, { problems, atSounds }) {
 export async function sendForm(ctx, book, kind) {
   const signedOut = ctx.signOutCheck();
   const { code, saidTyped } = book;
-  const request = { code, kind, editing: book.editing[kind], form: typedForm(ctx.$, kind), saidTyped };
+  const [form, letter] = [typedForm(ctx.$, kind), letterOf(ctx.$, kind)];
+  const request = { code, kind, editing: book.editing[kind], form, saidTyped, letter };
   const verdict = await book.checked(request);
   if (signedOut() || book.code !== request.code) {
     return;
@@ -133,31 +141,69 @@ export async function sendForm(ctx, book, kind) {
   }
 }
 
-async function sent(ctx, book, request, answer) {
+const nameOf = ({ state }, code) => state.languages.find((language) => language.code === code)?.name ?? code;
+
+// Names what was sent and its language, because another language is shown by now.
+function sayAway(ctx, what, language, next) {
+  ctx.say(`${what} for ${language}: ${ctx.$("status").textContent} Choose ${language}${next}.`);
+}
+
+function saySavedAway(ctx, { code, kind, form }, answer) {
+  const language = nameOf(ctx, code);
+  const entry = `${kind} “${form.symbol ?? form.letters}”`;
+  if (answer.done) {
+    ctx.say(`Saved for ${language}: your ${entry} now waits for a second speaker. Choose ${language} to see it.`);
+  } else {
+    ctx.sayNotSaved(answer, "");
+    sayAway(ctx, `Your ${entry}`, language, " to try again");
+  }
+}
+
+function saySaved(ctx, request, answer) {
   if (answer.done) {
     ctx.say(`Saved. Your ${request.kind} now waits for a second speaker.`);
-    if (book.code === request.code) {
-      book.saved(request);
-    }
   } else {
     ctx.sayNotSaved(answer, advice(answer.code));
   }
-  if (book.code === request.code && (answer.done || answer.unclear || answer.code === "conflict")) {
+}
+
+async function sent(ctx, book, request, answer) {
+  if (book.code !== request.code) {
+    saySavedAway(ctx, request, answer);
+    return;
+  }
+  saySaved(ctx, request, answer);
+  if (answer.done) {
+    book.saved(request);
+  }
+  if (answer.done || answer.unclear || answer.code === "conflict") {
     await book.reload();
   }
 }
 
-function sayWithdrawal({ say, failures }, { done, rejected, unclear, error, code }, name) {
-  const unsure = "It is not clear if it was withdrawn";
+const UNSURE_WITHDRAWN = "It is not clear if it was withdrawn";
+const CHECK_TABLE = "Check the table, then try again.";
+
+function sayWithdrawal({ say, failures }, { done, rejected, unclear, error }, name, { advised, check }) {
   if (done) {
     say(`Withdrawn: ${name}.`);
   } else if (rejected) {
-    say(`Not withdrawn: ${rejected}. ${advice(code)}`);
+    say(`Not withdrawn: ${rejected}. ${advised}`.trim());
   } else if (unclear) {
-    say(`${unsure}: ${unclear}. Check the table, then try again.`);
+    say(`${UNSURE_WITHDRAWN}: ${unclear}. ${check}`.trim());
   } else {
-    failures.sayUnsaved(error, "Not withdrawn", unsure, " Check the table, then try again.");
+    failures.sayUnsaved(error, "Not withdrawn", UNSURE_WITHDRAWN, ` ${check}`.trimEnd());
   }
+}
+
+function sayWithdrawnAway(ctx, code, answer, name) {
+  const language = nameOf(ctx, code);
+  if (answer.done) {
+    ctx.say(`Withdrawn from ${language}: ${name}. Choose ${language} to see its entries.`);
+    return;
+  }
+  sayWithdrawal(ctx, answer, name, { advised: "", check: "" });
+  sayAway(ctx, name, language, answer.unclear ? ", check the table, then try again" : " to try again");
 }
 
 export async function withdrawEntry(ctx, book, entry, name) {
@@ -167,13 +213,15 @@ export async function withdrawEntry(ctx, book, entry, name) {
   if (signedOut()) {
     return;
   }
-  sayWithdrawal(ctx, settled(answer), name);
-  if (book.code === code) {
-    if (answer.done) {
-      book.withdrawn(entry);
-    }
-    await book.reload();
+  if (book.code !== code) {
+    sayWithdrawnAway(ctx, code, settled(answer), name);
+    return;
   }
+  sayWithdrawal(ctx, settled(answer), name, { advised: advice(answer.code), check: CHECK_TABLE });
+  if (answer.done) {
+    book.withdrawn(entry);
+  }
+  await book.reload();
 }
 
 const OFFERED = ["spelling-letters", "spelling-sounds", "spelling-example", "spelling-said"];

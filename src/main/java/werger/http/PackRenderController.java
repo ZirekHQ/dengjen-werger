@@ -30,6 +30,9 @@ public class PackRenderController {
     /** Why a render was refused, and the zero-based position in the request of the entry that caused it. */
     record EntryProblem(String error, String detail, int entry) {}
 
+    /** Why no pack was made, and the zero-based positions in the request of the entries that no pack keeps. */
+    record NoSpelling(String error, String detail, List<Integer> omitted) {}
+
     /**
      * Renders the entries of {@code request} and stores nothing. One incomplete or too long entry refuses the whole
      * request. An entry eDeng would refuse, such as a spelling with an unknown sound, is left out.
@@ -37,7 +40,8 @@ public class PackRenderController {
      * @param user the signed-in volunteer
      * @param request a language and its entries
      * @return 200 with the pack as plain text, or 422 with the code {@code invalid-language}, {@code invalid-entry},
-     *     {@code too-many-entries} or, when no spelling can be kept, {@code no-spelling}
+     *     {@code too-many-entries} or, when no spelling can be kept, {@code no-spelling} with {@code omitted}, the
+     *     positions of the entries that no pack keeps
      */
     @PostMapping("/packs/render")
     public ResponseEntity<Object> render(User user, @RequestBody RenderRequest request) {
@@ -71,12 +75,20 @@ public class PackRenderController {
     }
 
     private static ResponseEntity<Object> rendered(String code, List<PackEntry> drafts) {
-        List<EntryView> views = drafts.stream()
-                .map(draft -> new EntryView(PackEntryService.asStored(draft), PackEntryStatus.APPROVED))
+        List<PackEntry> stored = drafts.stream().map(PackEntryService::asStored).toList();
+        List<EntryView> views = stored.stream()
+                .map(entry -> new EntryView(entry, PackEntryStatus.APPROVED))
                 .toList();
         return PackFile.render(new Language(code, code), views, List.of())
                 .map(pack -> ResponseEntity.ok().contentType(TEXT).<Object>body(pack))
-                .orElseGet(() -> PackEntryController.unprocessable(
-                        "no-spelling", "a pack needs at least one spelling that can be kept"));
+                .orElseGet(() -> noSpelling(stored));
+    }
+
+    private static ResponseEntity<Object> noSpelling(List<PackEntry> entries) {
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT)
+                .body(new NoSpelling(
+                        "no-spelling",
+                        "a pack needs at least one spelling that can be kept",
+                        PackFile.omitted(entries)));
     }
 }

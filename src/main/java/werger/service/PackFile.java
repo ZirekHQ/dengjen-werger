@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.function.BinaryOperator;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import werger.domain.EntryView;
 import werger.domain.Language;
@@ -70,6 +71,21 @@ public final class PackFile {
         return hasRule(kept(drafts))
                 ? Optional.of(render(language.code(), drafts, Header.fresh(sources)))
                 : Optional.empty();
+    }
+
+    /**
+     * The zero-based positions of the entries that no pack of {@code entries} keeps. A spelling that a later one with
+     * the same letters supersedes is not among them.
+     *
+     * @param entries the entries of one language
+     * @return the positions in ascending order
+     */
+    public static List<Integer> omitted(List<PackEntry> entries) {
+        PackInventory inventory = PackInventory.of(entries);
+        return IntStream.range(0, entries.size())
+                .filter(at -> !keeps(inventory, entries.get(at)))
+                .boxed()
+                .toList();
     }
 
     static boolean hasRule(List<PackEntry> kept) {
