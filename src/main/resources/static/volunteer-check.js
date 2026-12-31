@@ -2,7 +2,7 @@
 import { LIVE, normal, unreadExample } from "./volunteer-text.js";
 
 const MAX_ROUNDS = 10;
-const OMITTED = {
+export const OMITTED = {
   sound: "eDeng cannot take this symbol, so the sound is left out. Type one sound without stress marks or spaces.",
   spelling: "eDeng cannot take this spelling, so it is left out. Add each of its sounds to your sounds first.",
 };

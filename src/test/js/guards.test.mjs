@@ -116,7 +116,7 @@ test("sends no save when sign-out comes during the check", async () => {
   const fields = new Map();
   const ctx = {
     $: (id) => fields.get(id) ?? fields.set(id, { value: "" }).get(id), say: () => {},
-    signOutCheck: session.check, send: async (...args) => posted.push(args),
+    signOutCheck: session.check, send: async (...args) => posted.push(args), focused: () => undefined,
   };
   const book = { code: "zza", editing: {}, checked: async () => { session.over = true; return {}; } };
   await sendForm(ctx, book, "sound");

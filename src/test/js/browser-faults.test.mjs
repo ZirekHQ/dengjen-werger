@@ -276,6 +276,62 @@ test("refuses an unreadable word in its own words and goes to the example word",
   assert.deepEqual(sent(p, ENTRIES), []);
 });
 
+// The form of a kind with its Save button focused, as a press of it leaves the page.
+async function pressSave(p, kind, fields) {
+  await type(p, kind, fields);
+  p.element(`${kind}-save`).focus();
+  await p.send(`${kind}-form`);
+  await settle();
+}
+
+const MISREAD = [{ rule: "s", word: "sa", expected: "s a", got: "s", fired: true }];
+const misreading = edengWith({
+  check_examples: (pack) => (pack.includes('match = "s"') ? JSON.stringify(MISREAD) : "[]"),
+});
+const NEW_SOUND = { "sound-symbol": "s", "sound-class": "CONSONANT", "sound-example": "sa" };
+const notTaken = [422, { error: "invalid-entry", entry: 0, detail: "that will not do" }];
+const emptyPack = [200, "[inventory]\nvowels = []\nconsonants = []"];
+
+for (const [refusal, kind, fields, options, changes, field] of [
+  ["a spelling for its example word", "spelling", { ...SPELLING, "spelling-example": "sa", "spelling-said": "s a" },
+    { entries: [S], edeng: misreading }, {}, "spelling-example"],
+  ["a sound for its example word", "sound", NEW_SOUND, {}, { [RENDER]: notTaken }, "sound-example"],
+  ["a sound for its symbol", "sound", NEW_SOUND, {}, { [RENDER]: emptyPack }, "sound-symbol"],
+  ["a spelling for its letters", "spelling", { ...SPELLING, "spelling-said": "s" }, { entries: [S] },
+    { [RENDER]: emptyPack }, "spelling-letters"],
+]) {
+  test(`goes from Save to the field at fault when it refuses ${refusal}`, async () => {
+    const p = await zazaki(changes, options);
+    await pressSave(p, kind, fields);
+    assert.match(p.status(), /^Not sent: /);
+    assert.equal(p.focused(), p.element(field));
+    assert.deepEqual(sent(p, ENTRIES), []);
+  });
+}
+
+for (const [refused, renderAnswer, fields, options] of [
+  ["form", notTaken, NEW_SOUND, {}],
+  ["empty reading", [503, {}], SPELLING, { entries: [S] }],
+]) {
+  test(`leaves the focus where the volunteer went while the ${refused} was checked`, async () => {
+    const slow = held();
+    const kind = fields === SPELLING ? "spelling" : "sound";
+    const p = await zazaki({ [RENDER]: slow.route }, options);
+    fill(p, fields);
+    p.element(`${kind}-save`).focus();
+    const saving = p.send(`${kind}-form`);
+    await settle();
+    p.element("try-word").focus();
+    // Later renders answer at once.
+    p.routes[RENDER] = renderAnswer;
+    slow.release(renderAnswer);
+    await saving;
+    await settle();
+    assert.match(p.status(), /^Not sent: /);
+    assert.equal(p.focused(), p.element("try-word"));
+  });
+}
+
 for (const [missing, changes, edeng] of [
   ["module", {}, () => { throw new Error("no module"); }],
   ["render", { [RENDER]: [503, {}] }, edengWith()],

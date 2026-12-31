@@ -1,4 +1,5 @@
 // The two entry forms: what they hold, and sending or withdrawing an entry.
+import { OMITTED } from "./volunteer-check.js";
 import { normal, soundList } from "./volunteer-text.js";
 
 export const KINDS = ["sound", "spelling"];
@@ -105,24 +106,35 @@ async function post(ctx, book, request, signedOut) {
 
 const FILL_SAID = 'fill in "How the example word sounds", because the page cannot read the example word now';
 
-// An empty reading is never sent. After a refusal the focus goes to the sounds if they are at fault, else to the example.
-async function refuseUnread(ctx, book, { problems, atSounds }) {
-  const blamed = atSounds ? "spelling-sounds" : "spelling-example";
-  ctx.$(problems ? blamed : "spelling-said").focus();
-  await book.refuse("spelling", problems ?? [FILL_SAID]);
+// These refusals are not about the example word.
+const NAMED_FIELD = new Map([[OMITTED.sound, "sound-symbol"], [OMITTED.spelling, "spelling-letters"]]);
+
+const blamedField = (kind, { problems, atSounds }) =>
+  (atSounds ? "spelling-sounds" : NAMED_FIELD.get(problems[0]) ?? `${kind}-example`);
+
+// `from` held the focus at Save; the volunteer who moved on during the check keeps the new place.
+function focusField(ctx, from, id) {
+  if (ctx.focused() === from) {
+    ctx.$(id).focus();
+  }
 }
 
-async function refuseForm(ctx, book, kind, { problems, atSounds }) {
-  if (atSounds) {
-    ctx.$("spelling-sounds").focus();
-  }
-  await book.refuse(kind, problems);
+// An empty reading is never sent.
+async function refuseUnread(ctx, book, from, verdict) {
+  focusField(ctx, from, verdict.problems ? blamedField("spelling", verdict) : "spelling-said");
+  await book.refuse("spelling", verdict.problems ?? [FILL_SAID]);
+}
+
+async function refuseForm(ctx, book, kind, from, verdict) {
+  focusField(ctx, from, blamedField(kind, verdict));
+  await book.refuse(kind, verdict.problems);
 }
 
 /** Sends a checked form as a new entry, or in place of the one being changed. */
 export async function sendForm(ctx, book, kind) {
   const signedOut = ctx.signOutCheck();
   const { code, saidTyped } = book;
+  const from = ctx.focused();
   const [form, letter] = [typedForm(ctx.$, kind), letterOf(ctx.$, kind)];
   const request = { code, kind, editing: book.editing[kind], form, saidTyped, letter };
   const verdict = await book.checked(request);
@@ -133,9 +145,9 @@ export async function sendForm(ctx, book, kind) {
   if (!unchanged(ctx, book, request)) {
     ctx.say("Nothing was sent: the form changed while it was checked. Press Save again.");
   } else if (filled.form.exampleSaid?.length === 0) {
-    await refuseUnread(ctx, book, verdict);
+    await refuseUnread(ctx, book, from, verdict);
   } else if (verdict.problems) {
-    await refuseForm(ctx, book, kind, verdict);
+    await refuseForm(ctx, book, kind, from, verdict);
   } else {
     await post(ctx, book, filled, signedOut);
   }
